@@ -8,10 +8,16 @@ const own = (value: unknown, key: string): unknown =>
     ? (value as Record<string, unknown>)[key]
     : undefined
 
+/** What a header may be called: `Headers` throws at anything else. */
+const headerName = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i
+
 /** What a condition looks at; undefined when the item has none of it. */
 export function fieldOf(item: PushItem, field: string): unknown {
   if (field === "text" || field === "title" || field === "from") return item[field]
-  if (field.startsWith("header:")) return item.headers?.get(field.slice(7)) ?? undefined
+  if (field.startsWith("header:")) {
+    const name = field.slice(7).trim()
+    return headerName.test(name) ? (item.headers?.get(name) ?? undefined) : undefined
+  }
   const [root, path] = field.startsWith("facts.")
     ? [item.facts, field.slice(6)]
     : [item.data, field.replace(/^data\./, "")]
@@ -55,6 +61,8 @@ export const passes = (item: PushItem, filter: ReadonlyArray<Condition>): boolea
 /** Why a condition cannot be kept, or undefined. */
 export function badCondition({ field, op, value }: Condition): string | undefined {
   if (field.trim() === "") return "a condition names a field"
+  if (field.startsWith("header:") && !headerName.test(field.slice(7).trim()))
+    return `${field} is not a header's name`
   const wanted = several(value)
   if (op !== "exists" && (wanted.length === 0 || wanted.some((one) => one === "")))
     return `${field} ${op} what?`
@@ -114,6 +122,18 @@ export function nestsTooDeep(json: string): boolean {
   }
   return false
 }
+const storable = (text: string): string =>
+  text.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "\ufffd")
+/** JSON a jsonb column takes: it refuses a NUL and half a character, in a name too. */
+export const jsonText = (value: unknown): string =>
+  JSON.stringify(value, (_key, one: unknown) =>
+    typeof one === "string"
+      ? storable(one)
+      : typeof one === "object" && one !== null && !Array.isArray(one)
+        ? Object.fromEntries(Object.entries(one).map(([key, held]) => [storable(key), held]))
+        : one,
+  )
+
 /** Data as text to read. Laid out over lines only when that costs little: indents grow with depth. */
 export const readable = (data: unknown): string => {
   if (tooDeep(data)) return "(nested too deeply to show)"

@@ -551,6 +551,12 @@ const steps: readonly string[] = [
    CREATE TABLE push_seen(source TEXT NOT NULL REFERENCES push_sources ON DELETE CASCADE, id TEXT NOT NULL,
      at BIGINT NOT NULL, entry BIGINT, PRIMARY KEY(source,id));
    CREATE INDEX push_seen_at ON push_seen(at);`,
+  // A route's decision (decisions/rules.ts), and what it came to for each delivery.
+  // `held_to`: the last delivery there was when lasso held the route, which waits with those before it.
+  `ALTER TABLE push_routes ADD COLUMN decision JSONB;
+   ALTER TABLE push_routes ADD COLUMN held_to BIGINT;
+   ALTER TABLE push_deliveries ADD COLUMN verdict JSONB;
+   CREATE INDEX push_deliveries_deciding ON push_deliveries(id) WHERE state='deciding';`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

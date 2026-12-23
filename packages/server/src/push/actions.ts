@@ -6,6 +6,8 @@ import { action, ActionError, type LassoAction } from "../actions.ts"
 import { gatewayContext } from "../gateway/http.ts"
 import type { Caller } from "../gateway/registry.ts"
 import { signedHeaders } from "../jobs/hook.ts"
+import { DecisionInput } from "../decisions/actions.ts"
+import { asksModel, badDecision, type Decision } from "../decisions/rules.ts"
 import { badCondition } from "./match.ts"
 import {
   type Condition,
@@ -33,6 +35,8 @@ export interface PushDeps {
   /** Runs a request through the webhook as a sender's would. */
   readonly hook: (request: Request, id: string) => Promise<Response>
   readonly poke: () => void
+  /** Why a decision's questions cannot be asked of its model, or undefined. */
+  readonly badModel: (decision: Decision) => Promise<string | undefined>
   readonly url: (path: string) => string
 }
 
@@ -70,6 +74,12 @@ const routeInput = {
       description: "Send what gathers at these times as one message, instead of as it comes.",
     }),
   ),
+  decision: optional(
+    S.NullOr(DecisionInput).annotate({
+      description:
+        "Decide each item's outcome: rules in order, the first that holds, on the item, on a decision model's answers, or both. What the model does not answer is delivered.",
+    }),
+  ),
   shadow: optional(S.Boolean.annotate({ description: "Decide and record, and send nothing." })),
   content: optional(
     S.Literals(["inline", "pointer"]).annotate({
@@ -78,6 +88,9 @@ const routeInput = {
   ),
   enabled: optional(S.Boolean),
 }
+/** Why a route only watches though nobody asked it to. */
+export const modelChanged =
+  "its model changed, and numbers set for one do not hold for another: look at what it decides, then let it send"
 const nameRule = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/
 
 export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
@@ -178,13 +191,37 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
   }
   const fields = async (name: string, given: RouteInput, was?: Route): Promise<RouteFields> => {
     const digest = given.digest === undefined ? (was?.digest ?? null) : digestOf(given.digest)
+    const decision =
+      given.decision === undefined ? (was?.decision ?? null) : (given.decision as Decision | null)
+    if (decision !== null && given.decision !== undefined) {
+      const bad = badDecision(decision) ?? (await deps.badModel(decision))
+      if (bad) throw new ActionError(bad)
+    }
+    const gathers =
+      decision?.otherwise === "digest" || decision?.rules.some((one) => one.outcome === "digest")
+    if (gathers && digest === null)
+      throw new ActionError("a rule puts items in a digest: give the digest its times")
+    // Another model means its numbers otherwise: it only watches until it is let send.
+    const changed =
+      was?.decision != null &&
+      decision !== null &&
+      asksModel(decision) &&
+      was.decision.model !== decision.model
     return {
       name,
+      decision,
       target: given.to === undefined && was ? was.target : await targetOf(given.to),
       filter: conditions(given.filter ?? was?.filter ?? []),
       digest,
       outcome: digest === null ? "deliver" : "digest",
-      mode: given.shadow === undefined ? (was?.mode ?? "live") : given.shadow ? "shadow" : "live",
+      mode:
+        given.shadow === undefined
+          ? changed
+            ? "shadow"
+            : (was?.mode ?? "live")
+          : given.shadow
+            ? "shadow"
+            : "live",
       content: given.content ?? was?.content ?? "inline",
       enabled: given.enabled ?? was?.enabled ?? true,
     }
@@ -196,10 +233,12 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     to: whoOfTarget(route.target) ?? null,
     filter: route.filter,
     digest: route.digest,
+    ...(route.decision === null ? {} : { decision: route.decision }),
     shadow: route.mode === "shadow",
     content: route.content,
     enabled: route.enabled,
     ...(route.problem === null ? {} : { problem: route.problem }),
+    ...(route.held_to === null ? {} : { held: true }),
   })
   const sourceView = async (source: Source) => ({
     id: source.id,
@@ -316,7 +355,15 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           if (change.to !== undefined) await mayAim(source)
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
-          await store.saveRoute(source.id, await fields(next, change, route), route.id)
+          const made = await fields(next, change, route)
+          // Held until it is let send in so many words: nothing else that is changed lets go of it.
+          const hold =
+            change.shadow !== undefined
+              ? "release"
+              : made.mode === "shadow" && route.mode === "live"
+                ? { why: modelChanged }
+                : null
+          await store.saveRoute(source.id, made, route.id, hold)
           deps.poke()
           return { source: await sourceView(source) }
         }),
@@ -429,6 +476,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
                 entry: one.entry,
                 state: one.state,
                 at: new Date(one.created).toISOString(),
+                ...(one.verdict === null ? {} : { verdict: one.verdict, outcome: one.outcome }),
                 ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
               }),
             ),

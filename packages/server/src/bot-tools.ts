@@ -63,6 +63,12 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   list_mcp_event_subscriptions: "open",
   unsubscribe_mcp_event: "open",
   read_mcp_event: "open",
+  // Asking a decision model is a bot's as an agent's; which there are to ask is the person's.
+  decide: "open",
+  get_decision_models: "open",
+  set_decision_models: "admin",
+  change_decision_models: "admin",
+  test_decision_model: "admin",
   // Pushes: a bot makes and sees those to itself (push/actions.ts, by the calling bot's token).
   list_pushes: "open",
   create_push: "open",

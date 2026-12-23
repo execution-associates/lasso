@@ -17,9 +17,13 @@ export const Route = S.Struct({
   filter: S.Array(Condition),
   digest: S.NullOr(S.Struct({ times: S.Array(S.String), zone: S.String })),
   shadow: S.Boolean,
+  decision: S.optionalKey(
+    S.Struct({ model: S.NullOr(S.String), rules: S.Array(S.Unknown), otherwise: S.String }),
+  ),
   content: S.Literals(["inline", "pointer"]),
   enabled: S.Boolean,
   problem: S.optionalKey(S.String),
+  held: S.optionalKey(S.Boolean),
 })
 export type Route = typeof Route.Type
 export const Source = S.Struct({
@@ -42,6 +46,13 @@ export const Delivery = S.Struct({
   state: S.String,
   at: S.String,
   error: S.optionalKey(S.String),
+  outcome: S.optionalKey(S.String),
+  verdict: S.optionalKey(
+    S.Struct({
+      rule: S.NullOr(S.String),
+      unclassified: S.optionalKey(S.String),
+    }),
+  ),
 })
 export type Delivery = typeof Delivery.Type
 const Made = S.Struct({

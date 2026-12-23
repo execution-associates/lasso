@@ -85,6 +85,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Monthly grant",
     "Renews on day",
   ]),
+  row("models", "decisions", "Decision models", [
+    "Jev, Clef, Gemini Decision",
+    "Add a decision model",
+  ]),
   row("models", "fallbacks", "Fallbacks", ["Retries first", "Rest", "Afterwards"]),
 
   row("notifications", "devices", "Devices", ["Turn on for this browser", "Push key"]),

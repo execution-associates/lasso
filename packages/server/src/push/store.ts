@@ -3,10 +3,11 @@
 // so what a sender was told is accepted is neither lost nor taken twice.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
+import { jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import type {
   Condition,
   Delivery,
@@ -47,6 +48,8 @@ const waitMs = 7 * 86_400_000
 const waitMost = 5000
 /** What a delivery keeps of an item: more than is ever sent. The log has it whole. */
 const payloadCap = 20_000
+/** What is looked at to decide of it: as much as the log keeps. */
+const judgedCap = 256 * 1024
 /** Items of one burst go together: the first waits this long for the rest. */
 export const burstMs = 10_000
 
@@ -79,6 +82,7 @@ export interface RouteFields {
   readonly filter: ReadonlyArray<Condition>
   readonly outcome: Outcome
   readonly digest: Digest | null
+  readonly decision: Decision | null
   readonly mode: Route["mode"]
   readonly content: Route["content"]
   readonly enabled: boolean
@@ -211,13 +215,43 @@ export class PushStore {
    * A route, new or changed. What already waits on it goes on by the route as
    * it now is: nothing is left waiting for what is no longer there.
    */
-  saveRoute(source: string, fields: RouteFields, id = newId("rte")): Promise<Route> {
+  saveRoute(
+    source: string,
+    fields: RouteFields,
+    id = newId("rte"),
+    /**
+     * Why it is held from now on; `release` lets go of a hold it is under. Else
+     * a hold stays, one that came after the caller looked at the route too.
+     */
+    hold: "release" | { readonly why: string } | null = null,
+  ): Promise<Route> {
     return this.db.tx(async () => {
-      const route = await this.writeRoute(source, fields, id)
+      const before = hold === "release" ? undefined : await this.route(id)
+      const was = before?.held_to == null ? undefined : before
+      let route = await this.writeRoute(source, was ? { ...fields, mode: "shadow" } : fields, id)
+      const why = was ? was.problem : hold === "release" ? null : hold?.why
+      if (why != null && route.target !== null) {
+        await this.db.run(
+          `UPDATE push_routes SET problem=?,held_to=COALESCE(?::bigint,
+             (SELECT COALESCE(max(id),0) FROM push_deliveries)) WHERE id=?`,
+          why,
+          was?.held_to ?? null,
+          id,
+        )
+        route = (await this.route(id))!
+        // It waits, whatever else is changed; a digest it no longer gathers for waits with the rest.
+        if (route.digest === null)
+          await this.db.run(
+            "UPDATE push_deliveries SET state='waiting',due=? WHERE route=? AND state='digest'",
+            this.now(),
+            id,
+          )
+        return route
+      }
       const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
       if (ended !== null)
         await this.db.run(
-          "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('waiting','digest')",
+          "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('deciding','waiting','digest')",
           ended,
           this.now(),
           id,
@@ -234,13 +268,13 @@ export class PushStore {
 
   private async writeRoute(source: string, fields: RouteFields, id: string): Promise<Route> {
     const row = await this.db.get<Parameters<typeof routeOf>[0]>(
-      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,mode,content,enabled,created)
-         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?,?,?,?)
+      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,decision,mode,content,enabled,created)
+         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?,?,?,?)
        ON CONFLICT (id) DO UPDATE SET name=excluded.name,target=excluded.target,filter=excluded.filter,
          outcome=excluded.outcome,
          slot=CASE WHEN push_routes.digest IS DISTINCT FROM excluded.digest THEN NULL ELSE push_routes.slot END,
-         digest=excluded.digest,mode=excluded.mode,content=excluded.content,
-         enabled=excluded.enabled,problem=NULL
+         digest=excluded.digest,decision=excluded.decision,mode=excluded.mode,content=excluded.content,
+         enabled=excluded.enabled,problem=NULL,held_to=NULL
        RETURNING *`,
       id,
       source,
@@ -249,12 +283,31 @@ export class PushStore {
       JSON.stringify(fields.filter),
       fields.outcome,
       fields.digest === null ? null : JSON.stringify(fields.digest),
+      fields.decision === null ? null : JSON.stringify(fields.decision),
       fields.mode,
       fields.content,
       fields.enabled ? 1 : 0,
       this.now(),
     )
     return routeOf(row!)
+  }
+
+  /** Holds the live routes these models decide for: null is the default one. */
+  async holdDecided(models: ReadonlyArray<string | null>, problem: string): Promise<number> {
+    if (models.length === 0) return 0
+    return (
+      await this.db.run(
+        `UPDATE push_routes SET mode='shadow',problem=?,
+             held_to=(SELECT COALESCE(max(id),0) FROM push_deliveries)
+           WHERE mode='live' AND decision IS NOT NULL
+           AND jsonb_path_exists(decision, '$.rules[*].answers[*]')
+           AND (decision->>'model' IN (SELECT jsonb_array_elements_text(?::jsonb))
+             OR (?=1 AND decision->>'model' IS NULL))`,
+        problem,
+        JSON.stringify(models.filter((one) => one !== null)),
+        models.includes(null) ? 1 : 0,
+      )
+    ).changes
   }
 
   async removeRoute(id: string): Promise<void> {
@@ -266,7 +319,7 @@ export class PushStore {
     await this.db.tx(async () => {
       await this.db.run("UPDATE push_routes SET enabled=0, problem=? WHERE id=?", problem, id)
       await this.db.run(
-        "UPDATE push_deliveries SET state='failed', error=?, settled=? WHERE route=? AND state IN ('waiting','digest')",
+        "UPDATE push_deliveries SET state='failed', error=?, settled=? WHERE route=? AND state IN ('deciding','waiting','digest')",
         problem,
         this.now(),
         id,
@@ -335,6 +388,10 @@ export class PushStore {
             ...(headers === undefined ? {} : { headers }),
           },
         })) ?? null
+      const excluded =
+        entry !== null &&
+        (await this.db.get("SELECT 1 FROM log_entries WHERE id=? AND state='excluded'", entry)) !==
+          undefined
       await this.db.run(
         "UPDATE push_seen SET entry=? WHERE source=? AND id=?",
         entry,
@@ -355,7 +412,22 @@ export class PushStore {
         ...(item.title === undefined ? {} : { title: item.title }),
         text: plain(item.text.slice(0, payloadCap)),
       }
-      for (const route of routes) await this.enqueue(route, entry, payload, now)
+      for (const route of routes)
+        await this.enqueue(
+          route,
+          entry,
+          route.decision === null
+            ? payload
+            : {
+                ...payload,
+                ...(item.data === undefined ? {} : { data: item.data }),
+                ...(item.facts === undefined ? {} : { facts: item.facts }),
+                text: plain(item.text.slice(0, judgedCap)),
+                headers: ruledHeaders(route.decision, item.headers),
+                ...(excluded ? { excluded: true as const } : {}),
+              },
+          now,
+        )
       return { entry, duplicate: false }
     })
   }
@@ -378,6 +450,20 @@ export class PushStore {
     now: number,
   ): Promise<void> {
     const outcome = route.target === null ? "log" : route.outcome
+    if (route.decision !== null) {
+      // The model is asked outside this transaction (deliver.ts): a sender never waits for it.
+      await this.db.run(
+        `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created)
+           VALUES (?,?,?::jsonb,'deciding',?,?,?)`,
+        route.id,
+        entry,
+        jsonText(payload),
+        outcome,
+        now,
+        now,
+      )
+      return
+    }
     const state =
       route.mode === "shadow"
         ? "shadow"
@@ -401,7 +487,7 @@ export class PushStore {
          VALUES (?,?,?::jsonb,?,?,?,?,?)`,
       route.id,
       entry,
-      open ? JSON.stringify(payload) : null,
+      open ? jsonText(payload) : null,
       state,
       outcome,
       first?.due ?? now + burstMs,
@@ -410,11 +496,63 @@ export class PushStore {
     )
   }
 
+  /** What a decision came to: the delivery goes on by it, or ends there. */
+  async decided(id: number, verdict: Verdict): Promise<void> {
+    await this.db.tx(async () => {
+      const row = await this.db.get<{ route: string; payload: Payload }>(
+        "SELECT route,payload FROM push_deliveries WHERE id=? AND state='deciding' FOR UPDATE",
+        id,
+      )
+      const route = row && (await this.route(row.route))
+      if (!row || !route) return
+      // Held while it was being asked about: the answer is the other model's, so it waits to be asked again.
+      if (route.held_to !== null && id <= route.held_to) {
+        await this.db.run("UPDATE push_deliveries SET lease_until=0 WHERE id=?", id)
+        return
+      }
+      const now = this.now()
+      const outcome =
+        route.target === null
+          ? "log"
+          : verdict.outcome === "digest" && route.digest === null
+            ? "deliver"
+            : verdict.outcome
+      const state =
+        route.mode === "shadow"
+          ? "shadow"
+          : outcome === "log"
+            ? "logged"
+            : outcome === "digest"
+              ? "digest"
+              : "waiting"
+      const open = state === "waiting" || state === "digest"
+      const {
+        data: _data,
+        facts: _facts,
+        headers: _headers,
+        excluded: _excluded,
+        ...rest
+      } = row.payload
+      const payload = { ...rest, text: rest.text.slice(0, payloadCap) }
+      await this.db.run(
+        `UPDATE push_deliveries SET state=?,outcome=?,verdict=?::jsonb,payload=?::jsonb,lease_until=0,due=?,settled=?
+           WHERE id=?`,
+        state,
+        outcome,
+        jsonText(verdict),
+        open ? jsonText(payload) : null,
+        now + burstMs,
+        open ? null : now,
+        id,
+      )
+    })
+  }
+
   // ---- deliveries --------------------------------------------------------------
 
   async deliveries(route: string, limit = 20): Promise<Array<Omit<Delivery, "payload">>> {
     return this.db.all(
-      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled
+      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled,verdict
          FROM push_deliveries WHERE route=? ORDER BY id DESC LIMIT ?`,
       route,
       Math.min(Math.max(1, limit), 100),
@@ -442,7 +580,7 @@ export class PushStore {
       this.now() - 600_000,
     )
     await this.db.run(
-      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state='waiting' AND created<?",
+      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state IN ('deciding','waiting') AND created<?",
       this.now(),
       this.now() - waitMs,
     )
@@ -457,6 +595,23 @@ export class PushStore {
     await this.db.run("DELETE FROM push_deliveries WHERE settled<?", this.now() - settledMs)
   }
 }
+
+/** The headers a route's rules look at, but one that proves a caller. */
+function ruledHeaders(decision: Decision, headers: Headers | undefined): Record<string, string> {
+  const named = decision.rules.flatMap((rule) =>
+    (rule.item ?? []).flatMap(({ field }) =>
+      field.startsWith("header:") ? [field.slice(7).trim().toLowerCase()] : [],
+    ),
+  )
+  return Object.fromEntries(
+    [...new Set(named)].flatMap((name) => {
+      const value = provesCaller.test(name) ? null : headers?.get(name)
+      return value == null ? [] : [[name, value.slice(0, 1000)] as const]
+    }),
+  )
+}
+export const provesCaller =
+  /^(?:authorization|proxy-authorization|cookie)$|signature|token|secret|api-?key/
 
 export const whoOfTarget = (target: PushTarget | null): string | undefined =>
   target === null

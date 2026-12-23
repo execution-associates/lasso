@@ -119,8 +119,12 @@ import { receive } from "./gateway/events/inbound.ts"
 import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
 import { managedActions } from "./gateway/events/management.ts"
 import { duet, DuetAway } from "./duet.ts"
+import { decisionActions } from "./decisions/actions.ts"
+import { Decisions } from "./decisions/decide.ts"
+import { badQuestions } from "./decisions/model.ts"
+import { asksModel, type Decision, decideItem, stateOf } from "./decisions/rules.ts"
 import { logActions } from "./log/actions.ts"
-import { pushActions } from "./push/actions.ts"
+import { modelChanged, pushActions } from "./push/actions.ts"
 import { Away, PushDelivery } from "./push/deliver.ts"
 import { pushHookPath, servePushHook } from "./push/hook.ts"
 import { readable } from "./push/match.ts"
@@ -813,6 +817,15 @@ const claudeUpdates = new ClaudeUpdates({
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
 const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
+// Decision models: typed questions, quick probabilities (decisions/).
+const decisions = new Decisions(store, async (reference) => {
+  if (!reference.startsWith("secret:")) return resolveRef(reference)
+  const name = reference.slice(7)
+  const got = await agentSecrets.values([name], false, "decision models")
+  const value = got.values[name]
+  if (value === undefined) throw new Error(`the secret ${name}: ${got.missing[name] ?? "unread"}`)
+  return value
+})
 // What is pushed in, and where it goes (push/).
 const pushStore = new PushStore(
   store,
@@ -830,6 +843,7 @@ const pushStore = new PushStore(
   },
 )
 const pushLimiter = new HookLimiter()
+const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
 const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
   servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
@@ -855,6 +869,7 @@ const jobRunner = new JobRunner({
     return { bot, sent: true }
   },
   push: pushTo,
+  decide: (input) => decisions.decide(input),
   createAgent: async ({ repo, prompt, title }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
@@ -1218,6 +1233,45 @@ const pushDelivery = new PushDelivery(
       toDuet.send(channel, text, "Pushes (lasso)").catch((error: unknown) => {
         throw error instanceof DuetAway ? new Away(error.message) : error
       }),
+    // Plain rules see it all, here; the model only what may leave.
+    decide: (item, decision, where) =>
+      decideItem(item, decision, async () => {
+        if (where.excluded) throw new Error("kept out by an exclusion")
+        const safe = await eventLog.forOutside({
+          names: [
+            where.source,
+            where.target,
+            item.from ?? "",
+            item.title ?? "",
+            ...(item.headers?.values() ?? []),
+          ],
+          text: item.text,
+          data: item.data,
+          facts: item.facts,
+        })
+        if ("why" in safe) throw new Error(safe.why)
+        const names = await eventLog.forOutside({
+          names: [],
+          text: `${item.title ?? ""}\n${item.from ?? ""}`,
+        })
+        const [title = "", from = ""] = "why" in names ? [] : names.text.split("\n")
+        return decisions.decide({
+          model: decision.model,
+          state: stateOf(
+            { ...item, title, from, text: safe.text, facts: safe.facts as Record<string, unknown> },
+            // The person's own words, but a secret in them stays here all the same.
+            await eventLog.masked(decision.context),
+          ),
+          questions: Object.fromEntries(
+            await Promise.all(
+              Object.entries(decision.questions).map(
+                async ([id, one]) =>
+                  [id, { ...one, instructions: await eventLog.masked(one.instructions) }] as const,
+              ),
+            ),
+          ),
+        })
+      }),
   },
   () => !shuttingDown && runsLoops && runner.held(),
 )
@@ -1283,6 +1337,9 @@ function startEventDelivery(rt: EventRuntime) {
         return !one && target.address.includes("/") ? "unknown" : "gone"
       },
       page,
+      (address) =>
+        fleet.snapshot().terminals.find((one) => one.address === address)?.status?.state ===
+        "working",
     ),
     terminal: (address) => {
       const { terminals } = fleet.snapshot()
@@ -1645,7 +1702,25 @@ if (runsLoops) {
 }
 const everyAction: ReadonlyArray<LassoAction> = [
   ...logActions(eventLog),
+  ...decisionActions({
+    decisions,
+    moved: (names) => pushStore.holdDecided(names, modelChanged),
+    // The person's own are not counted; a bot's or an agent's cost money.
+    wait: () => {
+      const { principal } = gatewayContext.getStore() ?? {}
+      return principal ? decideLimiter.take(eventLog.who(gatewayContext.getStore())) : 0
+    },
+  }),
   ...pushActions({
+    badModel: async (decision: Decision) => {
+      if (!asksModel(decision)) return undefined
+      try {
+        const model = await decisions.model(decision.model)
+        return badQuestions(decision.questions, model.provider)
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    },
     store: pushStore,
     target: async (principal) => {
       const found = await eventRuntime.target(principal)

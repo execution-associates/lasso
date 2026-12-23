@@ -186,6 +186,38 @@ export class EventLog implements LogSink {
     return this.held
   }
 
+  /**
+   * What of something may leave for a model outside: nothing of what an
+   * exclusion keeps out, and the rest without secrets, codes and card numbers.
+   */
+  async forOutside(given: {
+    readonly names: ReadonlyArray<string>
+    readonly text: string
+    readonly data?: unknown
+    readonly facts?: unknown
+  }): Promise<{ readonly why: string } | { readonly text: string; readonly facts: unknown }> {
+    const { exclusions } = await this.settings()
+    const all = [
+      ...given.names,
+      given.text,
+      JSON.stringify(given.data) ?? "",
+      JSON.stringify(given.facts) ?? "",
+    ]
+    if (excludedBy(all.join("\n"), exclusions) !== undefined)
+      return { why: "kept out by an exclusion" }
+    const masks = this.masks()
+    if (masks === undefined) return { why: "lasso's secrets were not read yet" }
+    const facts = given.facts === undefined ? { data: {} } : cleanData(given.facts, masks)
+    if (facts === undefined) return { why: "its facts are too big to look through" }
+    return { text: cleanText(given.text, masks).text, facts: facts.data }
+  }
+
+  /** Text with lasso's secrets, codes and card numbers taken out; none of it while they are unknown. */
+  async masked(text: string): Promise<string> {
+    const masks = this.masks()
+    return masks === undefined ? "" : cleanText(text, masks).text
+  }
+
   /** Keeps an entry, in the caller's transaction. Its id; undefined when its kind is off. */
   async record(entry: NewEntry): Promise<number | undefined> {
     const settings = await this.settings()

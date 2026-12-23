@@ -473,3 +473,28 @@ test("an agent a bot started is the bot's, however far down; one whose parent is
   expect(["t4", "t5", "t8"].map(of)).toEqual([null, null, null])
   expect(["t6", "t99"].map(of)).toEqual([undefined, undefined])
 })
+
+test("what may leave for a model outside is without secrets and codes, and nothing of what is kept out", async () => {
+  masks = [{ name: "KEY", value: "hunter2-long" }]
+  const given = {
+    names: ["mail"],
+    text: "pass hunter2-long, your code is 482913",
+    facts: { k: "hunter2-long" },
+  }
+  const sent = await log.forOutside(given)
+  expect(sent).toEqual({
+    text: "pass ⟨secret KEY⟩, your code is [code removed]",
+    facts: { k: "⟨secret KEY⟩" },
+  })
+  await log.change({ addExclusion: { name: "x", terms: [{ kind: "word", value: "maple" }] } })
+  const far = `${"y ".repeat(30_000)}maple`
+  for (const one of [
+    { ...given, names: ["Maple desk"] },
+    { ...given, facts: { patient: "maple" } },
+    { ...given, data: { deep: ["maple"] } },
+    { ...given, text: far },
+  ])
+    expect(await log.forOutside(one)).toEqual({ why: "kept out by an exclusion" })
+  masks = undefined
+  expect(await log.forOutside(given)).toMatchObject({ why: expect.stringContaining("secrets") })
+})
