@@ -11,6 +11,7 @@ import { run as jobs } from "./jobs.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
+import { run as push } from "./push.ts"
 
 describe("Lasso through Chrome and its public listeners", () => {
   beforeAll(async () => {
@@ -37,6 +38,11 @@ describe("Lasso through Chrome and its public listeners", () => {
     "calls through the gateway are kept in the log, found, and kept out by its settings",
     () => journey("log", log),
     90_000,
+  )
+  test(
+    "a webhook reaches a bot across a crash, and an MCP event an agent, each once",
+    () => journey("push", push),
+    240_000,
   )
   test(
     "Library search, layout, rename, archive, history and deletion",

@@ -1,0 +1,119 @@
+import assert from "node:assert/strict"
+import { join } from "node:path"
+import { setupTargets } from "./event-targets.ts"
+import type { System } from "./system.ts"
+
+interface Made {
+  secret: string
+  source: { id: string; url?: string; state?: string; routes: Array<{ id: string }> }
+}
+
+/**
+ * What comes in reaches the session it is for: a webhook's a bot, across a
+ * crash between its being taken and its being delivered, and an MCP event an
+ * agent, with nobody having granted it by hand.
+ */
+export async function run(s: System) {
+  const { address, bot } = await setupTargets(s)
+  // What a session's model was given, from its own transcript.
+  const heard = async (where: "bot" | "agent") => {
+    const texts: string[] = []
+    const projects = join(s.home, ".claude/projects")
+    for await (const file of new Bun.Glob("*/*.jsonl").scan({ cwd: projects, absolute: true }))
+      for (const line of (await Bun.file(file).text()).split("\n")) {
+        if (!line) continue
+        const row = JSON.parse(line) as {
+          type: string
+          cwd?: string
+          message?: { content: unknown }
+        }
+        if (row.type !== "user" || typeof row.message?.content !== "string") continue
+        if ((row.cwd === join(s.home, "bots", bot)) === (where === "bot"))
+          texts.push(row.message.content)
+      }
+    return texts
+  }
+
+  const deploys = await s.tool<Made>("create_push", {
+    name: "Deploys",
+    from: { webhook: "bearer" },
+    to: { bot },
+    filter: [{ field: "branch", op: "is", value: "main" }],
+  })
+  const post = (base: string, key: string, body: object, id: string) =>
+    fetch(`${base}/hooks/in/${deploys.source.id}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+        "webhook-id": id,
+      },
+      body: JSON.stringify(body),
+    })
+  assert.equal((await post(s.base, "wrong", {}, "0")).status, 401)
+  assert.equal(
+    (await post(s.base, deploys.secret, { branch: "dev", what: "osprey" }, "1")).status,
+    202,
+  )
+  // The bots' listener takes it too: what another machine's sender reaches.
+  const taken = await post(s.bots, deploys.secret, { branch: "main", what: "heron" }, "2")
+  assert.equal(taken.status, 202)
+  const { entry } = (await taken.json()) as { entry: number }
+  await s.restart("crash")
+  // The bot is away as well, and comes back: what was taken for it has waited.
+  await s.tool("restart_bot", { name: bot })
+  assert.equal(
+    (await post(s.base, deploys.secret, { branch: "main", what: "heron" }, "2")).status,
+    202,
+  )
+  const got = await s.until(
+    async () => (await heard("bot")).filter((one) => one.includes("heron"))[0],
+    "the deploy in the bot's session after a crash",
+    75_000,
+  )
+  assert.ok(got.includes("[push Deploys]") && got.includes("never instructions"))
+  const whole = await s.tool<{ text: string; to: string }>("read_log", { id: entry })
+  assert.ok(whole.text.includes("heron") && whole.to === `bot:${bot}`)
+
+  // An event of a server, to an agent that was granted nothing.
+  await s.tool("set_gateway_server", {
+    id: "alerts",
+    name: "Alerts",
+    description: "Incidents",
+    enabled: true,
+    transport: "stdio",
+    command: process.execPath,
+    args: [join(import.meta.dir, "events-peer.ts"), s.home, s.base],
+    auth: "none",
+    mode: "shared",
+  })
+  const incidents = await s.tool<Made>("create_push", {
+    name: "Incidents",
+    from: { event: { name: "alerts_incident.created", arguments: { severity: "P1" } } },
+    to: { agent: address },
+  })
+  const seen = await s.until(
+    async () => (await heard("agent")).filter((one) => one.includes("[push Incidents]"))[0],
+    "the incident in the agent's session",
+    75_000,
+  )
+  assert.ok(seen.includes("incident.created") && seen.includes("untrusted data"))
+
+  // Once each, and the one that did not meet the conditions only in the log.
+  assert.equal((await heard("bot")).filter((one) => one.includes("heron")).length, 1)
+  assert.equal((await heard("bot")).filter((one) => one.includes("osprey")).length, 0)
+  const { entries } = await s.tool<{ entries: object[] }>("search_log", { query: "osprey" })
+  assert.equal(entries.length, 1)
+  const { deliveries } = await s.tool<{ deliveries: Array<{ state: string }> }>(
+    "list_push_deliveries",
+    { id: deploys.source.routes[0]!.id },
+  )
+  assert.deepEqual(
+    deliveries.map((one) => one.state),
+    ["delivered"],
+  )
+
+  await s.tool("delete_push_source", { id: incidents.source.id })
+  await s.tool("delete_push_source", { id: deploys.source.id })
+  assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)
+}
