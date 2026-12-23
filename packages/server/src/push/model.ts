@@ -2,6 +2,7 @@
 // A source is where it comes in: a webhook, an MCP event, a job's `ctx.push`.
 // A route takes a source's items to a bot, an agent or Duet, or only looks at
 // them. An item is one thing that came in, a delivery that item on one route.
+import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 
 export type SourceKind = "webhook" | "event" | "job"
@@ -55,6 +56,8 @@ export interface Route {
   readonly filter: ReadonlyArray<Condition>
   readonly outcome: Outcome
   readonly digest: Digest | null
+  /** What decides each item's outcome; null sends every one by `outcome`. */
+  readonly decision: Decision | null
   /** `shadow` decides and records, and sends nothing. */
   readonly mode: "live" | "shadow"
   /** `pointer` sends the log id alone, never what came in. */
@@ -86,9 +89,19 @@ export interface Payload {
   readonly from?: string
   readonly title?: string
   readonly text: string
+  /** Kept only while it is being decided. */
+  readonly data?: unknown
+  readonly facts?: Record<string, unknown>
 }
 
-export type DeliveryState = "waiting" | "digest" | "delivered" | "logged" | "shadow" | "failed"
+export type DeliveryState =
+  | "deciding"
+  | "waiting"
+  | "digest"
+  | "delivered"
+  | "logged"
+  | "shadow"
+  | "failed"
 
 export interface Delivery {
   readonly id: number
@@ -104,4 +117,5 @@ export interface Delivery {
   readonly batch: string | null
   readonly created: number
   readonly settled: number | null
+  readonly verdict: Verdict | null
 }

@@ -6,6 +6,8 @@ import { action, ActionError, type LassoAction } from "../actions.ts"
 import { gatewayContext } from "../gateway/http.ts"
 import type { Caller } from "../gateway/registry.ts"
 import { signedHeaders } from "../jobs/hook.ts"
+import { DecisionInput } from "../decisions/actions.ts"
+import { badDecision, type Decision } from "../decisions/rules.ts"
 import { badCondition } from "./match.ts"
 import {
   type Condition,
@@ -33,6 +35,8 @@ export interface PushDeps {
   /** Runs a request through the webhook as a sender's would. */
   readonly hook: (request: Request, id: string) => Promise<Response>
   readonly poke: () => void
+  /** Why a decision's questions cannot be asked of its model, or undefined. */
+  readonly badModel: (decision: Decision) => Promise<string | undefined>
   readonly url: (path: string) => string
 }
 
@@ -68,6 +72,12 @@ const routeInput = {
   digest: optional(
     S.NullOr(DigestInput).annotate({
       description: "Send what gathers at these times as one message, instead of as it comes.",
+    }),
+  ),
+  decision: optional(
+    S.NullOr(DecisionInput).annotate({
+      description:
+        "Decide each item's outcome: rules in order, the first that holds, on the item, on a decision model's answers, or both. What the model does not answer is delivered.",
     }),
   ),
   shadow: optional(S.Boolean.annotate({ description: "Decide and record, and send nothing." })),
@@ -178,13 +188,34 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
   }
   const fields = async (name: string, given: RouteInput, was?: Route): Promise<RouteFields> => {
     const digest = given.digest === undefined ? (was?.digest ?? null) : digestOf(given.digest)
+    const decision =
+      given.decision === undefined ? (was?.decision ?? null) : (given.decision as Decision | null)
+    if (decision !== null && given.decision !== undefined) {
+      const bad = badDecision(decision) ?? (await deps.badModel(decision))
+      if (bad) throw new ActionError(bad)
+    }
+    const gathers =
+      decision?.otherwise === "digest" || decision?.rules.some((one) => one.outcome === "digest")
+    if (gathers && digest === null)
+      throw new ActionError("a rule puts items in a digest: give the digest its times")
+    // Another model means its numbers otherwise: it only watches until it is let send.
+    const changed =
+      was?.decision != null && decision !== null && was.decision.model !== decision.model
     return {
       name,
+      decision,
       target: given.to === undefined && was ? was.target : await targetOf(given.to),
       filter: conditions(given.filter ?? was?.filter ?? []),
       digest,
       outcome: digest === null ? "deliver" : "digest",
-      mode: given.shadow === undefined ? (was?.mode ?? "live") : given.shadow ? "shadow" : "live",
+      mode:
+        given.shadow === undefined
+          ? changed
+            ? "shadow"
+            : (was?.mode ?? "live")
+          : given.shadow
+            ? "shadow"
+            : "live",
       content: given.content ?? was?.content ?? "inline",
       enabled: given.enabled ?? was?.enabled ?? true,
     }
@@ -196,6 +227,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     to: whoOfTarget(route.target) ?? null,
     filter: route.filter,
     digest: route.digest,
+    ...(route.decision === null ? {} : { decision: route.decision }),
     shadow: route.mode === "shadow",
     content: route.content,
     enabled: route.enabled,
@@ -429,6 +461,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
                 entry: one.entry,
                 state: one.state,
                 at: new Date(one.created).toISOString(),
+                ...(one.verdict === null ? {} : { verdict: one.verdict, outcome: one.outcome }),
                 ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
               }),
             ),

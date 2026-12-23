@@ -3,6 +3,7 @@
 // so what a sender was told is accepted is neither lost nor taken twice.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import type { Db } from "@lasso/chat-server/pg"
+import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
@@ -79,6 +80,7 @@ export interface RouteFields {
   readonly filter: ReadonlyArray<Condition>
   readonly outcome: Outcome
   readonly digest: Digest | null
+  readonly decision: Decision | null
   readonly mode: Route["mode"]
   readonly content: Route["content"]
   readonly enabled: boolean
@@ -217,7 +219,7 @@ export class PushStore {
       const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
       if (ended !== null)
         await this.db.run(
-          "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('waiting','digest')",
+          "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('deciding','waiting','digest')",
           ended,
           this.now(),
           id,
@@ -234,12 +236,12 @@ export class PushStore {
 
   private async writeRoute(source: string, fields: RouteFields, id: string): Promise<Route> {
     const row = await this.db.get<Parameters<typeof routeOf>[0]>(
-      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,mode,content,enabled,created)
-         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?,?,?,?)
+      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,decision,mode,content,enabled,created)
+         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?,?,?,?)
        ON CONFLICT (id) DO UPDATE SET name=excluded.name,target=excluded.target,filter=excluded.filter,
          outcome=excluded.outcome,
          slot=CASE WHEN push_routes.digest IS DISTINCT FROM excluded.digest THEN NULL ELSE push_routes.slot END,
-         digest=excluded.digest,mode=excluded.mode,content=excluded.content,
+         digest=excluded.digest,decision=excluded.decision,mode=excluded.mode,content=excluded.content,
          enabled=excluded.enabled,problem=NULL
        RETURNING *`,
       id,
@@ -249,6 +251,7 @@ export class PushStore {
       JSON.stringify(fields.filter),
       fields.outcome,
       fields.digest === null ? null : JSON.stringify(fields.digest),
+      fields.decision === null ? null : JSON.stringify(fields.decision),
       fields.mode,
       fields.content,
       fields.enabled ? 1 : 0,
@@ -266,7 +269,7 @@ export class PushStore {
     await this.db.tx(async () => {
       await this.db.run("UPDATE push_routes SET enabled=0, problem=? WHERE id=?", problem, id)
       await this.db.run(
-        "UPDATE push_deliveries SET state='failed', error=?, settled=? WHERE route=? AND state IN ('waiting','digest')",
+        "UPDATE push_deliveries SET state='failed', error=?, settled=? WHERE route=? AND state IN ('deciding','waiting','digest')",
         problem,
         this.now(),
         id,
@@ -355,7 +358,19 @@ export class PushStore {
         ...(item.title === undefined ? {} : { title: item.title }),
         text: plain(item.text.slice(0, payloadCap)),
       }
-      for (const route of routes) await this.enqueue(route, entry, payload, now)
+      for (const route of routes)
+        await this.enqueue(
+          route,
+          entry,
+          route.decision === null
+            ? payload
+            : {
+                ...payload,
+                ...(item.data === undefined ? {} : { data: item.data }),
+                ...(item.facts === undefined ? {} : { facts: item.facts }),
+              },
+          now,
+        )
       return { entry, duplicate: false }
     })
   }
@@ -378,6 +393,20 @@ export class PushStore {
     now: number,
   ): Promise<void> {
     const outcome = route.target === null ? "log" : route.outcome
+    if (route.decision !== null) {
+      // The model is asked outside this transaction (deliver.ts): a sender never waits for it.
+      await this.db.run(
+        `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created)
+           VALUES (?,?,?::jsonb,'deciding',?,?,?)`,
+        route.id,
+        entry,
+        JSON.stringify(payload),
+        outcome,
+        now,
+        now,
+      )
+      return
+    }
     const state =
       route.mode === "shadow"
         ? "shadow"
@@ -410,11 +439,51 @@ export class PushStore {
     )
   }
 
+  /** What a decision came to: the delivery goes on by it, or ends there. */
+  async decided(id: number, verdict: Verdict): Promise<void> {
+    await this.db.tx(async () => {
+      const row = await this.db.get<{ route: string; payload: Payload }>(
+        "SELECT route,payload FROM push_deliveries WHERE id=? AND state='deciding' FOR UPDATE",
+        id,
+      )
+      const route = row && (await this.route(row.route))
+      if (!row || !route) return
+      const now = this.now()
+      const outcome =
+        route.target === null
+          ? "log"
+          : verdict.outcome === "digest" && route.digest === null
+            ? "deliver"
+            : verdict.outcome
+      const state =
+        route.mode === "shadow"
+          ? "shadow"
+          : outcome === "log"
+            ? "logged"
+            : outcome === "digest"
+              ? "digest"
+              : "waiting"
+      const open = state === "waiting" || state === "digest"
+      const { data: _data, facts: _facts, ...payload } = row.payload
+      await this.db.run(
+        `UPDATE push_deliveries SET state=?,outcome=?,verdict=?::jsonb,payload=?::jsonb,lease_until=0,due=?,settled=?
+           WHERE id=?`,
+        state,
+        outcome,
+        JSON.stringify(verdict),
+        open ? JSON.stringify(payload) : null,
+        now + burstMs,
+        open ? null : now,
+        id,
+      )
+    })
+  }
+
   // ---- deliveries --------------------------------------------------------------
 
   async deliveries(route: string, limit = 20): Promise<Array<Omit<Delivery, "payload">>> {
     return this.db.all(
-      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled
+      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled,verdict
          FROM push_deliveries WHERE route=? ORDER BY id DESC LIMIT ?`,
       route,
       Math.min(Math.max(1, limit), 100),
@@ -442,7 +511,7 @@ export class PushStore {
       this.now() - 600_000,
     )
     await this.db.run(
-      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state='waiting' AND created<?",
+      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state IN ('deciding','waiting') AND created<?",
       this.now(),
       this.now() - waitMs,
     )

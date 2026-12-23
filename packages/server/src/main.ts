@@ -119,7 +119,12 @@ import { receive } from "./gateway/events/inbound.ts"
 import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
 import { managedActions } from "./gateway/events/management.ts"
 import { duet, DuetAway } from "./duet.ts"
+import { decisionActions } from "./decisions/actions.ts"
+import { Decisions } from "./decisions/decide.ts"
+import { badQuestions } from "./decisions/model.ts"
+import { type Decision, decideItem, stateOf } from "./decisions/rules.ts"
 import { logActions } from "./log/actions.ts"
+import { excludedBy } from "./log/clean.ts"
 import { pushActions } from "./push/actions.ts"
 import { Away, PushDelivery } from "./push/deliver.ts"
 import { pushHookPath, servePushHook } from "./push/hook.ts"
@@ -813,6 +818,15 @@ const claudeUpdates = new ClaudeUpdates({
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
 const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
+// Decision models: typed questions, quick probabilities (decisions/).
+const decisions = new Decisions(store, async (reference) => {
+  if (!reference.startsWith("secret:")) return resolveRef(reference)
+  const name = reference.slice(7)
+  const got = await agentSecrets.values([name], false, "decision models")
+  const value = got.values[name]
+  if (value === undefined) throw new Error(`the secret ${name}: ${got.missing[name] ?? "unread"}`)
+  return value
+})
 // What is pushed in, and where it goes (push/).
 const pushStore = new PushStore(
   store,
@@ -855,6 +869,7 @@ const jobRunner = new JobRunner({
     return { bot, sent: true }
   },
   push: pushTo,
+  decide: (input) => decisions.decide(input),
   createAgent: async ({ repo, prompt, title }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
@@ -1218,6 +1233,24 @@ const pushDelivery = new PushDelivery(
       toDuet.send(channel, text, "Pushes (lasso)").catch((error: unknown) => {
         throw error instanceof DuetAway ? new Away(error.message) : error
       }),
+    decide: async (item, decision) => {
+      // What the person keeps out of the log is not sent to a model either.
+      const { exclusions } = await eventLog.settings()
+      if (
+        excludedBy(
+          [item.from, item.title, item.text, JSON.stringify(item.data)].join("\n"),
+          exclusions,
+        )
+      )
+        return { outcome: "deliver", rule: null, unclassified: "kept out by an exclusion" }
+      return decideItem(item, decision, () =>
+        decisions.decide({
+          model: decision.model,
+          state: stateOf(item, decision.context),
+          questions: decision.questions,
+        }),
+      )
+    },
   },
   () => !shuttingDown && runsLoops && runner.held(),
 )
@@ -1645,7 +1678,17 @@ if (runsLoops) {
 }
 const everyAction: ReadonlyArray<LassoAction> = [
   ...logActions(eventLog),
+  ...decisionActions(decisions),
   ...pushActions({
+    badModel: async (decision: Decision) => {
+      if (!decision.rules.some((one) => one.answers?.length)) return undefined
+      try {
+        const model = await decisions.model(decision.model)
+        return badQuestions(decision.questions, model.provider)
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    },
     store: pushStore,
     target: async (principal) => {
       const found = await eventRuntime.target(principal)

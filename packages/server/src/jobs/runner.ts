@@ -8,6 +8,7 @@
 // A secret reaches the script only as an environment variable of a part,
 // and every value is cut out (••••) of what lasso keeps: the log, each
 // step's answer and error, the run's output.
+import type { Questions } from "../decisions/model.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { homedir } from "node:os"
@@ -37,6 +38,12 @@ export interface RunnerDeps {
   readonly sendToBot: (bot: string, text: string, clientId: string) => Promise<unknown>
   /** Takes an item for a push source; a refusal is told to the script. */
   readonly push?: (source: string, item: PushItem) => Promise<unknown>
+  /** Asks a decision model (decisions/). */
+  readonly decide?: (input: {
+    state: unknown
+    questions: Questions
+    model?: string | undefined
+  }) => Promise<unknown>
   readonly createAgent: (args: {
     repo: string
     prompt: string
@@ -891,6 +898,18 @@ export class JobRunner implements JobWorkService {
           throw new JobError(error instanceof Error ? error.message : String(error), status)
         }
         return {}
+      }
+      case "decide": {
+        if (!this.deps.decide) throw new JobError("decision models cannot be asked yet", 503)
+        try {
+          return await this.deps.decide({
+            state: body.state,
+            questions: (body.questions ?? {}) as Questions,
+            model: typeof body.model === "string" ? body.model : undefined,
+          })
+        } catch (error) {
+          throw new JobError(error instanceof Error ? error.message : String(error), 422)
+        }
       }
       case "agent": {
         const made = await this.deps.createAgent({

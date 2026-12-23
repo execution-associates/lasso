@@ -81,6 +81,11 @@ export interface Context<I = unknown> {
   /** A message in a bot's chat, sent once. */
   bot(name: string, text: string, options?: NodeOptions): Promise<void>
   /**
+   * Asks a decision model (Settings › Models) typed questions: noul (yes or
+   * no, 0 to 1), choice, score. Every question is answered or it throws.
+   */
+  decide(ask: DecideInput, options?: NodeOptions): Promise<Decided>
+  /**
    * Hands lasso something for a push source of kind job (create_push), whose
    * routes take it to a bot, an agent or Duet. Kept in the log; the same id
    * again is taken once.
@@ -112,6 +117,46 @@ export interface Context<I = unknown> {
   ): Promise<ReadonlyArray<RunResult<T>>>
   /** A line in the run's log; console.log does the same. */
   log(...values: ReadonlyArray<unknown>): void
+}
+
+export type Question =
+  | {
+      readonly type: "noul"
+      readonly instructions: string
+      readonly criteria?: { readonly true?: string; readonly false?: string }
+    }
+  | {
+      readonly type: "choice"
+      readonly instructions: string
+      readonly criteria: Readonly<Record<string, string>>
+    }
+  | {
+      readonly type: "score"
+      readonly instructions: string
+      readonly criteria: ReadonlyArray<string>
+    }
+export interface DecideInput {
+  readonly state: unknown
+  readonly questions: Readonly<Record<string, Question>>
+  /** By name; the default one otherwise. */
+  readonly model?: string
+}
+export interface Decided {
+  readonly model: string
+  readonly answers: Readonly<
+    Record<
+      string,
+      {
+        readonly noul?: number
+        readonly choice?: string
+        readonly score?: number
+        readonly confidence?: number
+        readonly probabilities?: Readonly<Record<string, number>>
+      }
+    >
+  >
+  readonly input_tokens: number | null
+  readonly ms: number
 }
 
 /** Something for a push source: `text` is what is read, the rest is what routes look at. */
@@ -323,6 +368,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
       const key = keyOf(`bot ${name}`)
       await keyed(key, {}, () => call("bot", { bot: name, text, key }))
     },
+    decide: async (ask) => keyed(keyOf("decide"), {}, () => call<Decided>("decide", { ...ask })),
     push: async (source, item) => {
       const key = keyOf(`push ${source}`)
       await keyed(key, {}, () => call("push", { source, item, key }))

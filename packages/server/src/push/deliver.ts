@@ -8,7 +8,8 @@ import { createHmac, randomBytes } from "node:crypto"
 import { hash } from "../gateway/events/model.ts"
 import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
-import type { Payload, PushTarget, Route } from "./model.ts"
+import type { Decision, Verdict } from "../decisions/rules.ts"
+import type { Payload, PushItem, PushTarget, Route } from "./model.ts"
 import type { PushStore } from "./store.ts"
 
 /** The target is not there now, but may be again: tried on, never counted as a failure. */
@@ -17,6 +18,8 @@ export class Away extends Error {}
 export interface PushSenders {
   readonly bot: (id: string, event: { id: string; content: string }) => Promise<unknown>
   readonly duet: (channel: string, text: string) => Promise<unknown>
+  /** What becomes of an item by its route's decision. Never rejects: what cannot be judged is delivered. */
+  readonly decide?: (item: PushItem, decision: Decision) => Promise<Verdict>
 }
 
 interface Row {
@@ -28,12 +31,17 @@ interface Row {
   due: number
   lease_until: number
   batch: string | null
+  created: number
   name: string
   target: PushTarget
   content: Route["content"]
 }
 
 const tries = 12
+/** Decisions asked for at once. */
+const decidingMost = 8
+/** A push that has waited this long goes to an agent that is at work: it takes it at its next step. */
+const patienceMs = 5 * 60_000
 const leaseMs = 60_000
 const limits = { bot: 48_000, duet: 19_500 }
 const backoff = (attempts: number) => Math.min(600_000, 2000 * 2 ** Math.min(attempts, 9))
@@ -72,6 +80,7 @@ export class PushDelivery {
   private looking: Promise<void> | undefined
   /** The targets being sent to: a slow one holds up only itself. */
   private readonly sending = new Map<string, Promise<void>>()
+  private readonly deciding = new Map<number, Promise<void>>()
   // What came in is put between marks made with this, which nobody outside can guess.
   private readonly salt = randomBytes(16)
 
@@ -88,12 +97,13 @@ export class PushDelivery {
       this.looking = undefined
     })
     await this.looking
-    await Promise.all(this.sending.values())
+    await Promise.all([...this.sending.values(), ...this.deciding.values()])
   }
 
   private async look(): Promise<void> {
     if (!this.held()) return
     await this.digests()
+    await this.decisions()
     const lines = new Map<string, Row[]>()
     for (const row of await this.waiting("target->>'kind' IN ('bot','duet')")) {
       const key = JSON.stringify(row.target)
@@ -110,10 +120,55 @@ export class PushDelivery {
     }
   }
 
+  /** Asks for what is to be decided, oldest first, a few at a time. */
+  private async decisions(): Promise<void> {
+    const free = decidingMost - this.deciding.size
+    if (free <= 0) return
+    const { db } = this.store
+    const rows = await db.all<{ id: number; payload: Payload; decision: Decision | null }>(
+      `SELECT d.id,d.payload,r.decision FROM push_deliveries d JOIN push_routes r ON r.id=d.route
+         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=? ORDER BY d.id LIMIT ?`,
+      this.now(),
+      decidingMost * 2,
+    )
+    for (const row of rows.filter((one) => !this.deciding.has(one.id)).slice(0, free)) {
+      const { changes } = await db.run(
+        "UPDATE push_deliveries SET lease_until=? WHERE id=? AND state='deciding' AND lease_until<=?",
+        this.now() + leaseMs,
+        row.id,
+        this.now(),
+      )
+      if (changes === 0) continue
+      this.deciding.set(
+        row.id,
+        this.decideOne(row)
+          .catch((error: unknown) => console.log(`push: ${row.id} was not decided: ${error}`))
+          .finally(() => this.deciding.delete(row.id)),
+      )
+    }
+  }
+
+  private async decideOne(row: {
+    id: number
+    payload: Payload | null
+    decision: Decision | null
+  }): Promise<void> {
+    // Its decision was taken off the route meanwhile, or there is nothing to judge by.
+    const verdict: Verdict =
+      row.decision === null || row.payload === null || !this.send.decide
+        ? { outcome: "deliver", rule: null }
+        : await this.send.decide(row.payload, row.decision).catch((error: unknown) => ({
+            outcome: "deliver" as const,
+            rule: null,
+            unclassified: String(error),
+          }))
+    await this.store.decided(row.id, verdict)
+  }
+
   private waiting(which: string): Promise<Row[]> {
     return this.store.db.all<Row>(
       `SELECT * FROM (
-         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,r.name,r.target,r.content,
+         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.created,r.name,r.target,r.content,
            row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
@@ -243,7 +298,7 @@ export class PushDelivery {
             createdMs: target.createdMs,
             seq: -row.id - base,
             line: line(sentOf(row)),
-            mode: "idle",
+            mode: this.now() - row.created > patienceMs ? "now" : "idle",
             ...(row.lease_until > this.now() ? { until: row.lease_until } : {}),
           })
         }
