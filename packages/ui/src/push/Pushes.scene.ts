@@ -10,6 +10,8 @@ import {
   LoadPushes,
   Pushes,
   PushesMessage as M,
+  Rotate,
+  Save,
 } from "./Pushes.ts"
 
 const now = Date.parse("2026-12-23T12:00:00Z")
@@ -69,13 +71,36 @@ describe("pushes", () => {
           sources: [{ ...shared, routes: [...shared.routes, route("other", "bot:sales")] }],
         }),
       )
-      s.click(HtmlLocator.role("button", { name: "Remove" }))
+      s.click(HtmlLocator.role("button", { name: "Remove Mine" }))
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectExact(
         Act.make({ what: { unroute: "ra" } }),
       )
       s.resolve(Act, M.Done())
       s.resolve(LoadPushes, M.Loaded({ sources: [] }))
     }),
+  )
+
+  it.effect(
+    "a secret not copied yet outlives an edit, and a new one leaves an open form alone",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(Pushes, { now, only: "bot:ops", targets: [] })
+        const sources = [source("a", "Mine", "bot:ops"), source("b", "Other", "bot:ops")]
+        const secret = (of: string) => ({ source: of, value: `key-${of}`, how: "" })
+        s.resolve(LoadPushes, M.Loaded({ sources }))
+        s.click(HtmlLocator.role("button", { name: "New secret for Mine" }))
+        s.resolve(Rotate, M.Rotated({ secret: secret("a") }))
+        s.resolve(LoadPushes, M.Loaded({ sources }))
+        s.click(HtmlLocator.role("button", { name: "Edit Mine" }))
+        s.click(HtmlLocator.role("button", { name: "New secret for Other" }))
+        s.resolve(Rotate, M.Rotated({ secret: secret("b") }))
+        s.resolve(LoadPushes, M.Loaded({ sources }))
+        s.click(HtmlLocator.role("button", { name: "Save" }))
+        s.resolve(Save, M.Made({ secret: null }))
+        s.resolve(LoadPushes, M.Loaded({ sources }))
+        s.expect(HtmlLocator.role("status", { name: "Secret of Mine" })).toExist()
+        s.expect(HtmlLocator.role("status", { name: "Secret of Other" })).toExist()
+      }),
   )
 
   it("an edit keeps what the form does not show, and changes only what was changed", () => {
@@ -85,6 +110,7 @@ describe("pushes", () => {
       filter: [
         { field: "action", op: "is" as const, value: ["opened", "reopened"] },
         { field: "header:x-kind", op: "exists" as const },
+        { field: "title", op: "contains" as const, value: "Build | failed " },
       ],
       digest: { times: ["06:00"], zone: "Asia/Tokyo" },
     }

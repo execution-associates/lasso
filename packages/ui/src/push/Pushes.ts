@@ -71,6 +71,12 @@ const emptyDraft = (to: string, from: Draft["from"] = "webhook"): Draft => ({
   times: "",
   content: "inline",
 })
+/** A condition as the form shows it. */
+const shownAs = ({ field, op, value }: Condition): typeof DraftCondition.Type => ({
+  field,
+  op,
+  value: value === undefined ? "" : typeof value === "string" ? value : value.join(" | "),
+})
 /** What is there, as the form shows it. */
 export const draftOf = (source: Source, route: Route): Draft => ({
   name: source.name,
@@ -79,11 +85,7 @@ export const draftOf = (source: Source, route: Route): Draft => ({
   event: source.event?.name ?? "",
   arguments: "",
   to: route.to ?? "",
-  conditions: route.filter.map(({ field, op, value }) => ({
-    field,
-    op,
-    value: value === undefined ? "" : typeof value === "string" ? value : value.join(" | "),
-  })),
+  conditions: route.filter.map(shownAs),
   times: route.digest?.times.join(" ") ?? "",
   content: route.content,
 })
@@ -93,6 +95,14 @@ const Secret = Schema.Struct({
   value: Schema.String,
   how: Schema.String,
 })
+
+const withSecret = (
+  had: ReadonlyArray<typeof Secret.Type>,
+  secret: typeof Secret.Type,
+): ReadonlyArray<typeof Secret.Type> => [
+  ...had.filter((one) => one.source !== secret.source),
+  secret,
+]
 
 export const PushesMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -114,7 +124,9 @@ export const PushesMessage = UiSchema.TaggedEnum({
   RemovedCondition: { at: Schema.Number },
   Submitted: {},
   Made: { secret: Schema.NullOr(Secret) },
-  DismissedSecret: {},
+  /** A new secret for one there already: an open form stays as it is. */
+  Rotated: { secret: Secret },
+  DismissedSecret: { source: Schema.String },
   Copied: { text: Schema.String },
   Toggled: { route: Schema.String, enabled: Schema.Boolean },
   Shadowed: { route: Schema.String, shadow: Schema.Boolean },
@@ -135,9 +147,21 @@ const targetOf = (to: string) => {
   return to === "" ? null : { [kind!]: rest.join(":") }
 }
 /** The form's conditions as a route has them, or what is wrong with one. */
-function filterOf(draft: Draft): { filter: ReadonlyArray<Condition> } | { wrong: string } {
+function filterOf(
+  draft: Draft,
+  was: ReadonlyArray<Condition> = [],
+): { filter: ReadonlyArray<Condition> } | { wrong: string } {
   const filter: Array<Condition> = []
   for (const one of draft.conditions) {
+    // One left alone goes back as it was: its own text may hold a ` | `.
+    const same = was.find((had) => {
+      const shown = shownAs(had)
+      return shown.field === one.field && shown.op === one.op && shown.value === one.value
+    })
+    if (same !== undefined) {
+      filter.push(same)
+      continue
+    }
     const field = one.field.trim()
     const values = one.value.split(/\s+\|\s+/).flatMap((text) => text.trim() || [])
     if (field === "") {
@@ -204,7 +228,7 @@ export function changesOf(
 ): typeof Changes.Type | { wrong: string } {
   const name = draft.name.trim()
   if (name === "") return { wrong: "Give it a name: it is shown on arrival." }
-  const got = filterOf(draft)
+  const got = filterOf(draft, route.filter)
   if ("wrong" in got) return got
   const times = timesOf(draft)
   return {
@@ -247,17 +271,15 @@ export const LoadDeliveries = Command.make(
         : M.Failed({ reason: got.reason })
     }),
 )
-const secretOf = ({ source, secret, how }: Made) =>
-  M.Made({
-    secret: secret === undefined ? null : { source: source.id, value: secret, how: how ?? "" },
-  })
+const secretOf = ({ source, secret, how }: Made): typeof Secret.Type | null =>
+  secret === undefined ? null : { source: source.id, value: secret, how: how ?? "" }
 export const Create = Command.make(
   "push/Create",
   { args: { input: Schema.Unknown } },
   ({ input }) =>
     Effect.promise(async () => {
       const got = await createPush(input)
-      return got.ok ? secretOf(got.value) : M.Failed({ reason: got.reason })
+      return got.ok ? M.Made({ secret: secretOf(got.value) }) : M.Failed({ reason: got.reason })
     }),
 )
 export const Save = Command.make(
@@ -265,15 +287,16 @@ export const Save = Command.make(
   { args: { changes: Changes } },
   ({ changes: { source, route, name, change, auth } }) =>
     Effect.promise(async () => {
+      // The route first: it is what is refused, and then nothing is half changed.
+      const changed = await changeRoute(route, change)
+      if (!changed.ok) return M.Failed({ reason: changed.reason })
       if (name !== null) {
         const named = await renameSource(source, name)
         if (!named.ok) return M.Failed({ reason: named.reason })
       }
-      const changed = await changeRoute(route, change)
-      if (!changed.ok) return M.Failed({ reason: changed.reason })
       if (auth === null) return M.Made({ secret: null })
       const got = await rotate(source, auth)
-      return got.ok ? secretOf(got.value) : M.Failed({ reason: got.reason })
+      return got.ok ? M.Made({ secret: secretOf(got.value) }) : M.Failed({ reason: got.reason })
     }),
 )
 export const Rotate = Command.make(
@@ -282,7 +305,9 @@ export const Rotate = Command.make(
   ({ source }) =>
     Effect.promise(async () => {
       const got = await rotate(source)
-      return got.ok ? secretOf(got.value) : M.Failed({ reason: got.reason })
+      if (!got.ok) return M.Failed({ reason: got.reason })
+      const secret = secretOf(got.value)
+      return secret === null ? M.Done() : M.Rotated({ secret })
     }),
 )
 export const Act = Command.make(
@@ -365,7 +390,7 @@ export const Pushes = Html.component({
     editing: Schema.NullOr(Schema.Struct({ source: Schema.String, route: Schema.String })),
     saving: Schema.Boolean,
     draft: Draft,
-    secret: Schema.NullOr(Secret),
+    secrets: Schema.Array(Secret),
     removing: Schema.NullOr(Schema.String),
     open: Schema.NullOr(Schema.String),
     deliveries: Schema.NullOr(Schema.Array(Delivery)),
@@ -383,7 +408,7 @@ export const Pushes = Html.component({
       editing: null,
       saving: false,
       draft: emptyDraft($.props.only ?? ""),
-      secret: null,
+      secrets: [],
       removing: null,
       open: null,
       deliveries: null,
@@ -401,7 +426,12 @@ export const Pushes = Html.component({
         editing: (was) =>
           was !== null &&
           sources.some(
-            (one) => one.id === was.source && one.routes.some((route) => route.id === was.route),
+            (one) =>
+              one.id === was.source &&
+              one.routes.some(
+                (route) =>
+                  route.id === was.route && ($.props.only === null || route.to === $.props.only),
+              ),
           )
             ? was
             : null,
@@ -477,14 +507,17 @@ export const Pushes = Html.component({
     },
     Made: ($, { secret }) =>
       $.evolve({
-        secret,
+        secrets: (had) => (secret === null ? had : withSecret(had, secret)),
         saving: false,
         adding: false,
         editing: null,
         error: null,
         draft: emptyDraft($.props.only ?? ""),
       }).run(LoadPushes.make()),
-    DismissedSecret: ($) => $.evolve({ secret: null }),
+    Rotated: ($, { secret }) =>
+      $.evolve({ secrets: (had) => withSecret(had, secret) }).run(LoadPushes.make()),
+    DismissedSecret: ($, { source }) =>
+      $.evolve({ secrets: (had) => had.filter((one) => one.source !== source) }),
     Copied: ($, { text }) => $.run(Copy.make({ text })),
     Toggled: ($, { route, enabled }) =>
       $.evolve({ error: null }).run(Act.make({ what: { route, change: { enabled } } })),
@@ -751,12 +784,13 @@ export const Pushes = Html.component({
       )
     }
 
-    const secret = (value: typeof Secret.Type) =>
+    const secret = (name: string, value: typeof Secret.Type) =>
       h.div
         .class(
           "push-secret flex min-w-0 flex-col gap-2 rounded-control border border-line bg-plate-deep p-3",
         )
         .attr("role", "status")
+        .attr("aria-label", `Secret of ${name}`)
         .children(
           h.p.class("text-12 text-ink").children(`Its secret, shown only now. ${value.how}`),
           h.div
@@ -766,7 +800,10 @@ export const Pushes = Html.component({
                 .class("min-w-0 flex-1 font-mono text-12 wrap-anywhere text-strong")
                 .children(value.value),
               Button(h, { label: "Copy" }).on("click", M.Copied({ text: value.value })),
-              Button(h, { kind: "quiet", label: "Done" }).on("click", M.DismissedSecret()),
+              Button(h, { kind: "quiet", label: "Done" }).on(
+                "click",
+                M.DismissedSecret({ source: value.source }),
+              ),
             ),
         )
 
@@ -903,37 +940,40 @@ export const Pushes = Html.component({
                   Button(h, { kind: "quiet", label: "Keep" }).on("click", M.ClickedKeep()),
                 ]
               : [
-                  Button(h, { kind: "link", label: "Send test" }).on(
-                    "click",
-                    M.ClickedTest({ source: source.id }),
-                  ),
-                  Button(h, { kind: "link", label: "Remove" }).on(
-                    "click",
-                    M.ClickedRemove({ source: source.id }),
-                  ),
+                  Button(h, {
+                    kind: "link",
+                    label: "Send test",
+                    ariaLabel: `Send ${source.name} a test`,
+                  }).on("click", M.ClickedTest({ source: source.id })),
+                  Button(h, {
+                    kind: "link",
+                    label: "Remove",
+                    ariaLabel: `Remove ${source.name}`,
+                  }).on("click", M.ClickedRemove({ source: source.id })),
                 ],
         },
         source.url !== undefined &&
-          h.div
-            .class("flex min-w-0 items-center gap-2")
-            .children(
-              h.code
-                .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-muted")
-                .children(`POST ${source.url}`),
-              Button(h, { kind: "link", label: "Copy URL" }).on(
-                "click",
-                M.Copied({ text: source.url }),
-              ),
-              Button(h, { kind: "link", label: "New secret" }).on(
-                "click",
-                M.ClickedRotate({ source: source.id }),
-              ),
+          h.div.class("flex min-w-0 items-center gap-2").children(
+            h.code
+              .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-muted")
+              .children(`POST ${source.url}`),
+            Button(h, { kind: "link", label: "Copy URL" }).on(
+              "click",
+              M.Copied({ text: source.url }),
             ),
+            Button(h, {
+              kind: "link",
+              label: "New secret",
+              ariaLabel: `New secret for ${source.name}`,
+            }).on("click", M.ClickedRotate({ source: source.id })),
+          ),
         source.kind === "job" &&
           h.code
             .class("font-mono text-12 wrap-anywhere text-muted")
             .children(`await ctx.push(${JSON.stringify(source.name)}, { text })`),
-        model.secret?.source === source.id && secret(model.secret),
+        ...model.secrets
+          .filter((one) => one.source === source.id)
+          .map((one) => secret(source.name, one)),
         ...source.routes
           .filter((one) => only === null || one.to === only)
           .map((one) => routeRow(source, one)),

@@ -232,10 +232,9 @@ export async function run(s: System) {
   await page.waitForFunction(() =>
     document.querySelector(".push-source")?.parentElement?.textContent?.includes("new or changed"),
   )
-  const { sources } = await s.tool<{ sources: Array<{ id: string; name: string }> }>(
-    "list_pushes",
-    {},
-  )
+  const { sources } = await s.tool<{
+    sources: Array<{ id: string; name: string; routes: Array<{ id: string }> }>
+  }>("list_pushes", {})
   const orders = sources.find((one) => one.name === "Shop orders")!
   for (const [kind, what] of [
     ["changed", "curlew"],
@@ -253,8 +252,19 @@ export async function run(s: System) {
     "the order in the bot's session",
     45_000,
   )
-  assert.ok(order.includes("[push Shop orders]") && !order.includes("dunlin"))
-  await s.tool("delete_push_source", { id: orders.id })
+  assert.ok(order.includes("[push Shop orders]"))
+  const { deliveries: ordered } = await s.tool<{ deliveries: object[] }>("list_push_deliveries", {
+    id: orders.routes[0]!.id,
+  })
+  assert.equal(ordered.length, 1, "what its condition kept out was never on its way")
+  await press("Remove Shop orders")
+  await press("Remove")
+  await s.until(
+    async () =>
+      (await fetch(`${s.base}/hooks/in/${orders.id}`, { method: "POST", body: "{}" })).status ===
+      404,
+    "the removed webhook's address gone",
+  )
 
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })
