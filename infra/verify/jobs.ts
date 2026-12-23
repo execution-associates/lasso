@@ -132,5 +132,13 @@ const results = [...early, ...(await Promise.all(jobs.map((job) => runJob(job, c
 for (const r of results)
   console.log(`${(r.ok ? "ok" : "FAILED").padEnd(7)} ${r.name.padEnd(12)} ${r.seconds}s`)
 const failed = results.filter((r) => !r.ok)
-for (const r of failed) process.stdout.write(`\n=== ${r.name} ===\n${r.log}`)
-process.exit(failed.length === 0 ? 0 : 1)
+for (const r of failed) {
+  // Bun's own summary of the failures is at the end of a long log: said first as well.
+  const named = r.log.split("\n").filter((line) => line.startsWith("(fail)"))
+  await Bun.write(
+    Bun.stdout,
+    `\n=== ${r.name} ===\n${named.length > 0 ? `${[...new Set(named)].join("\n")}\n\n` : ""}${r.log}`,
+  )
+}
+// Not process.exit: that drops what a pipe has not taken yet, the end of the log.
+process.exitCode = failed.length === 0 ? 0 : 1

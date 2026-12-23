@@ -75,12 +75,19 @@ export async function wireJourney(s: System, address: string, block: () => Promi
     )
     for (const event of list.events) assert.deepEqual(event.delivery.sort(), ["poll", "push"])
     await rpc("events/list", {}, { path, legacy: true, error: -32022 })
-    if (path === aggregate)
-      await rpc(
-        "events/list",
-        {},
-        { path, headers: { "x-lasso-terminal": address }, error: -32601 },
-      )
+    if (path === aggregate) {
+      // An agent takes the events of the servers it may use; strictly, only what it is granted.
+      const headers = { "x-lasso-terminal": address }
+      const open = await rpc<ListEventsResult>("events/list", {}, { path, headers })
+      assert.equal(open?.events.length, 4)
+      await s.tool("set_mcp_event_policy", {
+        allowedUrls: [],
+        grants: [],
+        agentsDefault: "custom",
+        botsDefault: "custom",
+      })
+      await rpc("events/list", {}, { path, headers, error: -32601 })
+    }
 
     const name = path === direct ? "incident.created" : "alerts_incident.created"
     const params = { name, arguments: { severity: "P1" }, cursor: null }

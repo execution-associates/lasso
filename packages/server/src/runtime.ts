@@ -4,7 +4,7 @@
 // resources against their own process environment.
 import { Context, Effect, Layer, ManagedRuntime } from "effect"
 import type { Db } from "@lasso/chat-server/pg"
-import { realpathSync } from "node:fs"
+import { mkdirSync, realpathSync } from "node:fs"
 import { accessFromEnv, type AccessIdentity, type AccessVerifier } from "./access.ts"
 import {
   AccessListener,
@@ -171,6 +171,8 @@ export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, 
       const env = options.env ?? process.env
       const opened = yield* Effect.tryPromise({
         try: async () => {
+          // A first start has no state folder yet.
+          mkdirSync(stateDir(), { recursive: true, mode: 0o700 })
           const gateway = await Gateway.open(store, {
             ...(options.stdio ? { stdio: options.stdio } : {}),
             home: options.home ?? realpathSync(stateDir()),

@@ -1,3 +1,4 @@
+import type { EventLog } from "./log/log.ts"
 import { ownerIdentity } from "./page-owner.ts"
 // Lasso's own actions: agents and their terminals, parked agents, bots and
 // their environments and MCP servers, machines, projects, models and
@@ -158,6 +159,8 @@ import { Gateway } from "./gateway/catalog.ts"
 import { admin, gatewayContext } from "./gateway/http.ts"
 import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
 export interface ApiDeps {
+  /** Where what send_agent sends is kept (log/log.ts). */
+  readonly log?: Pick<EventLog, "later" | "who">
   readonly gateway?: Gateway
   /** Whether each bot's other channels reach lasso (channel-watch.ts). */
   readonly channelWatch?: ChannelWatch
@@ -2455,11 +2458,21 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 machine: machineOfAddress(found.address),
                 terminal: found.address,
                 title: entry.title,
+                by: deps.log?.who(gatewayContext.getStore()),
               })
             : undefined
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
           text: `${header}${message}${opened ? `\n${replyFooter(opened.token)}` : ""}`,
+        })
+        deps.log?.later({
+          kind: "message",
+          source: "agents",
+          from: deps.log.who(gatewayContext.getStore()),
+          to: `agent:${found.address}`,
+          ...(opened ? { thread: opened.id } : {}),
+          text: message,
+          ...(from?.trim() ? { data: { from: from.trim() } } : {}),
         })
         const result = {
           sent: true,

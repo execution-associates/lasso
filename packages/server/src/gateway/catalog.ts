@@ -1,3 +1,5 @@
+import type { EventLog } from "../log/log.ts"
+import { logged } from "../log/tools.ts"
 import { Skills } from "./skills.ts"
 import type { Runtime } from "./events/model.ts"
 import { type EventType, validateDescriptor, validateArguments, wire } from "./events/protocol.ts"
@@ -134,6 +136,8 @@ async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
 
 export class Gateway {
   eventRuntime?: Runtime
+  /** Where calls to upstream servers are kept (log/tools.ts). */
+  log?: EventLog
   readonly skills: Skills
   readonly registry: Registry
   readonly credentials: Credentials
@@ -501,7 +505,9 @@ export class Gateway {
     if (signal) signals.push(signal)
     if (caller.signal) signals.push(caller.signal)
     try {
-      return await e.client.call(method, params, AbortSignal.any(signals), extra, progress, limit)
+      return await logged(this.log, caller, id, method, params, () =>
+        e.client.call(method, params, AbortSignal.any(signals), extra, progress, limit),
+      )
     } catch (error) {
       if (error instanceof TransientAuthError || (error instanceof NeedsAuth && s.auth !== "none"))
         this.failed(e, error)

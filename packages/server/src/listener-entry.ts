@@ -5,10 +5,13 @@ import { serveClientMetadata } from "./gateway/metadata.ts"
 import type { Registry } from "./gateway/registry.ts"
 import type { PageTokens } from "./page-assets.ts"
 import type { DocSocketData } from "./docs-socket.ts"
+import { pushHookPath } from "./push/hook.ts"
 
 // These POST paths need matching Cloudflare Access exceptions. Jobs verify
 // their key or signature (jobs/hook.ts); MCP Events verify the signature over the raw body.
 export const jobHookPath = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/
+/** A push source's webhook (push/hook.ts), which checks its key or signature. */
+export { pushHookPath } from "./push/hook.ts"
 export const eventHookPath = /^\/hooks\/mcp-events\/([A-Za-z0-9_-]{43})$/
 
 /** The role comes from the listener, never from a request header. A Doc
@@ -33,7 +36,7 @@ export async function listenerEntry(
   if (
     role === "access" &&
     request.method === "POST" &&
-    (jobHookPath.test(url.pathname) || eventHook)
+    (jobHookPath.test(url.pathname) || pushHookPath.test(url.pathname) || eventHook)
   ) {
     return { caller: undefined }
   }

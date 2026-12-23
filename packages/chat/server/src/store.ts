@@ -26,7 +26,21 @@ import { Jobs } from "./jobs.ts"
 import { type Db, isConflict } from "./pg.ts"
 import { isZone, minuteOfDay, nextClockTime } from "./tz.ts"
 
+/** Something that went through chat, for whoever keeps a log of it (lasso's log/log.ts). */
+export interface Passed {
+  readonly kind: "push" | "message"
+  readonly source: string
+  readonly externalId: string
+  readonly from: string
+  readonly to: string
+  readonly thread?: string
+  readonly text: string
+  readonly data?: unknown
+}
+
 export interface StoreOptions {
+  /** Told of every message and pushed event in the transaction that stores it. */
+  passed?: (entry: Passed) => Promise<unknown>
   /** A task-linked ask changed, after commit. */
   taskAskChanged?: () => void
   /** The clock, in milliseconds. Tests move it. */
@@ -299,6 +313,7 @@ function toAsk(r: AskRow): Ask {
 export class Store {
   private readonly now: () => number
   private readonly taskAskChanged: (() => void) | undefined
+  private readonly passed: StoreOptions["passed"]
   private readonly leaseMs: number
   private readonly askUndoMs: number
   private readonly permissionTtlMs: number
@@ -316,6 +331,7 @@ export class Store {
     options: StoreOptions,
   ) {
     this.taskAskChanged = options.taskAskChanged
+    this.passed = options.passed
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
@@ -1048,6 +1064,7 @@ export class Store {
         text,
         this.iso(),
       )
+      await this.passedMessage(id, "person")
       const message = await this.message(id)
       await this.emit(auth.personId, t.bot_id, "message", message)
       return { message, replayed: false, t }
@@ -1688,6 +1705,7 @@ export class Store {
           run.event_id,
         )
       }
+      await this.passedMessage(id, "bot")
       const message = await this.message(id)
       await this.emit(t.person_id, botId, "message", message)
       // A final reply reaches the phone of a person who is not watching.
@@ -1763,7 +1781,36 @@ export class Store {
     )
   }
 
-  async pushExternal(botId: string, event: ExternalEvent): Promise<"queued" | "duplicate"> {
+  /** A message as the log keeps it: between the person, by name, and the bot. */
+  private async passedMessage(id: string, by: "person" | "bot"): Promise<void> {
+    if (!this.passed) return
+    const row = await this.db.get<{ text: string; thread_id: string; person: string; bot: string }>(
+      `SELECT m.text, m.thread_id, p.name AS person, b.name AS bot FROM chat_messages m
+         JOIN chat_threads t ON t.id = m.thread_id JOIN chat_people p ON p.id = t.person_id
+         JOIN chat_bots b ON b.id = t.bot_id WHERE m.id = ?`,
+      id,
+    )
+    if (!row) return
+    const [person, bot] = [`person:${row.person}`, `bot:${row.bot}`]
+    await this.passed({
+      kind: "message",
+      source: "chat",
+      externalId: id,
+      from: by === "person" ? person : bot,
+      to: by === "person" ? bot : person,
+      thread: row.thread_id,
+      text: row.text,
+    })
+  }
+
+  pushExternal(botId: string, event: ExternalEvent): Promise<"queued" | "duplicate"> {
+    return this.tx(() => this.storeExternal(botId, event))
+  }
+
+  private async storeExternal(
+    botId: string,
+    event: ExternalEvent,
+  ): Promise<"queued" | "duplicate"> {
     const inserted = (
       await this.db.run(
         `INSERT INTO chat_bot_events (bot_id, kind, source, external_id, body, state, created_at)
@@ -1786,6 +1833,22 @@ export class Store {
       Date.now(),
     )
     if (inserted === 0) return "duplicate"
+    // MCP event wakes only point at events, which are kept where they came in.
+    if (this.passed && event.source !== "mcp-events") {
+      const bot = await this.db.get<{ name: string }>(
+        "SELECT name FROM chat_bots WHERE id = ?",
+        botId,
+      )
+      await this.passed({
+        kind: "push",
+        source: `channel:${event.source}`,
+        externalId: `${botId}:${event.id}`,
+        from: event.source,
+        to: `bot:${bot?.name ?? botId}`,
+        text: event.content,
+        data: event.meta,
+      })
+    }
     this.wake("bot", botId)
     return "queued"
   }
@@ -2052,6 +2115,7 @@ export class Store {
         row.id,
         now,
       )
+      await this.passedMessage(messageId, "bot")
       await this.emit(row.person_id, botId, "message", await this.message(messageId))
       return { ask: await this.announceAsk(row.id), personId: row.person_id }
     })

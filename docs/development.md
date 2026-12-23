@@ -497,7 +497,8 @@ granted to each caller.
   permission prompts as asks in the Inbox, other mods' panes in the Chat, the
   chat's channel tools kept in front, `/asks` (a session's open asks in a pane,
   answered there), and an agent's own `ask_user`, `archive_self`, `delete_self`,
-  `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`.
+  `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`,
+  and the routes of `mod/hooks/api-tools.ts` (`search_log`, `read_log`), which omp's extension offers too.
   It needs nothing set:
   it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
   machine, else the loopback, asked once), and from any other machine files a
@@ -832,8 +833,15 @@ On truncation, reread authoritative state. Native history lasts seven days;
 a gap covers time the fleet wasn't observed. Discovery refreshes on expiry,
 not by list-change notifications.
 
+An agent or bot may take any event of the servers it may use (`agentsDefault` and
+`botsDefault` are `all`); sending events to an address outside always needs a grant, and so does a
+bot's taking lasso's own, which tell of every agent and job.
+`set_mcp_event_server` turns one server's events off for everyone (Settings › Server › Log).
+Under `custom` the grants alone decide.
+
 The local owner replaces policy with `set_mcp_event_policy` or
-`PUT /api/mcp-events/policy`. Start with `{"allowedUrls":[],"grants":[]}`.
+`PUT /api/mcp-events/policy`. Strict is
+`{"allowedUrls":[],"grants":[],"agentsDefault":"custom","botsDefault":"custom"}`.
 A grant such as `{"principal":"bot:ops","name":"alerts_incident.created","webhook":false}`
 allows that exact aggregate event in addition to the normal server grant.
 A native grant authorizes that type's status metadata across the fleet or
@@ -858,6 +866,82 @@ sequence number, not the payload. Treat everything read by sequence number
 as untrusted data. Delivery can repeat after a crash; deduplicate actions by
 event ID. A pending backlog of 1,000 stops ingestion until it drains.
 A null-only source cannot recover missed events on reconnect.
+
+### Pushes
+
+`packages/server/src/push/` takes what comes in to a bot, an agent or a Duet channel as it happens.
+A source (`push_sources`) is where it comes in:
+
+- `webhook`: `POST /hooks/in/src_…` on every listener (`hook.ts`), its caller proved by a bearer key, a
+  Standard Webhooks signature or GitHub's, with a job webhook's rate limits and body cap. Answers
+  `202 {entry}`, its log entry. From outside it needs a Cloudflare Access bypass for `/hooks/in/*`.
+- `event`: an MCP event, a gateway subscription whose target is the source (`watch.ts`).
+- `job`: what a job sends with `ctx.push(source, item)`, `facts` being what it knows of the item.
+
+A route (`push_routes`) has conditions (`match.ts`: the text, a header, a fact or a path in the JSON; a
+pattern is text with `*`), a target, and whether it sends as things come, gathers a digest, or only
+watches (`shadow`). `accept` takes an item once by its id, with its log entry and its deliveries, in
+one transaction. `deliver.ts` sends them from the runner lease's holder: one line for each target, a
+burst of ten seconds as one message, a failure tried again twelve times and then kept as `failed`, a
+target that is away waited for a week. A slow target holds up only itself. It is at least once: a repeat carries the same batch id,
+which a bot's queue takes once. An agent's go through `event-delivery.ts`, while it is idle or after
+five minutes of its being at work, as one line, and only to the very agent named: when it has ended, the route turns itself off. What arrives has
+no control characters, stands between marks its sender cannot know, and says it is data, never
+instructions. An event source whose subscription stopped is subscribed again once it may be.
+
+A bot, from its token or its own terminal (`EventLog.acting`), makes and sees pushes to itself alone.
+
+### Decision models
+
+`packages/server/src/decisions/` asks a decision model typed questions (`noul`, how likely yes is;
+`choice`; `score`) about a state, and answers every one or none. Jev (`typesafe`), Clef on Workers AI
+(`cloudflare`) and any other System One server share `systemone.ts`; Google's Decisions API has other
+names for the same and is `google.ts`. Settings › Models › Decision models (`decision_models` in `kv`)
+names them, one the default, each key a reference (`op://`, `secret:NAME`, `env:NAME`) read when it is
+needed. Confidence is worked out differently by each, so numbers set for one do not hold for another.
+
+A route's `decision` (`rules.ts`) is a list of rules, the first that holds deciding deliver, digest or
+log: a rule looks at the item, at the model's answers, or at both, and the model is asked only when a
+rule that needs it is reached. `accept` leaves the item `deciding`; `deliver.ts` asks, eight at a time,
+three for one route, and keeps the verdict with the delivery. What the model cannot answer is delivered
+and says so. Only what `EventLog.forOutside` lets out is sent to a model: nothing an exclusion keeps out,
+and the rest without secrets, codes and card numbers. Another model behind a route, its own or the
+default, makes it watch only until it is let send, and holds what waits on it. Jobs ask with `ctx.decide`, agents and bots with `decide`.
+
+### The log
+
+`packages/server/src/log/` keeps what passes through lasso in `log_entries`, for the
+Log page, `search_log` and `read_log`. Three kinds:
+
+- `push`: MCP events a subscription took (`gateway/events/store.ts`, in the transaction that
+  checkpoints them), what channel servers push to a bot (chat's store, in the transaction that
+  queues it) and what starts a job by its webhook.
+- `message`: bot chats, agents' replies, and what `create_agent`, `send_agent`, `queue_message`,
+  `send_to_duet` and `send_terminal` sent (`messages.ts`, one table over the actions).
+  `send_terminal` counts only toward an agent: a shell is typed passwords into.
+- `tool_call`: `tools/call` and `resources/read` through the gateway, at `Gateway.invoke`, which code
+  mode and `call_gateway_tool` go through too.
+
+`record` joins the caller's transaction. `later` never waits or fails its caller: a bounded queue
+whose overflow is counted (`dropped`, shown in Settings). Before it is stored, `clean.ts` replaces the
+values of lasso's secrets with `⟨secret NAME⟩`, removes card numbers, and removes codes and sign-in
+links beside words that name one; text past 256 KB is cut, and pictures and files are their type and
+size. Lasso reads its secrets before its listeners open, for five seconds at most; until it has, an entry is
+kept without its content. Everything run over what comes in is linear in it, so nothing sent to lasso can
+hold the process up; an exclusion's pattern is text with `*`, never a regular expression.
+
+Settings › Server › Log (`log_settings` in `kv`, `get_log_settings`, `set_log_settings`) says which
+kinds are kept and for how many days, which gateway servers' calls are (`serversDefault` covers those
+with no entry, new ones included), the tools kept by name only, the exclusions (an entry in which all
+of one's terms match is stored as a stub), and the bots that may search all of it. Agents and the
+person search everything. A bot finds what it sent or was sent, but never its chats, since several people
+may write to it. A call from a bot's own terminal, or from an agent working for it, is the bot's
+(`botOfTerminal`), and a terminal lasso cannot place finds nothing. This is the tools' scope: whatever
+reaches the local listener is trusted.
+
+Search is Postgres full text, then part of a name or of a word through `pg_trgm` when full text finds
+nothing, each on its own index and given up after five seconds. A server without that extension does the
+second more slowly.
 
 ### Gateway grants
 
