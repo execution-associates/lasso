@@ -302,7 +302,7 @@ export const AppModel = Schema.Struct({
   uiStateRead: Schema.Boolean,
   /** The tooltip that shows, by its id: one at a time. */
   tip: Schema.NullOr(Schema.String),
-  /** The Inbox carousel, opened from the footer: one waiting thing at a time, at `focusCard`. */
+  /** The Inbox carousel, opened from the sidebar: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
   /**
    * The ask a notification opened the page at (`/now?ask=…`), until the

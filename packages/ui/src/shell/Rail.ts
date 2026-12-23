@@ -51,7 +51,9 @@ import {
   type Place,
   settingsRoute,
 } from "../routes.ts"
-import { Mark, MoreButton, NewMenuButton } from "../ui.ts"
+import { Mark, type MarkKind, MoreButton, NewMenuButton } from "../ui.ts"
+import { InboxButton } from "./Inbox.ts"
+import { StripMenu } from "./StripMenu.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -918,50 +920,6 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     )
 }
 
-/** Plan as an icon in the folded strip, with its mark while an area is at risk or off track. */
-const PlanLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const here = inPlan(place)
-  const risky = planCount(model.plan)
-  return h.a
-    .class(
-      "strip-plan relative grid size-control flex-none place-items-center rounded-control no-underline",
-      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
-    )
-    .attr("href", href(planRoute()))
-    .attr("aria-label", risky > 0 ? `Plan, ${risky} at risk or off track` : "Plan")
-    .attr("title", "Plan · g p")
-    .attr("aria-current", here ? "page" : undefined)
-    .children(
-      Icon(h, "plan"),
-      risky > 0 &&
-        h.span
-          .class("strip-pin-mark absolute right-0 top-0 grid")
-          .children(h.span.class("mark").attr("data-kind", "plan-at_risk")),
-    )
-}
-
-/** Jobs as an icon in the folded strip, its mark while a run failed or waits. */
-const JobsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const here = inJobs(place)
-  const mark = jobsMark(model)
-  return h.a
-    .class(
-      "strip-jobs relative grid size-control flex-none place-items-center rounded-control no-underline",
-      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
-    )
-    .attr("href", href(jobsRoute()))
-    .attr("aria-label", mark.count > 0 ? `Jobs, ${mark.count} failed or waiting` : "Jobs")
-    .attr("title", "Jobs")
-    .attr("aria-current", here ? "page" : undefined)
-    .children(
-      Icon(h, "jobs"),
-      mark.count > 0 &&
-        h.span
-          .class("strip-pin-mark absolute right-0 top-0 grid")
-          .children(Mark(h, mark.failed ? "error" : "needs-you", false)),
-    )
-}
-
 /**
  * RUNNING: a row per run going or waiting, its step in place of a project;
  * the section is there only while one is.
@@ -985,22 +943,24 @@ const RunningRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
     ),
   )
 
-/** In the Library, its button returns to the page it was opened from, as the gear does. */
-const DocsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place, strip = false) => {
-  const here = place.kind === "docs" || place.kind === "doc"
-  const label = here ? "Close the Library" : "Library"
-  return h.a
-    .class(
-      "rail-docs inline-flex h-control flex-none items-center justify-center gap-2 rounded-control text-13 font-medium no-underline",
-      strip ? "w-control" : "px-2",
-      here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
-    )
-    .attr("href", href(here ? (model.beforeLibrary ?? nowRoute) : docsRoute))
-    .attr("aria-label", label)
-    .attr("title", label)
-    .attr("aria-current", here ? "page" : undefined)
-    .children(Icon(h, "library"), !strip && "Library")
-}
+/** Search, the palette, as ⌘K: beside New in the sidebar's foot. */
+const JumpButton = (h: Html.H<AppMessage>, model: AppModel, strip = false) =>
+  Tip(h, {
+    id: "jump",
+    shown: model.tip,
+    onOpen: AppMessage.OpenedTip({ id: "jump" }),
+    onClose: AppMessage.ClosedTip({ id: "jump" }),
+    align: strip ? "start" : "end",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(h.button.class("jump", buttonClass("icon")))
+        .attr("type", "button")
+        .attr("aria-label", "Jump to · ⌘K")
+        .attr("aria-keyshortcuts", "Meta+K Control+K")
+        .on("click", AppMessage.OpenedPalette())
+        .children(Icon(h, "search")),
+    content: ["Jump to · ", h.kbd.children("⌘K")],
+  })
 
 /** On Settings, the gear returns to the page it was opened from. */
 export const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -1060,6 +1020,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("aria-keyshortcuts", "Meta+U Control+U")
             .attr("aria-current", place.kind === "now" ? "page" : undefined)
             .children("Lasso"),
+          InboxButton(h, model),
         ),
         Places(h, model, place),
       ),
@@ -1123,8 +1084,9 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         .children(
           // The rail's fold, first in its foot; folded, it is the strip's last icon.
           RailToggle(h, true),
-          h.span.class("flex-1").attr("aria-hidden", "true"),
           SettingsLink(h, model, place),
+          h.span.class("flex-1").attr("aria-hidden", "true"),
+          JumpButton(h, model),
           NewMenuButton(h, model.tip, "rail"),
         ),
     )
@@ -1221,7 +1183,133 @@ export const StripPin = (
   })
 }
 
-/** The folded rail keeps Now, pins, Settings, creation actions and the toggle. */
+/**
+ * The folded rail's Agents (plain terminals under them) and Bots, each there
+ * while it lists anything.
+ */
+const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const terminal = (one: Terminal, mark: MarkKind) => ({
+    id: one.address,
+    href: href(agentRoute(idOf(one))),
+    label: rowTitleOf(one),
+    mark,
+    here: place.kind === "agent" && place.id === idOf(one),
+  })
+  const agents = runningAgents(model.world).map((one) => terminal(one, markOf(one, model.seen)))
+  const plain = shells(model.world).map((one) => terminal(one, "terminal"))
+  const bots = model.world.bots.map((bot) => ({
+    id: bot.name,
+    href: href(botRoute(bot.name)),
+    label: bot.name,
+    mark: botState(model.world, bot),
+    here: place.kind === "bot" && place.name === bot.name,
+  }))
+  const asking = (items: ReadonlyArray<{ readonly mark: MarkKind }>) =>
+    items.some((item) => item.mark === "needs-you") ? ("needs-you" as const) : undefined
+  // In the fleet's order, not by priority: a row must not move under the pointer.
+  // A menu left with nothing keeps its icon while open, so it can close.
+  const label = (name: string, mark: string | undefined) =>
+    mark === undefined ? name : `${name}, needs you`
+  return [
+    (agents.length + plain.length > 0 || model.tip === "strip:agents") &&
+      StripMenu(
+        h,
+        model,
+        "agents",
+        label("Agents", asking(agents)),
+        // As on a phone's Agents tab.
+        "terminal",
+        [
+          { heading: "Agents", items: agents },
+          { heading: "Terminals", items: plain },
+        ],
+        asking(agents),
+      ),
+    (bots.length > 0 || model.tip === "strip:bots") &&
+      StripMenu(
+        h,
+        model,
+        "bots",
+        label("Bots", asking(bots)),
+        "bots",
+        [{ items: bots }],
+        asking(bots),
+      ),
+  ]
+}
+
+/**
+ * The folded rail's places behind one icon: the Library, Plan and Jobs, and
+ * the runs going or waiting. Its mark is for a failed or waiting run, else an
+ * area of the plan at risk.
+ */
+const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const risky = planCount(model.plan)
+  const jobs = jobsMark(model)
+  const library = place.kind === "docs" || place.kind === "doc"
+  const places = [
+    // In the Library it returns to the page it was opened from, as the gear does.
+    {
+      id: "library",
+      href: href(library ? (model.beforeLibrary ?? nowRoute) : docsRoute),
+      label: library ? "Close the Library" : "Library",
+      icon: "library" as const,
+      here: library,
+    },
+    ...(model.planState === "absent"
+      ? []
+      : [
+          {
+            id: "plan",
+            href: href(planRoute()),
+            label: "Plan",
+            icon: "plan" as const,
+            here: inPlan(place),
+            ...(risky > 0 ? { count: { n: risky, tone: "text-accent" } } : {}),
+          },
+        ]),
+    {
+      id: "jobs",
+      href: href(jobsRoute()),
+      label: "Jobs",
+      icon: "jobs" as const,
+      here: inJobs(place) && place.kind !== "run",
+      ...(jobs.count > 0
+        ? { count: { n: jobs.count, tone: jobs.failed ? "text-bad" : "text-warn" } }
+        : {}),
+    },
+  ]
+  const running = (model.jobRuns?.live ?? []).map((run) => ({
+    id: run.id,
+    href: href(runRoute(run.id)),
+    label: `${run.job} #${run.n}`,
+    mark: run.status === "waiting" ? ("needs-you" as const) : ("working" as const),
+    here: place.kind === "run" && place.id === run.id,
+  }))
+  return StripMenu(
+    h,
+    model,
+    "places",
+    [
+      "Places",
+      jobs.count > 0 && `${jobs.count} failed or waiting`,
+      risky > 0 && `${risky} at risk or off track`,
+    ]
+      .filter(Boolean)
+      .join(", "),
+    "more",
+    [{ items: places }, { heading: "Running", items: running, scroll: "Nothing running" }],
+    jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : risky > 0 ? "plan-at_risk" : undefined,
+    library || inPlan(place) || inJobs(place),
+  )
+}
+
+/** A rule between the folded rail's groups. */
+const StripRule = (h: Html.H<AppMessage>) =>
+  h.span.class("strip-rule w-4 flex-none border-t border-line").attr("aria-hidden", "true")
+
+/** The folded rail keeps Now and the Inbox, then the pins, Agents and Bots, then the places,
+ * Search, Settings, creation actions and the toggle. */
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const pinned = pinnedOf(model.world, model.pins)
@@ -1232,18 +1320,21 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .attr("aria-label", "Lasso")
     .children(
       NowLink(h, needs, place.kind === "now"),
-      DocsLink(h, model, place, true),
-      model.planState !== "absent" && PlanLink(h, model, place),
-      JobsLink(h, model, place),
+      InboxButton(h, model, true),
+      StripRule(h),
       pinned.length > 0 &&
         h.div
           .class(
-            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden pt-2",
+            "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden",
           )
           .attr("aria-label", "Pinned")
           .children(...pinned.map((one) => StripPin(h, model, one, place))),
+      ...StripWork(h, model, place),
+      StripRule(h),
+      StripPlaces(h, model, place),
       h.span.class("strip-fill flex-1"),
       NewMenuButton(h, model.tip, "strip"),
+      JumpButton(h, model, true),
       SettingsLink(h, model, place),
       RailToggle(h, false),
     )
