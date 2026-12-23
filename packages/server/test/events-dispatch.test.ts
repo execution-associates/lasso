@@ -151,7 +151,8 @@ async function world() {
 }
 
 test("Events discovery and poll are modern, route-scoped, and regenerate mirrors without caller metadata", async () => {
-  const { post, seen } = await world()
+  const { post, seen, db } = await world()
+  await db.run(`UPDATE mcp_event_policy SET policy=policy||'{"agentsDefault":"custom"}' WHERE id=1`)
   for (const [path, downstream] of [
     [aggregate, qualified],
     [direct, name],
@@ -245,6 +246,7 @@ test("revoking an active Events stream terminates it before the next payload", a
     JSON.stringify({
       allowedUrls: [],
       grants: [{ principal: "agent:t1", name: qualified, webhook: false }],
+      agentsDefault: "custom",
       pollFloorMs: 1000,
     }),
   )

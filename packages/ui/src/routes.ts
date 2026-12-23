@@ -84,6 +84,10 @@ export const AppRoute = Route.union({
   /** The old editor, kept so its links still parse: it opens the Code tab. */
   JobEdit: Route.make("/jobs/:name/edit", { params: { name: Schema.String } }),
   JobAt: Route.make("/jobs/:name/:tab", { params: { name: Schema.String, tab: JobTab } }),
+  /** What passed through lasso. */
+  Log: Route.make("/log"),
+  /** What is pushed in, and where it goes. */
+  Pushes: Route.make("/log/pushes"),
   Run: Route.make("/runs/:id", { params: { id: Schema.String } }),
   Agents: Route.make("/agents"),
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
@@ -110,6 +114,8 @@ export type AppRoute = typeof AppRoute.Type
 
 export const nowRoute: AppRoute = AppRoute.Now()
 export const docsRoute: AppRoute = AppRoute.Docs()
+export const logRoute: AppRoute = AppRoute.Log()
+export const pushesRoute: AppRoute = AppRoute.Pushes()
 
 /** Plan's lenses: by area, by date, by what blocks it, every task. */
 export type PlanLens = "areas" | "upcoming" | "blocked" | "tasks"
@@ -242,6 +248,7 @@ export type Place =
   | { readonly kind: "job"; readonly name: string; readonly tab: JobTab }
   | { readonly kind: "jobNew"; readonly starter: JobStarter }
   | { readonly kind: "run"; readonly id: string }
+  | { readonly kind: "log"; readonly tab: "log" | "pushes" }
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
@@ -302,6 +309,10 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "job", name: route.params.name, tab: route.params.tab }
     case "Run":
       return { kind: "run", id: route.params.id }
+    case "Log":
+      return { kind: "log", tab: "log" }
+    case "Pushes":
+      return { kind: "log", tab: "pushes" }
     case "Agents":
       return { kind: "agents" }
     case "Agent":

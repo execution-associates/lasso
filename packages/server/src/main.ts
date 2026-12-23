@@ -118,6 +118,21 @@ import { consume } from "./gateway/events/source.ts"
 import { receive } from "./gateway/events/inbound.ts"
 import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
 import { managedActions } from "./gateway/events/management.ts"
+import { duet, DuetAway } from "./duet.ts"
+import { decisionActions } from "./decisions/actions.ts"
+import { Decisions } from "./decisions/decide.ts"
+import { badQuestions } from "./decisions/model.ts"
+import { asksModel, type Decision, decideItem, stateOf } from "./decisions/rules.ts"
+import { logActions } from "./log/actions.ts"
+import { modelChanged, pushActions } from "./push/actions.ts"
+import { Away, PushDelivery } from "./push/deliver.ts"
+import { pushHookPath, servePushHook } from "./push/hook.ts"
+import { readable } from "./push/match.ts"
+import type { PushItem } from "./push/model.ts"
+import { PushError, PushStore } from "./push/store.ts"
+import { mayTake, resume, unwatch, watch, watching } from "./push/watch.ts"
+import { EventLog } from "./log/log.ts"
+import { logSends } from "./log/messages.ts"
 import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
@@ -164,7 +179,7 @@ import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
 import { pageTokens } from "./page-assets.ts"
-import { pageAddress, pageOwnerAt } from "./page-owner.ts"
+import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
 import { pageActions, pageEventsConfig, pageRoute } from "./pages.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
@@ -435,6 +450,24 @@ if (runsLoops) {
 // What the tap sends to hosts and masks from models (network-secrets.ts): handed
 // to it by the lasso that runs the loops, again whenever it restarts.
 const networkSecrets = new NetworkSecretsSync(agentSecrets, tap)
+// Everything that passes through lasso, searchable (log/log.ts).
+const eventLog = new EventLog(
+  store,
+  () => networkSecrets.known(),
+  Date.now,
+  (address) => {
+    const { connected, terminals } = fleet.snapshot()
+    return connected ? botOfTerminal(terminals, address) : undefined
+  },
+)
+// The log looks for them in all it keeps, so they are read before anything comes in;
+// a vault that does not answer holds lasso up no longer than this.
+const readSecrets = () =>
+  networkSecrets
+    .read()
+    .catch((error: unknown) => console.log(`secrets: not read for the log: ${error}`))
+await Promise.race([readSecrets(), Bun.sleep(5000)])
+if (!runsLoops) setInterval(() => void readSecrets(), 30_000).unref()
 if (runsLoops) {
   const syncSecrets = () =>
     void networkSecrets.tick().catch((error: unknown) => {
@@ -467,8 +500,9 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     // Layers release in reverse acquisition order: listeners and cleanup
     // tasks, DBOS before the database its steps write to, the runner lease,
     // then the database last, so a restart opens it without recovering it.
-    void runtime
-      .dispose()
+    void Promise.race([eventLog.flush(), Bun.sleep(1500)])
+      .catch(() => undefined)
+      .then(() => runtime.dispose())
       .catch((error) => console.error("Server shutdown failed", error))
       .finally(() => process.exit(0))
   })
@@ -507,6 +541,11 @@ const reachBot = async (name: string): Promise<BotPlace | null | undefined> => {
 const chat: Chat = new Chat({
   db: store,
   taskAskChanged: refreshPlan,
+  // An MCP event's wake and a push are kept where they came in, not again as they go on.
+  passed: async (entry) =>
+    entry.source === "channel:mcp-events" || entry.source === "channel:push"
+      ? undefined
+      : eventLog.record(entry),
   transports: { [apnsTransport]: apns },
   dataDir: stateDir(),
   adminPerson: process.env.LASSO_ADMIN_PERSON || undefined,
@@ -778,6 +817,42 @@ const claudeUpdates = new ClaudeUpdates({
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
 const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
+// Decision models: typed questions, quick probabilities (decisions/).
+const decisions = new Decisions(store, async (reference) => {
+  if (!reference.startsWith("secret:")) return resolveRef(reference)
+  const name = reference.slice(7)
+  const got = await agentSecrets.values([name], false, "decision models")
+  const value = got.values[name]
+  if (value === undefined) throw new Error(`the secret ${name}: ${got.missing[name] ?? "unread"}`)
+  return value
+})
+// What is pushed in, and where it goes (push/).
+const pushStore = new PushStore(
+  store,
+  eventLog,
+  new Sealer(join(stateDir(), "alert-secrets.key")),
+  Date.now,
+  (target, address) => {
+    if (target.kind === "agent") return target.address === address
+    const labels = fleet.snapshot().terminals.find((one) => one.address === address)?.labels
+    return (
+      target.kind === "bot" &&
+      labels?.["lasso.kind"] === "bot" &&
+      labels["lasso.bot"] === target.name
+    )
+  },
+)
+const pushLimiter = new HookLimiter()
+const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
+const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
+const pushHook = (request: Request, id: string) =>
+  servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
+const pushTo = async (name: string, item: PushItem) => {
+  const source = await pushStore.source(name)
+  if (!source?.enabled) throw new PushError(`there is no push source ${name} (create_push)`, 404)
+  if (source.kind !== "job") throw new PushError(`${name} is not a job's push source`, 409)
+  return pushStore.accept(source, item)
+}
 // A recovered run can start its script before the local listener is up; its SDK calls wait for it.
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)
@@ -793,6 +868,8 @@ const jobRunner = new JobRunner({
     await chat.store.sendMessage(admin, bot, text, clientId)
     return { bot, sent: true }
   },
+  push: pushTo,
+  decide: (input) => decisions.decide(input),
   createAgent: async ({ repo, prompt, title }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
@@ -830,7 +907,21 @@ const jobRunner = new JobRunner({
 const jobClock = new JobClock(jobStore, jobRunner)
 // Every listener's job webhooks (jobs/hook.ts) share one rate limit a trigger.
 // Its `started` is told of each run a webhook starts, with the run's id and body.
-const hookDeps: HookDeps = { store: jobStore, runner: jobRunner, limiter: new HookLimiter() }
+const hookDeps: HookDeps = {
+  store: jobStore,
+  runner: jobRunner,
+  limiter: new HookLimiter(),
+  started: async ({ trigger, run_id, input, delivery }) =>
+    eventLog.later({
+      kind: "push",
+      source: `webhook:${trigger.id}`,
+      externalId: delivery ?? run_id,
+      from: "webhook",
+      to: `job:${(await jobStore.get(trigger.job_id))?.name ?? trigger.job_id}`,
+      thread: run_id,
+      text: typeof input === "string" ? input : readable(input),
+    }),
+}
 // Bots' jobs are jobs here that fire a bot (jobs/bot-target.ts): the bots'
 // own job_* tools and the bot-jobs actions (jobs/bot-api.ts) see them.
 botJobs = new BotTargets({
@@ -1124,6 +1215,66 @@ fleet.watch((current) => {
   }
   humanInput.prune(live)
 })
+// An event source whose subscription stopped is subscribed again once it may be.
+if (runsLoops)
+  setInterval(() => {
+    if (!eventRuntime.held()) return
+    void pushStore
+      .sources()
+      .then((all) => resume(eventRuntime, all))
+      .catch((error: unknown) => console.log(`push: events not resumed: ${error}`))
+  }, 5000).unref()
+const toDuet = duet({})
+const pushDelivery = new PushDelivery(
+  pushStore,
+  {
+    bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
+    duet: (channel, text) =>
+      toDuet.send(channel, text, "Pushes (lasso)").catch((error: unknown) => {
+        throw error instanceof DuetAway ? new Away(error.message) : error
+      }),
+    // Plain rules see it all, here; the model only what may leave.
+    decide: (item, decision, where) =>
+      decideItem(item, decision, async () => {
+        if (where.excluded) throw new Error("kept out by an exclusion")
+        const safe = await eventLog.forOutside({
+          names: [
+            where.source,
+            where.target,
+            item.from ?? "",
+            item.title ?? "",
+            ...(item.headers?.values() ?? []),
+          ],
+          text: item.text,
+          data: item.data,
+          facts: item.facts,
+        })
+        if ("why" in safe) throw new Error(safe.why)
+        const names = await eventLog.forOutside({
+          names: [],
+          text: `${item.title ?? ""}\n${item.from ?? ""}`,
+        })
+        const [title = "", from = ""] = "why" in names ? [] : names.text.split("\n")
+        return decisions.decide({
+          model: decision.model,
+          state: stateOf(
+            { ...item, title, from, text: safe.text, facts: safe.facts as Record<string, unknown> },
+            // The person's own words, but a secret in them stays here all the same.
+            await eventLog.masked(decision.context),
+          ),
+          questions: Object.fromEntries(
+            await Promise.all(
+              Object.entries(decision.questions).map(
+                async ([id, one]) =>
+                  [id, { ...one, instructions: await eventLog.masked(one.instructions) }] as const,
+              ),
+            ),
+          ),
+        })
+      }),
+  },
+  () => !shuttingDown && runsLoops && runner.held(),
+)
 const pagePush = process.env.LASSO_PAGE_PUSH !== "0"
 const pageEvents = new PageEvents({
   db: store,
@@ -1173,11 +1324,22 @@ function startEventDelivery(rt: EventRuntime) {
         }
       })
     : undefined
+  const page = (address: string) => pageOwnerAt(fleet.snapshot().terminals, address)?.page
   const delivery = new EventDelivery({
-    provider: wakeProvider(
-      rt,
-      pages,
-      (address) => pageOwnerAt(fleet.snapshot().terminals, address)?.page,
+    provider: pushDelivery.provider(
+      wakeProvider(rt, pages, page),
+      (target) => {
+        const { connected, terminals } = fleet.snapshot()
+        if (!connected) return "unknown"
+        const one = terminals.find((t) => t.address === target.address)
+        if (one?.live && one.createdMs === target.createdMs) return "here"
+        // Another machine's is also missing while that machine is out of reach.
+        return !one && target.address.includes("/") ? "unknown" : "gone"
+      },
+      page,
+      (address) =>
+        fleet.snapshot().terminals.find((one) => one.address === address)?.status?.state ===
+        "working",
     ),
     terminal: (address) => {
       const { terminals } = fleet.snapshot()
@@ -1235,14 +1397,19 @@ const frontDoor = Context.get(
 )
 
 // Agents' answers to send_agent's messages, read from their machines through herdr-core.
-const replies = new ReplyInbox(store, async (machine, argv) => {
-  const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
-    argv,
-    timeout: 15,
-    ...(machine === null ? {} : { on: machine }),
-  })
-  return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
-})
+const replies = new ReplyInbox(
+  store,
+  async (machine, argv) => {
+    const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
+      argv,
+      timeout: 15,
+      ...(machine === null ? {} : { on: machine }),
+    })
+    return { code: ran.code, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
+  },
+  Date.now,
+  eventLog,
+)
 let listeners: HttpListenersResource | undefined
 const gateway = Context.get(
   await buildLayer(
@@ -1271,6 +1438,7 @@ const deps: ApiDeps = {
   channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
+  log: eventLog,
   replies,
   asks: agentAsks,
   fleet: () => fleet.snapshot(),
@@ -1477,12 +1645,21 @@ const eventRuntime: EventRuntime = {
   },
 }
 gateway.eventRuntime = eventRuntime
+eventRuntime.log = eventLog
+eventRuntime.push = async (id, item) => {
+  const source = await pushStore.source(id)
+  if (source?.enabled) await pushStore.accept(source, item)
+}
+gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
   let handingOff = false
   setInterval(() => {
     if (!eventRuntime.held()) return
     eventDelivery?.poke()
+    void pushDelivery
+      .tick()
+      .catch((error: unknown) => console.log(`push: a round failed: ${error}`))
     if (handingOff) return
     handingOff = true
     void deliverBots(eventRuntime, (botId, event) => chat.store.pushExternal(botId, event))
@@ -1518,10 +1695,49 @@ if (runsLoops) {
     if (held && Date.now() >= pruneAt) {
       pruneAt = Date.now() + 3600000
       void pruneNative(store).catch(() => console.warn("MCP event history cleanup failed"))
+      void pushStore.prune().catch((error) => console.log(`push: not tidied: ${error}`))
+      void eventLog.prune().catch((error) => console.log(`log: old entries not deleted: ${error}`))
     }
   }, 1000).unref()
 }
-const actions: ReadonlyArray<LassoAction> = [
+const everyAction: ReadonlyArray<LassoAction> = [
+  ...logActions(eventLog),
+  ...decisionActions({
+    decisions,
+    moved: (names) => pushStore.holdDecided(names, modelChanged),
+    // The person's own are not counted; a bot's or an agent's cost money.
+    wait: () => {
+      const { principal } = gatewayContext.getStore() ?? {}
+      return principal ? decideLimiter.take(eventLog.who(gatewayContext.getStore())) : 0
+    },
+  }),
+  ...pushActions({
+    badModel: async (decision: Decision) => {
+      if (!asksModel(decision)) return undefined
+      try {
+        const model = await decisions.model(decision.model)
+        return badQuestions(decision.questions, model.provider)
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    },
+    store: pushStore,
+    target: async (principal) => {
+      const found = await eventRuntime.target(principal)
+      return found?.kind === "bot" || found?.kind === "agent" ? found : undefined
+    },
+    acting: (caller) => eventLog.acting(caller),
+    watch: (source, caller) => watch(eventRuntime, caller, source),
+    mayTake: (source, caller) => mayTake(eventRuntime, caller, source),
+    unwatch: (source) => unwatch(eventRuntime, source),
+    watching: (source) => watching(eventRuntime, source),
+    hook: pushHook,
+    poke: () => void pushDelivery.tick().catch(() => undefined),
+    url: (path) =>
+      process.env.LASSO_PUBLIC_HOSTNAME
+        ? `https://${process.env.LASSO_PUBLIC_HOSTNAME}${path}`
+        : `http://127.0.0.1:${server.port}${path}`,
+  }),
   ...policyActions(eventRuntime),
   ...managedActions(eventRuntime),
   ...planActions(
@@ -1635,6 +1851,8 @@ const actions: ReadonlyArray<LassoAction> = [
   // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
   ...duetActions({ fleet: () => fleet.snapshot() }),
 ]
+// What they send agents and Duet is kept in the log.
+const actions = logSends(everyAction, eventLog, () => fleet.snapshot())
 createAgentAction = actions.find((one) => one.name === "create_agent")
 // A bot's own tools at /bot-mcp: botAccess over the same actions.
 const botToolTokens = new BotToolTokens(store)
@@ -1985,6 +2203,13 @@ function routesFor(role: Role) {
       )
     }
   }
+  // A push source's webhook: on every listener, by its own key or signature.
+  routes.push(
+    route("/hooks/in/*", ({ request, url }) => {
+      const hook = pushHookPath.exec(url.pathname)
+      return hook ? pushHook(request, hook[1]!) : new Response("not found", { status: 404 })
+    }),
+  )
   if (role === "access") {
     // A job's webhook, reached through Cloudflare Access's bypass (listener-entry.ts).
     routes.push(

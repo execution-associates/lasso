@@ -50,7 +50,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
     async fetch(request) {
       const path = new URL(request.url).pathname
       hits.push(path)
-      if (path.startsWith("/api/docs")) {
+      if (path.startsWith("/api/docs") || path.startsWith("/api/log")) {
         posts.push({
           path: path + new URL(request.url).search,
           method: request.method,
@@ -344,6 +344,22 @@ test("the shipped omp extension routes each Docs tool and attributes writes to t
       .execute("id", { ...args, terminal: "t9" }, undefined, undefined, ctx)
     expect(result.isError).toBe(false)
     expect(posts.at(-1)).toEqual({ path: `/api/docs${path}`, method, body, terminal: "t77" })
+  }
+})
+
+test("the shipped omp extension asks lasso's log as the session's terminal", async () => {
+  const { posts, tools, ctx } = await boot({ text: "" })
+  for (const [name, args, path] of [
+    ["search_log", { query: "a/b", kind: "push", limit: 5 }, "?query=a%2Fb&kind=push&limit=5"],
+    ["read_log", { id: 41 }, "/entries/41"],
+  ] as const) {
+    await tools.get(name)!.execute("id", args, undefined, undefined, ctx)
+    expect(posts.at(-1)).toEqual({
+      path: `/api/log${path}`,
+      method: "GET",
+      body: null,
+      terminal: "t77",
+    })
   }
 })
 

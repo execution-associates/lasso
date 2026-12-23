@@ -2,7 +2,7 @@ import type { Caller } from "../registry.ts"
 import { RpcError, type Fields } from "../protocol.ts"
 import { aggregate, hash, subject, type Runtime } from "./model.ts"
 import { nativeTypes } from "./native.ts"
-import { catalogAccess } from "./policy.ts"
+import { catalogAccess, openTo } from "./policy.ts"
 import { modes } from "./source.ts"
 import type { EventType, EventDeliveryMode } from "./beta/schema.ts"
 
@@ -52,7 +52,9 @@ export async function offers(rt: Runtime, caller: Caller, direct?: string, manag
         s.enabled &&
         (!direct || s.id === direct) &&
         gateway.registry.allowed(caller, s.id) &&
-        (!grants || grants.some((g) => g.name.startsWith(s.id + "_"))),
+        (!caller.principal ||
+          openTo(settings, caller.principal) ||
+          grants?.some((g) => g.name.startsWith(s.id + "_"))),
     )
   const sources: (string | null)[] = servers.map((s) => s.id)
   if (!direct) sources.push(null)

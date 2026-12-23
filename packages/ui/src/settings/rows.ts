@@ -85,6 +85,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Monthly grant",
     "Renews on day",
   ]),
+  row("models", "decisions", "Decision models", [
+    "Jev, Clef, Gemini Decision",
+    "Add a decision model",
+  ]),
   row("models", "fallbacks", "Fallbacks", ["Retries first", "Rest", "Afterwards"]),
 
   row("notifications", "devices", "Devices", ["Turn on for this browser", "Push key"]),
@@ -147,6 +151,13 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Access listener port",
     "Service tokens",
     "Host names",
+  ]),
+  page("server", "log", "Log", [
+    "Pushes, Messages, Tool calls",
+    "MCP servers kept",
+    "Kept out",
+    "Tools kept by name only",
+    "Bots that search all of it",
   ]),
   row("server", "export", "Export to Duet", ["Export Plan and the Library"]),
 ]

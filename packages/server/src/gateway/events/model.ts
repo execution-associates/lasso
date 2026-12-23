@@ -1,5 +1,7 @@
 import type { Db } from "@lasso/chat-server/pg"
 import type { Gateway } from "../catalog.ts"
+import type { EventLog } from "../../log/log.ts"
+import type { PushItem } from "../../push/model.ts"
 import type { Caller } from "../registry.ts"
 import type { Fields } from "../protocol.ts"
 import type { EventDeliveryMode, EventOccurrence, DeliveryStatus } from "./beta/schema.ts"
@@ -10,6 +12,8 @@ export type Target =
   | { kind: "agent"; address: string; createdMs: number; program: string; owner: string }
   | { kind: "bot"; name: string; id: string }
   | { kind: "webhook"; url: string; name: string }
+  /** A push source (push/), whose routes take it on. */
+  | { kind: "source"; id: string }
 export interface Subscription {
   id: string
   key_hash: string
@@ -66,9 +70,17 @@ export interface Policy {
   allowedUrls: string[]
   grants: { principal: string; name: string; webhook: boolean }[]
   pollFloorMs: number
+  /** Whether agents and bots may take any event of the servers they may use; all when unset. */
+  agentsDefault?: "all" | "custom"
+  botsDefault?: "all" | "custom"
+  /** Servers whose events nobody takes. */
+  serversOff?: string[]
 }
 export interface Runtime {
   db: Db
+  log?: EventLog
+  /** Takes an event for a push source, in the transaction that acknowledges it. */
+  push?: (source: string, item: PushItem) => Promise<unknown>
   gateway: Gateway
   admins: () => readonly string[]
   held: () => boolean

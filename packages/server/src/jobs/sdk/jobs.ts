@@ -14,11 +14,14 @@
 // replays its script, each finished step answering what it answered before
 // without running again. So keep what touches the world inside steps: code
 // outside them runs on every replay, and must take the same path each time.
+// Steps may run side by side (Promise.all) and share names: a replay hands the
+// script its answers in the order they first came, so each finds its own.
 // A step's own retries try that step again; a job's settings.retries runs a
 // whole failed run again, as a new run.
 //
 // This file is copied into each job's folder by lasso (build.ts); it needs
 // nothing but Bun.
+import { AsyncLocalStorage } from "node:async_hooks"
 
 type Duration = number | `${number}${"ms" | "s" | "m" | "h" | "d"}`
 
@@ -81,6 +84,17 @@ export interface Context<I = unknown> {
   /** A message in a bot's chat, sent once. */
   bot(name: string, text: string, options?: NodeOptions): Promise<void>
   /**
+   * Asks a decision model (Settings › Models) typed questions: noul (yes or
+   * no, 0 to 1), choice, score. Every question is answered or it throws.
+   */
+  decide(ask: DecideInput, options?: NodeOptions): Promise<Decided>
+  /**
+   * Hands lasso something for a push source of kind job (create_push), whose
+   * routes take it to a bot, an agent or Duet. Kept in the log; the same id
+   * again is taken once.
+   */
+  push(source: string, item: PushItem, options?: NodeOptions): Promise<void>
+  /**
    * Fires the bot this job's spec names (its `bot`): its prompt to the bot, or
    * its watch's command in the bot's folder where the bot runs, waiting for
    * that to end; a watch that failed fails this, and so does a bot whose
@@ -106,6 +120,59 @@ export interface Context<I = unknown> {
   ): Promise<ReadonlyArray<RunResult<T>>>
   /** A line in the run's log; console.log does the same. */
   log(...values: ReadonlyArray<unknown>): void
+}
+
+export type Question =
+  | {
+      readonly type: "noul"
+      readonly instructions: string
+      readonly criteria?: { readonly true?: string; readonly false?: string }
+    }
+  | {
+      readonly type: "choice"
+      readonly instructions: string
+      readonly criteria: Readonly<Record<string, string>>
+    }
+  | {
+      readonly type: "score"
+      readonly instructions: string
+      readonly criteria: ReadonlyArray<string>
+    }
+export interface DecideInput {
+  readonly state: unknown
+  readonly questions: Readonly<Record<string, Question>>
+  /** By name; the default one otherwise. */
+  readonly model?: string
+}
+export interface Decided {
+  readonly model: string
+  readonly answers: Readonly<
+    Record<
+      string,
+      {
+        readonly noul?: number
+        readonly choice?: string
+        readonly score?: number
+        readonly confidence?: number
+        readonly probabilities?: Readonly<Record<string, number>>
+      }
+    >
+  >
+  readonly input_tokens: number | null
+  readonly ms: number
+}
+
+/** Something for a push source: `text` is what is read, the rest is what routes look at. */
+export interface PushItem {
+  /** Its own id where it came from, so it is taken once whoever sends it again. */
+  readonly id?: string
+  readonly at?: string | number
+  readonly from?: string
+  readonly title?: string
+  readonly text: string
+  readonly data?: unknown
+  /** What this job knows of it, for a route's conditions: `{ vip: true }`. */
+  readonly facts?: Readonly<Record<string, unknown>>
 }
 
 /** What firing a bot's job came to. */
@@ -159,10 +226,12 @@ export async function __start(definition: JobDefinition): Promise<never> {
   const runId = env("LASSO_RUN_ID")
   let inFlight = 0
   let suspended = 0
-  const settle = () => {
-    // Every branch has finished or stopped to wait: the script stops here.
-    if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
-  }
+  // Every branch has finished or stopped to wait: the script stops here. Looked
+  // at once the script has gone on from what it was just told: it may call again.
+  const settle = () =>
+    setImmediate(() => {
+      if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
+    })
   /** Lasso's own refusal: said as lasso said it, and not tried again. */
   class Refused extends Error {}
   const call = async <T>(op: string, body: Record<string, unknown>): Promise<T> => {
@@ -188,29 +257,94 @@ export async function __start(definition: JobDefinition): Promise<never> {
       }
     }
   }
+  // The script is told one answer at a time, and goes on from it before the
+  // next: lasso numbers the answers as they are told, and a replay tells them
+  // in that order again (`order`, what is left of it), anything new after them.
+  // So the script makes the same calls in the same order whatever ran beside
+  // what, and a call's key can be its name and which one of that name it is.
+  const order = await call<{ order: string[] }>("history", {}).then(
+    (answer) => answer.order,
+    // A lasso from before this order (rolled back to): it keeps none.
+    (error) => {
+      if (error instanceof Refused) return []
+      throw error
+    },
+  )
+  const turns: Array<{ key: string; take: () => Promise<void> }> = []
+  let taking = false
+  let stalled: ReturnType<typeof setTimeout> | undefined
+  const next = () => {
+    if (taking) return
+    clearTimeout(stalled)
+    const at = order.length === 0 ? 0 : turns.findIndex((turn) => turn.key === order[0])
+    const turn = turns[at]
+    if (!turn) {
+      if (turns.length > 0) stalled = setTimeout(skip, 5000)
+      return
+    }
+    turns.splice(at, 1)
+    order.shift()
+    taking = true
+    void turn.take().then(() =>
+      setImmediate(() => {
+        taking = false
+        next()
+      }),
+    )
+  }
+  /** The script took another path than before, and never asks for what is next: go on without it. */
+  const skip = () => {
+    const asked = order.findIndex((key) => turns.some((turn) => turn.key === key))
+    const left = order.splice(0, asked === -1 ? order.length : asked)
+    console.error(
+      `lasso/jobs: this replay did not ask again for ${left.join(", ")}: code outside steps must take the same path each time`,
+    )
+    next()
+  }
+  /** `work`'s answer, told to the script when it is its turn. */
+  const inTurn = <T>(key: string, work: () => Promise<T>): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      turns.push({ key, take: () => work().then(resolve, reject) })
+      next()
+    })
+  /** The step whose fn is running. A call made in one is outside the order: a replay skips it with its step. */
+  const within = new AsyncLocalStorage<string>()
   /** A call that may say to wait: the branch then stops, and the script ends once all have. */
-  const waiting = async <T>(op: string, body: Record<string, unknown>): Promise<T> => {
+  const waiting = async <T>(
+    op: string,
+    body: Record<string, unknown> & { key: string },
+  ): Promise<T> => {
     inFlight++
     try {
-      const answer = await call<{ suspend?: boolean } & T>(op, body)
+      const nested = within.getStore() !== undefined
+      const ask = () => call<{ suspend?: boolean } & T>(op, { ...body, nested })
+      const answer = await (nested ? ask() : inTurn(body.key, ask))
       if (answer.suspend) {
         suspended++
-        queueMicrotask(settle)
         return new Promise<T>(() => {})
       }
       return answer
     } finally {
       inFlight--
-      queueMicrotask(settle)
+      settle()
     }
   }
-  // Each call gets a key: its name, numbered when the same name comes again.
-  // A replay makes the same calls in the same order, so it meets the same keys.
+  // Each call gets a key: its name, numbered when the same name comes again,
+  // after its step's when it is made inside one. Lasso keeps 200 characters.
   const seen = new Map<string, number>()
-  const keyOf = (name: string) => {
-    const n = (seen.get(name) ?? 0) + 1
-    seen.set(name, n)
-    return n === 1 ? name : `${name}#${n}`
+  const taken = new Set<string>()
+  const keyOf = (called: string) => {
+    const outer = within.getStore()
+    const name = (outer === undefined ? called : `${outer} > ${called}`).slice(0, 190)
+    for (;;) {
+      const n = (seen.get(name) ?? 0) + 1
+      seen.set(name, n)
+      const key = n === 1 ? name : `${name}#${n}`
+      // A step may be named "save#2" itself.
+      if (taken.has(key)) continue
+      taken.add(key)
+      return key
+    }
   }
   const step = <T>(
     name: string,
@@ -228,19 +362,23 @@ export async function __start(definition: JobDefinition): Promise<never> {
     fn: () => T | Promise<T>,
   ): Promise<T> => {
     inFlight++
+    const nested = within.getStore() !== undefined
+    const tell = <A>(work: () => Promise<A>) => (nested ? work() : inTurn(key, work))
     try {
       const begun = await call<{ done: boolean; output?: T; error?: string; attempt: number }>(
         "step/begin",
         { key, kind: "step" },
       )
       if (begun.done) {
-        if (begun.error !== undefined) throw new Error(begun.error)
-        return begun.output as T
+        return await tell(async () => {
+          if (begun.error !== undefined) throw new Error(begun.error)
+          return begun.output as T
+        })
       }
       const most = Math.min(Math.max(options.retries ?? 0, 0), 10) + 1
       for (let attempt = begun.attempt; ; attempt++) {
         try {
-          const work = Promise.resolve().then(fn)
+          const work = Promise.resolve().then(() => within.run(key, fn))
           const output = await (options.timeout_seconds
             ? Promise.race([
                 work,
@@ -249,7 +387,9 @@ export async function __start(definition: JobDefinition): Promise<never> {
                 }),
               ])
             : work)
-          await call("step/end", { key, attempt, ok: true, output: output ?? null })
+          await tell(() =>
+            call("step/end", { key, attempt, ok: true, output: output ?? null, nested }),
+          )
           return output
         } catch (error) {
           if (error instanceof Suspended) throw error
@@ -261,15 +401,20 @@ export async function __start(definition: JobDefinition): Promise<never> {
                 ? (error.stack ?? error.message)
                 : String(error)
           const last = attempt - begun.attempt + 1 >= most
-          await call("step/end", { key, attempt, ok: false, error: message, final: last })
-          if (last) throw error
+          const end = () =>
+            call("step/end", { key, attempt, ok: false, error: message, final: last, nested })
+          if (last) {
+            await tell(end)
+            throw error
+          }
+          await end()
           await Bun.sleep((options.backoff_seconds ?? 5) * 1000 * 2 ** (attempt - begun.attempt))
           await call("step/begin", { key, kind: "step", again: attempt + 1 })
         }
       }
     } finally {
       inFlight--
-      queueMicrotask(settle)
+      settle()
     }
   }
   const input = JSON.parse(process.env.LASSO_JOB_INPUT ?? "null") as unknown
@@ -303,6 +448,11 @@ export async function __start(definition: JobDefinition): Promise<never> {
       // Chat keeps one message per key: a step tried again after a crash sends once.
       const key = keyOf(`bot ${name}`)
       await keyed(key, {}, () => call("bot", { bot: name, text, key }))
+    },
+    decide: async (ask) => keyed(keyOf("decide"), {}, () => call<Decided>("decide", { ...ask })),
+    push: async (source, item) => {
+      const key = keyOf(`push ${source}`)
+      await keyed(key, {}, () => call("push", { source, item, key }))
     },
     botJob: async () => {
       // A scheduled run's input says which time it fires.

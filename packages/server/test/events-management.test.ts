@@ -47,7 +47,12 @@ test("concurrent managed registrations preserve checkpoints and never transfer i
     const name = "lasso.job.run_status"
     const grants = [...targets.keys()].map((principal) => ({ principal, name, webhook: false }))
     const grant = (enabled: boolean) =>
-      call(owner, "set_mcp_event_policy", { allowedUrls: [], grants: enabled ? grants : [] })
+      call(owner, "set_mcp_event_policy", {
+        allowedUrls: [],
+        grants: enabled ? grants : [],
+        agentsDefault: "custom",
+        botsDefault: "custom",
+      })
     const tokens = new BotToolTokens(db)
     const watcher = botCaller("watch", await tokens.keep("watch"))
     const worker = { ...owner, principal: "agent:t1" }
@@ -55,6 +60,7 @@ test("concurrent managed registrations preserve checkpoints and never transfer i
     const list = "list_mcp_event_subscriptions"
     const read = "read_mcp_event"
     const remove = "unsubscribe_mcp_event"
+    await grant(false)
     await expect(call(undefined, list)).rejects.toMatchObject({ status: 403 })
     await expect(call(owner, subscribe, { name })).rejects.toMatchObject({ status: 400 })
     await expect(call(owner, subscribe, { name, target: { bot: "watch" } })).rejects.toMatchObject({

@@ -123,11 +123,21 @@ const attr = (value: string) =>
 /** The message as the coordinator receives a peer's: one cross-session envelope. */
 export function envelope(from: string, name: string, body: string): string {
   // A body cannot close the envelope early.
-  const safe = body.replace(/<\/cross-session-message>/gi, "</cross-session-message\u200b>")
+  // However it is spelled, nor open another.
+  const safe = body.replace(/<(?=\s*\/?\s*cross-session-message)/gi, "<\u200b")
   return `<cross-session-message from="${attr(from)}" from-name="${attr(name)}" from-mode="prompting">\n${safe}\n</cross-session-message>`
 }
 
-export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
+/** No live coordinator, or the sessions API is away: worth trying again later. */
+export class DuetAway extends ActionError {}
+
+export interface Duet {
+  readonly find: (channel: string, exclude?: string) => Promise<DuetSession>
+  readonly send: (channel: string, body: string, name: string) => Promise<string>
+}
+
+/** Duet's coordinators: finding a channel's, and writing to it past its rotations. */
+export function duet(deps: Omit<DuetDeps, "fleet">): Duet {
   const fetchFn = deps.fetch ?? fetch
   const login = deps.login ?? (() => claudeLogin())
 
@@ -153,12 +163,12 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
         signal: AbortSignal.timeout(20_000),
       })
     } catch (err) {
-      throw new ActionError(
+      throw new DuetAway(
         `Claude's sessions API could not be reached: ${err instanceof Error ? err.message : String(err)}`,
         502,
       )
     }
-    if (answer.status === 401 || answer.status === 403) throw new ActionError(loginExpired, 503)
+    if (answer.status === 401 || answer.status === 403) throw new DuetAway(loginExpired, 503)
     return answer
   }
 
@@ -181,20 +191,13 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
       tagged ??
       (channel === duetChannel ? undefined : await listed("/v1/sessions?limit=50", title, exclude))
     if (!found) {
-      throw new ActionError(
+      throw new DuetAway(
         `no live Duet coordinator: no running or idle session titled ${title}${exclude ? ` other than ${exclude}` : ""}`,
         404,
       )
     }
     return found
   }
-
-  const channelArg = optional(
-    S.String.annotate({
-      description:
-        "Which Duet channel's coordinator, as Duet names the channel (such as ticket-500 or orange-county-ai); default: Claude, Stephan's main one.",
-    }),
-  )
 
   const post = (session: string, content: string, from: string, name: string, body: string) =>
     call(`/v1/sessions/${encodeURIComponent(session)}/events`, {
@@ -224,6 +227,35 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
       .catch(() => undefined)
     return reason === "session_inactive"
   }
+
+  return {
+    find,
+    async send(channel, body, name) {
+      // One sender for every agent, so the coordinator can let lasso through once.
+      const from = "lasso"
+      const content = envelope(from, name, body)
+      let target = await find(channel)
+      let answer = await post(target.id, content, from, name, body)
+      // A coordinator that just rotated out can still be listed as live for a
+      // few minutes and refuses the send: send to the next one, once.
+      if (await inactive(answer)) {
+        target = await find(channel, target.id)
+        answer = await post(target.id, content, from, name, body)
+      }
+      if (!answer.ok) throw await apiError(`sending to Duet (${target.id}) failed`, answer)
+      return target.id
+    },
+  }
+}
+
+export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
+  const { find, send } = duet(deps)
+  const channelArg = optional(
+    S.String.annotate({
+      description:
+        "Which Duet channel's coordinator, as Duet names the channel (such as ticket-500 or orange-county-ai); default: Claude, Stephan's main one.",
+    }),
+  )
 
   return [
     action({
@@ -282,22 +314,11 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
             404,
           )
         }
-        // One sender for every agent, so the coordinator can let lasso through once.
-        const from = "lasso"
         const name = sender
           ? `${agentEntry(sender).title} (lasso ${address})`
           : named?.trim() || "lasso"
-        const content = envelope(from, name, body)
-        let target = await find(channel)
-        let answer = await post(target.id, content, from, name, body)
-        // A coordinator that just rotated out can still be listed as live for a
-        // few minutes and refuses the send: send to the next one, once.
-        if (await inactive(answer)) {
-          target = await find(channel, target.id)
-          answer = await post(target.id, content, from, name, body)
-        }
-        if (!answer.ok) throw await apiError(`sending to Duet (${target.id}) failed`, answer)
-        return { sent: true, session: target.id, channel, from: name }
+        const session = await send(channel, body, name)
+        return { sent: true, session, channel, from: name }
       },
     }),
   ]

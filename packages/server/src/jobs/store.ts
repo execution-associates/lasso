@@ -116,6 +116,11 @@ const jobName = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/
 export const logCap = 1 << 20
 const chunkCap = 16 * 1024
 
+/** A step's last try (its row `s`), once it has its answer or its failure for good. */
+const answered = `(s.status = 'succeeded' OR (s.status = 'failed' AND s.output->>'final' = 'true'))
+  AND NOT EXISTS (SELECT 1 FROM job_run_steps l
+    WHERE l.run_id = s.run_id AND l.step = s.step AND l.attempt > s.attempt)`
+
 const hash = (key: string) => createHash("sha256").update(key).digest("hex")
 
 /** Where an HMAC webhook's secret is kept, sealed, in the `secrets` table. */
@@ -835,10 +840,11 @@ export class JobStore {
     wakeAt: number | null = null,
   ): Promise<void> {
     await this.db.run(
-      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at, began_seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, nextval('job_step_seq'))
        ON CONFLICT (run_id, step, attempt) DO UPDATE SET status = excluded.status, started_at = excluded.started_at,
-         ended_at = NULL, error = NULL, wake_at = excluded.wake_at`,
+         ended_at = NULL, error = NULL, wake_at = excluded.wake_at,
+         began_seq = excluded.began_seq, ended_seq = NULL`,
       runId,
       step,
       attempt,
@@ -850,15 +856,24 @@ export class JobStore {
     await this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId)
   }
 
+  /**
+   * A try's end. The end the script is told of (not a try with more to come)
+   * takes the next number, in the order replays keep (endedOrder); 0 for a
+   * call made inside a step, which has no place in it.
+   */
   async stepEnded(
     runId: string,
     step: string,
     attempt: number,
     end: { status: StepStatus; output?: unknown; exit_code?: number | null; error?: string | null },
+    ordered = true,
   ): Promise<void> {
+    const told =
+      end.status === "succeeded" || (end.output as { final?: boolean } | null)?.final === true
     const output = end.output === undefined ? null : JSON.stringify(end.output)
     await this.db.run(
-      `UPDATE job_run_steps SET status = ?, ended_at = ?, output = ?::jsonb, exit_code = ?, error = ?
+      `UPDATE job_run_steps SET status = ?, ended_at = ?, output = ?::jsonb, exit_code = ?, error = ?,
+         ended_seq = ${!told ? "NULL" : ordered ? "nextval('job_step_seq')" : "0"}
        WHERE run_id = ? AND step = ? AND attempt = ?`,
       end.status,
       this.now(),
@@ -869,6 +884,21 @@ export class JobStore {
       step,
       attempt,
     )
+  }
+
+  /**
+   * The calls of a run whose answers its script has had, in the order it had
+   * them. A replay answers them in that order, so the script goes on as it
+   * went, and its calls get the names they had. Rows from before the numbers
+   * go by their time.
+   */
+  async endedOrder(runId: string): Promise<ReadonlyArray<string>> {
+    const rows = await this.db.all<{ step: string }>(
+      `SELECT step FROM job_run_steps s WHERE run_id = ? AND ${answered}
+       AND ended_seq IS DISTINCT FROM 0 ORDER BY ended_seq NULLS FIRST, ended_at, started_at`,
+      runId,
+    )
+    return rows.map((row) => row.step)
   }
 
   /** A step's latest try. */
@@ -890,21 +920,27 @@ export class JobStore {
 
   /**
    * A new run picking up an ended one at `from`: every step that ended before
-   * that step began is copied over as it answered, so the replay skips it.
+   * that step began is copied over as it answered, a failure the script
+   * went on from too, so the replay skips it. All of what came before and
+   * nothing after: the replay's calls then get the names they had.
    */
   async copyBefore(fromRun: string, toRun: string, from: string): Promise<number> {
-    const steps = await this.steps(fromRun)
-    const first = steps
-      .filter((one) => one.step === from)
-      .sort((a, b) => a.started_at - b.started_at)[0]
+    const first = await this.db.get<{ started_at: number; began_seq: number | null }>(
+      `SELECT started_at, began_seq FROM job_run_steps WHERE run_id = ? AND step = ?
+       ORDER BY attempt LIMIT 1`,
+      fromRun,
+      from,
+    )
     if (!first) throw new JobError(`that run never reached ${from}`, 404)
     const copied = await this.db.run(
-      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at)
-       SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at
-       FROM job_run_steps s WHERE run_id = ? AND status = 'succeeded' AND ended_at IS NOT NULL AND ended_at <= ?
-         AND NOT EXISTS (SELECT 1 FROM job_run_steps l WHERE l.run_id = s.run_id AND l.step = s.step AND l.attempt > s.attempt)`,
+      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, began_seq, ended_seq)
+       SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, began_seq, ended_seq
+       FROM job_run_steps s WHERE run_id = ? AND ${answered} AND ended_at IS NOT NULL
+         AND CASE WHEN ended_seq > 0 AND ?::bigint IS NOT NULL THEN ended_seq < ?::bigint ELSE ended_at <= ? END`,
       toRun,
       fromRun,
+      first.began_seq,
+      first.began_seq,
       first.started_at,
     )
     return copied.changes

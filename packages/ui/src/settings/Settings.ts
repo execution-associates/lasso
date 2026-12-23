@@ -14,7 +14,9 @@ import { CalendarPanel } from "./CalendarPanel.ts"
 import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
+import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
+import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
@@ -64,15 +66,19 @@ const Section = (
         onEmit,
       })
     case "models":
-      return ModelsSection(h, {
-        props: {
-          open,
-          providers: world.providers,
-          providersLoaded: world.providersLoaded === true,
-          now: model.now,
-        },
-        onEmit,
-      })
+      return SettingList(
+        h,
+        ModelsSection(h, {
+          props: {
+            open,
+            providers: world.providers,
+            providersLoaded: world.providersLoaded === true,
+            now: model.now,
+          },
+          onEmit,
+        }),
+        DecisionModelsPanel(h, { props: { open }, onEmit }),
+      )
     case "notifications":
       return SettingList(
         h,
@@ -99,6 +105,7 @@ const Section = (
           props: { open, parts: ["remote", "admins", "process", "access"] },
           onEmit,
         }),
+        LogRow(h, { props: {} }),
         MoveToDuetPanel(h, { props: { open }, onEmit }),
       )
   }
@@ -110,6 +117,8 @@ const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) => {
   switch (row.id) {
     case "themes":
       return Themes(h, model)
+    case "log":
+      return LogPanel(h, { props: { bots: world.bots.map((b) => b.name) }, onEmit })
     case "gateway":
       return GatewaySection(h, {
         onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },

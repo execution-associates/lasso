@@ -8,7 +8,7 @@ import { Fallbacks, FallbacksPanel } from "./FallbacksPanel.ts"
 import { poolOf, readFallbacks } from "./pool.ts"
 import { ClaudeApiPanel } from "./ClaudeApiPanel.ts"
 import { ProvidersPanel } from "./ProvidersPanel.ts"
-import { OpenRow, Setting, SettingList, unread } from "./Setting.ts"
+import { OpenRow, Setting, SettingRows, unread } from "./Setting.ts"
 
 export const ModelsSectionMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
@@ -70,7 +70,7 @@ export const ModelsSection = Html.component({
   },
   view: (h, model) => {
     const { open, providers, now } = h.props
-    return SettingList(
+    return SettingRows(
       h,
       ProvidersPanel(h, {
         props: { open, providers, loaded: h.props.providersLoaded !== false },

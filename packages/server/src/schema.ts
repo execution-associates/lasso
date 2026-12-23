@@ -507,6 +507,61 @@ const steps: readonly string[] = [
   // Each bot's chat job (chat_jobs) as the Job it became, a bot job
   // (jobs/bot-target.ts, migrateBotJobs): moved once, at a start.
   `CREATE TABLE job_bot_moves (chat_job TEXT PRIMARY KEY, job_id TEXT NOT NULL, at BIGINT NOT NULL);`,
+  // The log (log/log.ts): what passes through lasso, searchable. The trigram
+  // index makes searches for part of a word quick; a server without the
+  // extension does them slower.
+  `CREATE TABLE log_entries(
+     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, at BIGINT NOT NULL, kind TEXT NOT NULL,
+     source TEXT NOT NULL, external_id TEXT, from_who TEXT NOT NULL, to_who TEXT NOT NULL, thread TEXT,
+     title TEXT NOT NULL, body TEXT NOT NULL, data JSONB, state TEXT NOT NULL, why TEXT, cut INTEGER NOT NULL DEFAULT 0,
+     words TSVECTOR GENERATED ALWAYS AS
+       (to_tsvector('english'::regconfig, title || ' ' || from_who || ' ' || to_who || ' ' || left(body,100000))) STORED);
+   CREATE UNIQUE INDEX log_entries_external ON log_entries(source,external_id) WHERE external_id IS NOT NULL;
+   CREATE INDEX log_entries_words ON log_entries USING GIN(words);
+   CREATE INDEX log_entries_age ON log_entries(kind,at);
+   CREATE INDEX log_entries_from ON log_entries(from_who,id);
+   CREATE INDEX log_entries_to ON log_entries(to_who,id);
+   DO $$ BEGIN
+     CREATE EXTENSION IF NOT EXISTS pg_trgm;
+     CREATE INDEX log_entries_names ON log_entries USING GIN((source || ' ' || from_who || ' ' || to_who) gin_trgm_ops);
+     CREATE INDEX log_entries_parts ON log_entries USING GIN((title || ' ' || body) gin_trgm_ops);
+   EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'log: no trigram index: %', SQLERRM;
+   END $$;
+   -- Who a message to an agent is from, so its replies are kept as theirs.
+   ALTER TABLE agent_messages ADD COLUMN asker TEXT;`,
+  // Pushes (push/): where things come in, the routes that take them to a bot,
+  // an agent or Duet, each route's deliveries, and the ids already taken, so a
+  // sender's retry is taken once. A delivery keeps what it sends only until sent.
+  `CREATE TABLE push_sources(
+     id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, owner TEXT NOT NULL, auth TEXT,
+     key_hash TEXT, event JSONB, enabled INTEGER NOT NULL DEFAULT 1, created BIGINT NOT NULL, last BIGINT);
+   CREATE TABLE push_routes(
+     id TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES push_sources ON DELETE CASCADE, name TEXT NOT NULL,
+     target JSONB, filter JSONB NOT NULL, outcome TEXT NOT NULL, digest JSONB, slot TEXT, mode TEXT NOT NULL,
+     content TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created BIGINT NOT NULL, problem TEXT);
+   CREATE INDEX push_routes_source ON push_routes(source);
+   CREATE TABLE push_deliveries(
+     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, route TEXT NOT NULL REFERENCES push_routes ON DELETE CASCADE,
+     entry BIGINT, payload JSONB, state TEXT NOT NULL, outcome TEXT NOT NULL, due BIGINT NOT NULL,
+     lease_until BIGINT NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, batch TEXT,
+     created BIGINT NOT NULL, settled BIGINT);
+   CREATE INDEX push_deliveries_open ON push_deliveries(route,id) WHERE state IN ('waiting','digest');
+   CREATE INDEX push_deliveries_route ON push_deliveries(route,id DESC);
+   CREATE INDEX push_deliveries_settled ON push_deliveries(settled);
+   CREATE TABLE push_seen(source TEXT NOT NULL REFERENCES push_sources ON DELETE CASCADE, id TEXT NOT NULL,
+     at BIGINT NOT NULL, entry BIGINT, PRIMARY KEY(source,id));
+   CREATE INDEX push_seen_at ON push_seen(at);`,
+  // A route's decision (decisions/rules.ts), and what it came to for each delivery.
+  // `held_to`: the last delivery there was when lasso held the route, which waits with those before it.
+  `ALTER TABLE push_routes ADD COLUMN decision JSONB;
+   ALTER TABLE push_routes ADD COLUMN held_to BIGINT;
+   ALTER TABLE push_deliveries ADD COLUMN verdict JSONB;
+   CREATE INDEX push_deliveries_deciding ON push_deliveries(id) WHERE state='deciding';`,
+  // The order a run's calls began in and were answered in (jobs/store.ts,
+  // endedOrder): a replay answers them in it. Times alone tie.
+  `CREATE SEQUENCE job_step_seq;
+   ALTER TABLE job_run_steps ADD COLUMN began_seq BIGINT;
+   ALTER TABLE job_run_steps ADD COLUMN ended_seq BIGINT;`,
 ]
 
 /** Brings lasso's tables up to date. Safe on every start. */

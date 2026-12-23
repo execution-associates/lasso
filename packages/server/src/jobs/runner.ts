@@ -12,12 +12,14 @@
 // A job that fires a bot (spec.bot) runs no script: lasso fires it here
 // (firePart), as the same workflow and the same recorded steps as
 // `ctx.botJob()`, so either picks up a run the other began.
+import type { Questions } from "../decisions/model.ts"
+import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { bun, type Build, buildRevision, built, starterFile } from "./build.ts"
+import { bun, type Build, buildRevision, built, starterFile, refreshSdk } from "./build.ts"
 import { retryDelaySeconds, secretsOf } from "./spec.ts"
 import { JobError, type Job, type JobStore, type RunSummary } from "./store.ts"
 import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
@@ -38,6 +40,14 @@ export interface RunnerDeps {
   /** The local listener, which the SDK calls, once it listens. */
   readonly localUrl: () => Promise<string>
   readonly sendToBot: (bot: string, text: string, clientId: string) => Promise<unknown>
+  /** Takes an item for a push source; a refusal is told to the script. */
+  readonly push?: (source: string, item: PushItem) => Promise<unknown>
+  /** Asks a decision model (decisions/). */
+  readonly decide?: (input: {
+    state: unknown
+    questions: Questions
+    model?: string | undefined
+  }) => Promise<unknown>
   readonly createAgent: (args: {
     repo: string
     prompt: string
@@ -158,6 +168,27 @@ interface Part {
   readonly values: ReadonlyArray<string>
   output?: unknown
   error?: string
+}
+
+/** What a script pushed, as an item; undefined without a text. */
+function pushedItem(given: unknown): PushItem | undefined {
+  const one = (typeof given === "object" && given !== null ? given : {}) as Record<string, unknown>
+  if (typeof one.text !== "string") return undefined
+  const word = (value: unknown) =>
+    typeof value === "string" && value !== "" ? value.slice(0, 500) : undefined
+  const at = typeof one.at === "number" ? one.at : Date.parse(String(one.at ?? ""))
+  const facts = one.facts
+  return {
+    id: word(one.id),
+    at: Number.isFinite(at) ? at : undefined,
+    from: word(one.from),
+    title: word(one.title),
+    text: one.text,
+    ...(one.data === undefined ? {} : { data: one.data }),
+    ...(typeof facts === "object" && facts !== null
+      ? { facts: facts as Record<string, unknown> }
+      : {}),
+  }
 }
 
 export class JobRunner implements JobWorkService {
@@ -585,7 +616,10 @@ export class JobRunner implements JobWorkService {
     const build = await this.once(dir, async () => {
       // Looked at again under the folder's turn: a build that just finished counts.
       const kept = await store.buildOf(job.id, run.revision)
-      if (kept?.ok && built(dir, kept.lock)) return kept
+      if (kept?.ok && built(dir, kept.lock)) {
+        refreshSdk(dir)
+        return kept
+      }
       const done = await buildRevision(dir, spec, kept?.ok ? kept.lock : undefined)
       await store.setBuild(job.id, run.revision, done)
       return done
@@ -827,7 +861,12 @@ export class JobRunner implements JobWorkService {
     const run = part.run
     const key = typeof body.key === "string" ? body.key.slice(0, 200) : ""
     const now = Date.now()
+    /** A call's end; one made inside a step has no place in the order a replay keeps. */
+    const ended = (attempt: number, end: Parameters<JobStore["stepEnded"]>[3]) =>
+      store.stepEnded(run, key, attempt, end, body.nested !== true)
     switch (op) {
+      case "history":
+        return { order: await store.endedOrder(run) }
       case "step/begin": {
         if (key === "") throw new JobError("a step needs its name")
         if (typeof body.again === "number") {
@@ -850,16 +889,16 @@ export class JobRunner implements JobWorkService {
         if (body.ok === true) {
           const output = redactJson(body.output ?? null, part.values)
           if (JSON.stringify(output).length > answerCap) {
-            await store.stepEnded(run, key, attempt, {
+            await ended(attempt, {
               status: "failed",
               output: { final: true },
               error: "its answer is over 1 MB; keep big things in files and answer their paths",
             })
             throw new JobError(`step ${key}: its answer is over 1 MB`, 413)
           }
-          await store.stepEnded(run, key, attempt, { status: "succeeded", output })
+          await ended(attempt, { status: "succeeded", output })
         } else {
-          await store.stepEnded(run, key, attempt, {
+          await ended(attempt, {
             status: "failed",
             output: { final: body.final === true },
             error: redact(String(body.error ?? "failed"), part.values).slice(0, 16_000),
@@ -871,7 +910,7 @@ export class JobRunner implements JobWorkService {
         const last = await store.lastTry(run, key)
         if (last?.status === "succeeded") return {}
         if (last?.status === "waiting" && last.wake_at !== null && now >= last.wake_at) {
-          await store.stepEnded(run, key, last.attempt, { status: "succeeded" })
+          await ended(last.attempt, { status: "succeeded" })
           return {}
         }
         if (!last) {
@@ -890,11 +929,11 @@ export class JobRunner implements JobWorkService {
         }
         const mail = await store.takeMail(run, topic, key)
         if (mail) {
-          await store.stepEnded(run, key, 1, { status: "succeeded", output: mail.value })
+          await ended(1, { status: "succeeded", output: mail.value })
           return { value: mail.value }
         }
         if (last?.wake_at !== null && last?.wake_at !== undefined && now >= last.wake_at) {
-          await store.stepEnded(run, key, 1, { status: "succeeded", output: null })
+          await ended(1, { status: "succeeded", output: null })
           return { value: undefined }
         }
         return { suspend: true }
@@ -902,6 +941,8 @@ export class JobRunner implements JobWorkService {
       case "child": {
         // A hash, not the key made safe: "X 2" and the second "X" would meet.
         const child = `${run}.c${sha(key).slice(0, 20)}`
+        const refused = await store.lastTry(run, key)
+        if (refused?.status === "failed") throw new JobError(refused.error ?? "failed", 422)
         const found = await store.run(child)
         if (found && found.ended_at !== null) {
           const result = {
@@ -913,18 +954,27 @@ export class JobRunner implements JobWorkService {
           const last = await store.lastTry(run, key)
           if (last?.status !== "succeeded") {
             if (!last) await store.stepStarted(run, key, 1, "child", "waiting")
-            await store.stepEnded(run, key, 1, { status: "succeeded", output: result })
+            await ended(1, { status: "succeeded", output: result })
           }
           return result
         }
         if (!found) {
           // Started first: a job that is not there fails the call, not a wait forever.
-          await this.startRun(String(body.job), {
-            trigger_kind: "job",
-            input: body.input ?? null,
-            id: child,
-            parent_id: run,
-          })
+          try {
+            await this.startRun(String(body.job), {
+              trigger_kind: "job",
+              input: body.input ?? null,
+              id: child,
+              parent_id: run,
+            })
+          } catch (failure) {
+            // Kept, as a step's failure is: a script that catches it catches it on a replay too.
+            if (failure instanceof JobError && failure.status < 500) {
+              await store.stepStarted(run, key, 1, "child")
+              await ended(1, { status: "failed", output: { final: true }, error: failure.message })
+            }
+            throw failure
+          }
           await store.stepStarted(run, key, 1, "child", "waiting")
         }
         return { suspend: true }
@@ -943,6 +993,34 @@ export class JobRunner implements JobWorkService {
           )
         }
         return { sent: true }
+      }
+      case "push": {
+        if (!this.deps.push) throw new JobError("pushes cannot be taken yet", 503)
+        const item = pushedItem(body.item)
+        if (!item) throw new JobError("a push has a text", 400)
+        try {
+          await this.deps.push(String(body.source ?? ""), {
+            ...item,
+            id: item.id ?? `job-${run}-${key}`,
+          })
+        } catch (error) {
+          const status = (error as { status?: unknown }).status
+          if (typeof status !== "number") throw error
+          throw new JobError(error instanceof Error ? error.message : String(error), status)
+        }
+        return {}
+      }
+      case "decide": {
+        if (!this.deps.decide) throw new JobError("decision models cannot be asked yet", 503)
+        try {
+          return await this.deps.decide({
+            state: body.state,
+            questions: (body.questions ?? {}) as Questions,
+            model: typeof body.model === "string" ? body.model : undefined,
+          })
+        } catch (error) {
+          throw new JobError(error instanceof Error ? error.message : String(error), 422)
+        }
       }
       case "agent": {
         const made = await this.deps.createAgent({

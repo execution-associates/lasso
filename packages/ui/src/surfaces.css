@@ -142,6 +142,10 @@
   pointer-events: none;
 }
 
+/* Settings and the log are none of the six. */
+.tabbar-tabs:not(:has(.tabbar-tab-on))::before {
+  opacity: 0;
+}
 .tabbar-tabs:has(:nth-child(2).tabbar-tab-on)::before {
   transform: translateX(100%);
 }

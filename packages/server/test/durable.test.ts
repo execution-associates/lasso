@@ -931,6 +931,129 @@ test("a failed step is tried again, and a retry from it keeps the steps before",
   expect(times(marker)).toBe(1)
 }, 60_000)
 
+test("branches side by side share step names, and each finds its own answers on a replay", async () => {
+  const marker = `${h.dir}/branches`
+  // Each branch's steps have the same names; which finishes first changes from
+  // step to step. A sleep in each stops the script, so its replay answers all
+  // that came before at once.
+  await make(
+    "branches",
+    `    const wait = { a: [250, 10, 120], b: [10, 200, 20], c: [120, 60, 10] }
+    const branch = async (id) => {
+      const got = []
+      for (let i = 0; i < 3; i++) {
+        const loaded = await step("load", async () => {
+          appendFileSync(${JSON.stringify(marker)}, id + i + "\\n")
+          await Bun.sleep(wait[id][i])
+          return id + i
+        })
+        got.push(await step("save", () => loaded + "!"))
+        if (i === 1) await sleep("1s")
+      }
+      return got.join(" ")
+    }
+    return await Promise.all(["a", "b", "c"].map(branch))`,
+  )
+  const run = await runner.startRun("branches", { trigger_kind: "manual" })
+  const done = await ended(run.id)
+  expect(done.error).toBeNull()
+  const want = ["a", "b", "c"].map((id) => `${id}0! ${id}1! ${id}2!`)
+  expect(await jobs.runOutput(run.id)).toEqual(want)
+  expect(times(marker)).toBe(9)
+  const steps = await jobs.steps(run.id)
+  // The order they finished in is not the order they are written in.
+  expect(steps.find((one) => one.step === "save")!.output).toBe("b0!")
+
+  // Again from any step: what came before it is kept, and each branch still finds its own.
+  await Promise.all(
+    steps
+      .filter((one) => one.kind === "step")
+      .map(async ({ step: from }) => {
+        const again = await runner.retry(run.id, from)
+        expect((await ended(again.id)).error).toBeNull()
+        expect({ from, output: await jobs.runOutput(again.id) }).toEqual({ from, output: want })
+      }),
+  )
+  // No replay waited for a step it never asked for.
+  expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask again")
+}, 120_000)
+
+test("a branch goes on with its steps while another sleeps", async () => {
+  await make(
+    "one-sleeps",
+    `    await Promise.all([
+      sleep("3s"),
+      (async () => { for (let i = 0; i < 4; i++) await step("tick", () => i) })(),
+    ])`,
+  )
+  const run = await runner.startRun("one-sleeps", { trigger_kind: "manual" })
+  expect((await ended(run.id)).status).toBe("succeeded")
+  const steps = await jobs.steps(run.id)
+  const slept = steps.find((one) => one.kind === "sleep")!
+  const ticks = steps.filter((one) => one.kind === "step")
+  expect(ticks.map((one) => one.output)).toEqual([0, 1, 2, 3])
+  expect(Math.max(...ticks.map((one) => one.ended_at!))).toBeLessThan(slept.wake_at!)
+}, 60_000)
+
+test("a name said twice, inside a step, or after a caught failure still finds its own answer", async () => {
+  await make(
+    "names",
+    `    const long = "x".repeat(250)
+    const got = [
+      await step("save", () => 1),
+      await step("save#2", () => 2),
+      await step("save", () => 3),
+      await step(long, () => 4),
+      await step(long, () => 5),
+      await step("outer", () => step("inner", () => 6)),
+      await step("inner", () => 7),
+      await run("no such job").catch((error) => error.message),
+      await step("save", () => { throw new Error("eight") }).catch((error) => String(error.message).includes("eight")),
+      await step("save", () => 9),
+    ]
+    await sleep("1s")
+    return [...got, await step("save", () => 10)]`,
+  )
+  const run = await runner.startRun("names", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBeNull()
+  const output = (await jobs.runOutput(run.id)) as unknown[]
+  expect(output[7]).toContain("no such job")
+  expect(output.toSpliced(7, 1)).toEqual([1, 2, 3, 4, 5, 6, 7, true, 9, 10])
+  expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask again")
+}, 60_000)
+
+test("a replay that takes another path says so and goes on", async () => {
+  const marker = `${h.dir}/other-path`
+  await make(
+    "wanders",
+    `    if (!existsSync(${JSON.stringify(marker)})) await step("only once", () => appendFileSync(${JSON.stringify(marker)}, "x\\n"))
+    const kept = await step("kept", () => "kept")
+    await sleep("1s")
+    return kept`,
+  )
+  const run = await runner.startRun("wanders", { trigger_kind: "manual" })
+  expect((await ended(run.id)).status).toBe("succeeded")
+  expect(await jobs.runOutput(run.id)).toBe("kept")
+  expect(await jobs.readLog(run.id, "run")).toContain("did not ask again for only once")
+}, 60_000)
+
+test("a job built by an older lasso runs on this one's SDK", async () => {
+  const job = await make("older", `    return await step("one", () => 1)`)
+  expect((await runner.build(job.id, job.revision)).ok).toBe(true)
+  const folder = join(h.dir, "jobs", job.id, `r${job.revision}`)
+  const files = [".lasso-sdk/jobs.ts", "node_modules/lasso/jobs.ts"].map((at) => join(folder, at))
+  for (const file of files) {
+    rmSync(file)
+    await Bun.write(
+      file,
+      "export const job = (it) => it\nexport const __start = () => process.exit(9)\n",
+    )
+  }
+  const run = await runner.startRun("older", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBeNull()
+  for (const file of files) expect(readFileSync(file, "utf8")).toContain("inTurn")
+}, 60_000)
+
 test("a run starts another job and waits for its answer", async () => {
   await make("double", `    return await step("twice", () => input.n * 2)`)
   await make(

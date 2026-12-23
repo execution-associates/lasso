@@ -35,6 +35,8 @@ export async function run(s: System) {
   await wireJourney(s, address, targets.block)
   const name = "alerts_incident.created",
     status = "lasso.agent.status"
+  // Its grants alone decide, all the way to the end.
+  const strict = { agentsDefault: "custom", botsDefault: "custom" }
   const grants = [
     { principal: `agent:${address}`, name, webhook: false },
     { principal: `bot:${bot}`, name, webhook: false },
@@ -66,6 +68,7 @@ export async function run(s: System) {
     await s.tool("set_mcp_event_policy", {
       allowedUrls: [],
       grants,
+      ...strict,
       callbackOrigin: `https://${origin}`,
     })
     const hook = await s.tool<Subscription>("subscribe_mcp_event", {
@@ -88,7 +91,12 @@ export async function run(s: System) {
     async () => (await callbacks()).match(/^unsubscribe /gm)?.length === 2,
     "both prior callback tuples unsubscribed",
   )
-  await s.tool("set_mcp_event_policy", { allowedUrls: [], grants, pollFloorMs: 200 })
+  await s.tool("set_mcp_event_policy", {
+    allowedUrls: [],
+    grants,
+    pollFloorMs: 200,
+    ...strict,
+  })
   const subscribe = (target: object) =>
     s.tool<Subscription>("subscribe_mcp_event", {
       name,
@@ -181,12 +189,46 @@ export async function run(s: System) {
     assert.equal(body.event.name, name)
     assert.match(body.event.data.detail, /UNTRUSTED_PAYLOAD/)
   }
+  // What woke them is in the log, once for each, and found by its words.
+  const { entries } = await s.tool<{ entries: { to: string; title: string }[] }>("search_log", {
+    query: "UNTRUSTED_PAYLOAD",
+  })
+  assert.deepEqual(entries.map((one) => one.to).toSorted(), [`agent:${address}`, `bot:${bot}`])
+  assert.ok(entries.every((one) => one.title === "incident.created"))
+  // The bot's own terminal finds the bot's part alone, though it asks as any agent does.
+  const { terminals } = await s.api<{
+    terminals: Array<{ address: string; live: boolean; labels: Record<string, string> }>
+  }>("fleet")
+  const at = terminals.find((one) => one.live && one.labels["lasso.bot"] === bot)!.address
+  const seenFrom = async (terminal: string) => {
+    const got = await fetch(`${s.base}/api/log?query=UNTRUSTED_PAYLOAD`, {
+      headers: { "x-lasso-terminal": terminal },
+    })
+    return ((await got.json()) as { entries: { to: string }[] }).entries.map((one) => one.to)
+  }
+  assert.deepEqual(await seenFrom(at), [`bot:${bot}`])
+  // So does an agent the bot starts, whose terminal is its own.
+  const helper = await s.tool<{ address: string }>("create_agent", {
+    scratch: true,
+    title: "Harbor helper",
+    prompt: "Help the lookout",
+    parent: `bot:${bot}`,
+  })
+  await s.until(
+    async () => (await seenFrom(helper.address).catch(() => [])).length > 0,
+    "the bot's helper placed",
+  )
+  assert.deepEqual(await seenFrom(helper.address), [`bot:${bot}`])
+  assert.equal((await seenFrom(address)).length, 2)
   const asAgent = (n: number) =>
     fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-lasso-terminal": address } })
   assert.equal((await asAgent(seq(agent))).status, 200)
   assert.equal((await asAgent(seq(botSub))).status, 404)
   assert.deepEqual((await list()).find((r) => r.id === self.id)?.pendingSeqs, [])
+  // By default each takes any event of the servers it may use; strictly, only what it is granted.
   await s.tool("set_mcp_event_policy", { allowedUrls: [], grants: [] })
+  assert.equal((await asAgent(seq(agent))).status, 200)
+  await s.tool("set_mcp_event_policy", { allowedUrls: [], grants: [], ...strict })
   assert.equal((await asAgent(seq(agent))).status, 403)
   for (const { id } of [agent, botSub, self]) await s.tool("unsubscribe_mcp_event", { id })
   assert.deepEqual(await list(), [])
