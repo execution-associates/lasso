@@ -112,7 +112,19 @@ export interface Context<I = unknown> {
   ): Promise<Agent>
   /** Runs another job and waits for it to end. */
   run<T = unknown>(job: string, input?: unknown, options?: NodeOptions): Promise<RunResult<T>>
-  /** Runs another job once per item, `concurrency` at a time (4), and waits for all. */
+  /**
+   * Runs fn once per item, `concurrency` at a time (4), and waits for all:
+   * however many there turn out to be, so read them in a step first. fn takes
+   * steps, sleeps and the rest as the script does. Answers come in the items'
+   * order; the first to throw fails it, and no more are started. More than
+   * `max` items, when given, fails it before any starts.
+   */
+  map<A, T>(
+    items: ReadonlyArray<A>,
+    fn: (item: A, index: number) => T | Promise<T>,
+    options?: { readonly concurrency?: number; readonly max?: number },
+  ): Promise<Array<Awaited<T>>>
+  /** Runs another job once per item, `concurrency` at a time (4, up to 32), and waits for all. */
   map<T = unknown>(
     job: string,
     items: ReadonlyArray<unknown>,
@@ -218,6 +230,30 @@ const ms = (duration: Duration): number => {
 }
 
 class Suspended extends Error {}
+
+/** `work` for each item, `width` at a time, the next started as one ends; its answers in the items' order. */
+async function pool<A>(
+  items: ReadonlyArray<A>,
+  width: number,
+  work: (item: A, index: number) => unknown,
+): Promise<unknown[]> {
+  const answers = Array.from<unknown>({ length: items.length })
+  let at = 0
+  let failed = false
+  const worker = async () => {
+    while (at < items.length && !failed) {
+      const index = at++
+      try {
+        answers[index] = await work(items[index] as A, index)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, worker))
+  return answers
+}
 
 /** Starts the run: what lasso's starter file calls with main.ts's default export. */
 export async function __start(definition: JobDefinition): Promise<never> {
@@ -521,15 +557,22 @@ export async function __start(definition: JobDefinition): Promise<never> {
       const key = keyOf(`run ${jobName}`)
       return waiting<RunResult<never>>("child", { key, job: jobName, input: childInput ?? null })
     },
-    map: async (jobName, items, options) => {
-      const width = Math.min(Math.max(options?.concurrency ?? 4, 1), 32)
-      const results: RunResult[] = []
-      for (let from = 0; from < items.length; from += width) {
-        const chunk = items.slice(from, from + width)
-        results.push(...(await Promise.all(chunk.map((item) => context.run(jobName, item)))))
+    map: (async (
+      first: string | ReadonlyArray<unknown>,
+      second: ReadonlyArray<unknown> | ((item: unknown, index: number) => unknown),
+      options?: { concurrency?: number; max?: number },
+    ) => {
+      const wide = Math.max(Math.floor(options?.concurrency ?? 4) || 1, 1)
+      if (typeof first === "string") {
+        return pool(second as ReadonlyArray<unknown>, Math.min(wide, 32), (item) =>
+          context.run(first, item),
+        )
       }
-      return results as never
-    },
+      if (options?.max !== undefined && first.length > options.max) {
+        throw new Error(`map: ${first.length} items, more than its max of ${options.max}`)
+      }
+      return pool(first, wide, second as (item: unknown, index: number) => unknown)
+    }) as Context["map"],
     log: (...values) => console.log(...values),
   }
   try {

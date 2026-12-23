@@ -116,10 +116,26 @@ const jobName = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/
 export const logCap = 1 << 20
 const chunkCap = 16 * 1024
 
-/** A step's last try (its row `s`), once it has its answer or its failure for good. */
-const answered = `(s.status = 'succeeded' OR (s.status = 'failed' AND s.output->>'final' = 'true'))
-  AND NOT EXISTS (SELECT 1 FROM job_run_steps l
-    WHERE l.run_id = s.run_id AND l.step = s.step AND l.attempt > s.attempt)`
+const stepOf = (row: Record<string, unknown>): StepRow => ({
+  step: String(row.step),
+  attempt: Number(row.attempt),
+  kind: (row.kind as StepKind | undefined) ?? "step",
+  wake_at: num(row.wake_at),
+  status: row.status as StepStatus,
+  started_at: Number(row.started_at),
+  ended_at: num(row.ended_at),
+  output: row.output ?? null,
+  exit_code: num(row.exit_code),
+  error: (row.error as string | null) ?? null,
+})
+
+/**
+ * A run's calls that have their answer, or their failure for good: the last
+ * try of each. No join with itself, which is slow for a run of thousands.
+ */
+const answered = `(SELECT * FROM (
+    SELECT DISTINCT ON (step) * FROM job_run_steps WHERE run_id = ? ORDER BY step, attempt DESC
+  ) last WHERE status = 'succeeded' OR (status = 'failed' AND output->>'final' = 'true')) s`
 
 const hash = (key: string) => createHash("sha256").update(key).digest("hex")
 
@@ -816,18 +832,7 @@ export class JobStore {
         "SELECT * FROM job_run_steps WHERE run_id = ? ORDER BY started_at, step, attempt",
         runId,
       )
-    ).map((row) => ({
-      step: String(row.step),
-      attempt: Number(row.attempt),
-      kind: (row.kind as StepKind | undefined) ?? "step",
-      wake_at: num(row.wake_at),
-      status: row.status as StepStatus,
-      started_at: Number(row.started_at),
-      ended_at: num(row.ended_at),
-      output: row.output ?? null,
-      exit_code: num(row.exit_code),
-      error: (row.error as string | null) ?? null,
-    }))
+    ).map(stepOf)
   }
 
   /** A step's row as its try starts, or a sleep's or a wait's as it begins. */
@@ -894,8 +899,8 @@ export class JobStore {
    */
   async endedOrder(runId: string): Promise<ReadonlyArray<string>> {
     const rows = await this.db.all<{ step: string }>(
-      `SELECT step FROM job_run_steps s WHERE run_id = ? AND ${answered}
-       AND ended_seq IS DISTINCT FROM 0 ORDER BY ended_seq NULLS FIRST, ended_at, started_at`,
+      `SELECT step FROM ${answered}
+       WHERE ended_seq IS DISTINCT FROM 0 ORDER BY ended_seq NULLS FIRST, ended_at, started_at`,
       runId,
     )
     return rows.map((row) => row.step)
@@ -903,9 +908,12 @@ export class JobStore {
 
   /** A step's latest try. */
   async lastTry(runId: string, step: string): Promise<StepRow | undefined> {
-    return (await this.steps(runId))
-      .filter((one) => one.step === step)
-      .sort((a, b) => b.attempt - a.attempt)[0]
+    const row = await this.db.get<Record<string, unknown>>(
+      "SELECT * FROM job_run_steps WHERE run_id = ? AND step = ? ORDER BY attempt DESC LIMIT 1",
+      runId,
+      step,
+    )
+    return row && stepOf(row)
   }
 
   /** The sleeps and waits a run's script stopped on, and when the first of them ends. */
@@ -935,7 +943,7 @@ export class JobStore {
     const copied = await this.db.run(
       `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, began_seq, ended_seq)
        SELECT ?, step, attempt, kind, status, started_at, ended_at, output, exit_code, error, wake_at, began_seq, ended_seq
-       FROM job_run_steps s WHERE run_id = ? AND ${answered} AND ended_at IS NOT NULL
+       FROM ${answered} WHERE ended_at IS NOT NULL
          AND CASE WHEN ended_seq > 0 AND ?::bigint IS NOT NULL THEN ended_seq < ?::bigint ELSE ended_at <= ? END`,
       toRun,
       fromRun,

@@ -978,6 +978,66 @@ test("branches side by side share step names, and each finds its own answers on 
   expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask again")
 }, 120_000)
 
+test("map runs however many items a step found, so many at a time, each finding its own on a replay", async () => {
+  const marker = `${h.dir}/mapped`
+  await make(
+    "fan-out",
+    `    const found = await step("list", () => Array.from({ length: input.count }, (_, i) => i))
+    let going = 0
+    let most = 0
+    const out = await ctx.map(found, async (item, index) => {
+      most = Math.max(most, ++going)
+      const got = await step("fetch", async () => {
+        appendFileSync(${JSON.stringify(marker)}, item + "\\n")
+        await Bun.sleep((item * 7) % 5)
+        return item
+      })
+      const saved = await step("save", () => got * 2)
+      going--
+      if (index === 0) await sleep("1s")
+      return saved
+    }, { concurrency: 25, max: 1000 })
+    if (out.some((one, i) => one !== i * 2)) throw new Error("an item got another's answer")
+    await sleep("1s")
+    return { count: out.length, most }`,
+  )
+  const start = async (count: number) => {
+    const run = await runner.startRun("fan-out", { trigger_kind: "manual", input: { count } })
+    const done = await ended(run.id)
+    return { error: done.error, output: await jobs.runOutput(run.id), id: run.id }
+  }
+  const many = await start(400)
+  expect(many.error).toBeNull()
+  expect(many.output).toEqual({ count: 400, most: 25 })
+  expect(times(marker)).toBe(400)
+  expect((await jobs.readLog(many.id, "run")) ?? "").not.toContain("did not ask again")
+  expect((await start(0)).output).toEqual({ count: 0, most: 0 })
+  expect((await start(1001)).error).toBe("map: 1001 items, more than its max of 1000")
+  expect(times(marker)).toBe(400)
+}, 60_000)
+
+test("map stops starting items once one fails, and maps a job over items too", async () => {
+  const marker = `${h.dir}/map-failed`
+  await make(
+    "fails-third",
+    `    await ctx.map([0, 1, 2, 3, 4, 5], (i) => step("one", () => {
+      appendFileSync(${JSON.stringify(marker)}, i + "\\n")
+      if (i === 2) throw new Error("no third")
+    }), { concurrency: 1 })`,
+  )
+  const failed = await runner.startRun("fails-third", { trigger_kind: "manual" })
+  expect((await ended(failed.id)).error).toBe("no third")
+  expect(times(marker)).toBe(3)
+  await make("treble", `    return await step("thrice", () => input * 3)`)
+  await make(
+    "trebles",
+    `    return (await ctx.map("treble", [1, 2, 3], { concurrency: 2 })).map((one) => one.output)`,
+  )
+  const run = await runner.startRun("trebles", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBeNull()
+  expect(await jobs.runOutput(run.id)).toEqual([3, 6, 9])
+}, 60_000)
+
 test("a branch goes on with its steps while another sleeps", async () => {
   await make(
     "one-sleeps",

@@ -25,19 +25,18 @@ const cutOff = `import { job } from "lasso/jobs"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 
 export default job({
-  async run({ input, step }) {
+  async run({ input, step, map }) {
     const dir = (input as { dir: string }).dir
     await step("before", () => {
       appendFileSync(dir + "/before", "x")
       return "kept"
     })
     // Side by side under the same names, the last written first to finish.
-    const branches = await Promise.all(
-      [120, 60, 5].map(async (ms, i) => {
-        const loaded = await step("load", () => Bun.sleep(ms).then(() => i))
-        return await step("save", () => loaded * 10)
-      }),
-    )
+    const waits = await step("list", () => [120, 60, 5])
+    const branches = await map(waits, async (ms, i) => {
+      const loaded = await step("load", () => Bun.sleep(ms).then(() => i))
+      return await step("save", () => loaded * 10)
+    })
     const tries = await step("cut", async () => {
       appendFileSync(dir + "/cut", "x")
       const n = readFileSync(dir + "/cut", "utf8").length
