@@ -35,6 +35,8 @@ export async function run(s: System) {
   await wireJourney(s, address, targets.block)
   const name = "alerts_incident.created",
     status = "lasso.agent.status"
+  // Its grants alone decide, all the way to the end.
+  const strict = { agentsDefault: "custom", botsDefault: "custom" }
   const grants = [
     { principal: `agent:${address}`, name, webhook: false },
     { principal: `bot:${bot}`, name, webhook: false },
@@ -66,6 +68,7 @@ export async function run(s: System) {
     await s.tool("set_mcp_event_policy", {
       allowedUrls: [],
       grants,
+      ...strict,
       callbackOrigin: `https://${origin}`,
     })
     const hook = await s.tool<Subscription>("subscribe_mcp_event", {
@@ -88,7 +91,12 @@ export async function run(s: System) {
     async () => (await callbacks()).match(/^unsubscribe /gm)?.length === 2,
     "both prior callback tuples unsubscribed",
   )
-  await s.tool("set_mcp_event_policy", { allowedUrls: [], grants, pollFloorMs: 200 })
+  await s.tool("set_mcp_event_policy", {
+    allowedUrls: [],
+    grants,
+    pollFloorMs: 200,
+    ...strict,
+  })
   const subscribe = (target: object) =>
     s.tool<Subscription>("subscribe_mcp_event", {
       name,
@@ -220,12 +228,7 @@ export async function run(s: System) {
   // By default each takes any event of the servers it may use; strictly, only what it is granted.
   await s.tool("set_mcp_event_policy", { allowedUrls: [], grants: [] })
   assert.equal((await asAgent(seq(agent))).status, 200)
-  await s.tool("set_mcp_event_policy", {
-    allowedUrls: [],
-    grants: [],
-    agentsDefault: "custom",
-    botsDefault: "custom",
-  })
+  await s.tool("set_mcp_event_policy", { allowedUrls: [], grants: [], ...strict })
   assert.equal((await asAgent(seq(agent))).status, 403)
   for (const { id } of [agent, botSub, self]) await s.tool("unsubscribe_mcp_event", { id })
   assert.deepEqual(await list(), [])
