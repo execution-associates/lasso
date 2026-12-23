@@ -90,7 +90,9 @@ try {
     APPLE_API_ISSUER: await fnox("RECAP_ASC_ISSUER_ID"),
     APPLE_API_KEY_PATH: p8,
   }
-  const config: Array<string> = []
+  // The version by value: Cargo judges package.json by its time, which rsync
+  // carries over from another checkout, and could reuse the last release's build.
+  const config: Array<string> = ["--config", JSON.stringify({ version })]
   const updater = await $`fnox get LASSO_DESKTOP_UPDATER_KEY`.nothrow().quiet()
   if (updater.exitCode === 0 && updater.text().trim() !== "") {
     env.TAURI_SIGNING_PRIVATE_KEY = updater.text().trim()
@@ -113,6 +115,9 @@ try {
     .env(process.env)
   const app = `${bundle}/macos/Lasso.app`
   await $`xcrun stapler validate ${app}`
+  // An app that thinks it is older than its release reinstalls it at every launch.
+  const says = (await $`${app}/Contents/MacOS/lasso-desktop --version`.text()).trim()
+  if (says !== version) throw new Error(`the built app says it is ${says}, not ${version}`)
 
   // 4. The DMG: signed, notarized and stapled too, so it opens without a warning.
   mkdirSync("dist", { recursive: true })
