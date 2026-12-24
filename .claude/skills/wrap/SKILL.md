@@ -16,7 +16,7 @@ Only on `/wrap hotfix` or explicit authorization to skip the full release during
 1. Identify the failing operation, affected records and last good state. Tell competing deployers to yield. Restore service first. If the fault is live configuration or job code, repair it through the supported API, not a binary deployment. Preserve unrelated fields, check each new revision and verify real runs. A job retry reuses the broken revision: replay missed events with their original input on the fixed revision only when safe. Do not replay a backlog of periodic side effects.
 2. For repository changes, use step 0 and merge current `origin/main` into the branch. Keep the diff incident-only, run targeted checks in the sandbox and commit. For a binary change bump the patch above main and the installed version; for instructions or deploy tooling alone skip the bump and deploy. Land under step 4's wrap lock, rechecking main and repeating affected checks if it moved. Push main, **do not tag**, and release the wrap lock immediately after the push.
 3. If the host needs new binaries, run `mise run deploy:script -- --hotfix` from that clean checkout. This skips the full suite without creating a verification stamp. It takes priority over queued normal installs. An active Alchemy install must finish its writes first. Never unlink a live flock, kill an installer mid-write, bypass the lock or force a downgrade. If superseded, verify the installed release contains the fix.
-4. Check service health as in step 5 and the affected production operation, not just the build. Report what changed, recovery evidence, any missed work, and which gates were skipped. No release workflow, Mac publish, Latest change or self-deletion. The next normal wrap includes the fix and runs all gates.
+4. Check service health as in step 5 and the affected production operation, not just the build. Report what changed, recovery evidence, any missed work, and which gates were skipped. No release workflow or self-deletion. The next normal wrap includes the fix and runs all gates.
 
 ## Normal release
 
@@ -41,7 +41,7 @@ Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main 
 
 ## 2. Review with fresh eyes
 
-Have a fresh subagent that did not work on the change review `git diff origin/main...HEAD`. Any available model is fine, including the one that wrote the change.
+Have a fresh subagent that did not work on the change review `git diff origin/main...HEAD`: the Agent tool with `model: "opus"` and `effort: "medium"`.
 
 The reviewer gets only the diff, this repo's CLAUDE.md and what the change is for, never this conversation's reasoning. Tell it not to edit, build or commit. How much review depends on what the diff touches:
 
@@ -86,19 +86,11 @@ git -C "$MAIN" tag "v<version>"
 git -C "$MAIN" push origin "v<version>"
 ```
 
-Stay in this checkout: `$MAIN` moves with the next wrap, and steps 5 and 6 build this checkout's verified tree. Once `git ls-remote --tags origin "v<version>"` shows the tag, release the lock (`rm -rf "$LOCK"`) at once. Release it too whenever you stop before that, after saying what state main and the tag are in. Everything after this runs without it: the deploy and the Mac build each have a lock of their own, and a deploy never installs over a newer release.
+Stay in this checkout: `$MAIN` moves with the next wrap, and steps 5 and 6 build this checkout's verified tree. Once `git ls-remote --tags origin "v<version>"` shows the tag, release the lock (`rm -rf "$LOCK"`) at once. Release it too whenever you stop before that, after saying what state main and the tag are in. Everything after this runs without it: the deploy has a lock of its own, and a deploy never installs over a newer release.
 
-## 5. Deploy, publish the Mac app, and check the release
+## 5. Deploy and check the release
 
-None of this holds the wrap lock. Start the Mac build in the background first, from this checkout, so its notarizations overlap the release workflow:
-
-```bash
-mise run desktop:release -- <version>   # run_in_background
-```
-
-It builds, signs and notarizes on minime (about ten minutes), waits for the release to exist and for the workflow's `updater-json` job to write `latest.json` for Windows and Linux, then adds the Mac and marks the release Latest once every download is attached. It waits its turn when another Mac build is running. It fails unless the release carries the DMG, the update archive and the Mac in `latest.json`. The Mac app is required: without it the README's download link (`releases/latest/download/Throne.dmg`) breaks and no Mac copy updates.
-
-Meanwhile deploy, from this checkout, now equal to main: `mise run deploy:script`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show throne -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$THRONE_PORT/healthz` (`THRONE_PORT` from `/etc/throne.env`) answers `ok`.
+None of this holds the wrap lock. Deploy, from this checkout, now equal to main: `mise run deploy:script`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show throne -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$THRONE_PORT/healthz` (`THRONE_PORT` from `/etc/throne.env`) answers `ok`.
 
 Then check the release workflow:
 
@@ -109,8 +101,6 @@ gh run watch <id of this tag's run> --repo execution-associates/throne --exit-st
 
 A failed run means fixing forward: a fix on main, a new patch version and tag. Never move a published tag.
 
-If the Mac build fails, fix the cause and run it again. When minime is unreachable, retry every few minutes for up to half an hour. If it is still down, keep this agent open, file an ask (`ask_user`) saying the release lacks its Mac app, and run it again once minime is back.
-
 ## 6. Close
 
-Once the release run has succeeded and the Mac build has finished, run `mise run desktop:release -- <version>` again: the workflow's `updater-json` job can write `latest.json` after the Mac build gave up waiting for it, and that drops the Mac. A run on a version the release already carries builds nothing: it puts the Mac back into `latest.json` when it was dropped, checks that the release carries the Mac app, and marks it Latest (the release workflow creates the release without marking it, so the README's `releases/latest/download/` links keep serving the previous release until every download is attached; a newer Latest is left alone). The wrap is finished when it passes, the release run succeeded and the deploy is done. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction, or while the Mac app is missing as step 5 says.
+A wrap ships the server only. It builds no desktop or iPhone app; those are released on demand (docs/development.md), and only when the person asks. The wrap is finished when the release run succeeded and the deploy is done. Report the version, the release URL and the deploy time. Then delete yourself (`delete_self`), always: a wrap ends the agent. Stay open only when the person said to, in this conversation or a standing instruction.

@@ -1443,7 +1443,7 @@ folder). Everything else is the server's page.
   a browser's user agent (plus `Throne/<version>`), so Access's identity
   provider does not refuse it as an embedded view.
 - **Version.** `tauri.conf.json` reads throne's version from `package.json`;
-  every throne release is an app release. `throne-desktop --version` prints the
+  `throne-desktop --version` prints the
   one it was built as, which the Mac release checks.
 - **Updates.** The updater reads
   `releases/latest/download/latest.json` at launch and every six hours, and
@@ -1466,7 +1466,10 @@ mise run desktop:release -- <version> --no-upload   # a signed, notarized build,
 The sandbox builds the Linux side for the checks (`mise run install` puts
 Rust and WebKitGTK in it). Releases:
 
-- **Windows and Linux**: the release workflow's `desktop` job
+An app release is made on demand, for a version already tagged; a wrap builds
+none. Run both of these:
+
+- **Windows and Linux**: `gh workflow run release.yml --ref v<version>`. Its `desktop` job
   (`tauri-action`) attaches the NSIS installer, MSI, AppImage and .deb and
   their update signatures, plus copies under names without the version for
   the README's links; then the `updater-json` job writes `latest.json` from
@@ -1489,7 +1492,7 @@ Rust and WebKitGTK in it). Releases:
   it again changes nothing, and finishes one a run left half done (a `latest.json` the workflow
   wrote over gets the Mac back). `-- <version> --plan` shows what it would do;
   `bun infra/release.ts check-mac <version>` fails unless the release carries the Mac app.
-  The wrap skill runs it. No GitHub runner reaches the Mac: the repository is public.
+  No GitHub runner reaches the Mac: the repository is public.
 
 ## The iPhone app
 
