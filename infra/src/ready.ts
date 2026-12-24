@@ -113,13 +113,26 @@ const releasedHerdrCore = async (checkout: string) => {
     curl -fsSL -o "$tmp/core.tar.gz" https://releases.herdr.dev/core/${version}/herdr-core-linux-x86_64.tar.gz
     echo "${sha256}  $tmp/core.tar.gz" | sha256sum -c - >/dev/null
     tar xzf "$tmp/core.tar.gz" -C "$tmp" herdr-core
-    ${INSTALL_HC} < "$tmp/herdr-core"
+    { ${INSTALL_HC}; } < "$tmp/herdr-core"
+    ~/.local/bin/hc --version >/dev/null
     rm -rf "$tmp"`
-  await shell(checkout, script).catch(() =>
-    console.error(
-      "setup: herdr-core could not be downloaded from releases.herdr.dev; the server's browser journeys and the layout check will fail here",
-    ),
-  )
+  await shell(checkout, script)
+}
+
+/**
+ * A step some checks need and the rest do without. A cloud session's network
+ * policy can refuse the host a step downloads from: it says what will fail and
+ * carries on. In a sandbox it is an error.
+ */
+const optional = async <A>(without: string, body: () => Promise<A>): Promise<A | undefined> => {
+  try {
+    return await body()
+  } catch (error) {
+    if (!cloud()) throw error
+    console.error(`setup: ${error instanceof Error ? error.message.split("\n")[0] : error}`)
+    console.error(`setup: ${without} will fail in this session`)
+    return undefined
+  }
 }
 
 /** Readies the sandbox (made or started first) or cloud session; its Postgres's URL. */
@@ -127,13 +140,14 @@ export const ready = async (checkout: string): Promise<string> => {
   await step(checkout, ["up", "-d"])
   await step(checkout, ["exec", "dev", "--", "bun", "install"])
   await step(checkout, ["exec", "dev", "--", "bash", "-c", "cd packages/share && bun run build"])
-  const postgres = await isbOutput(["exec", "dev", "--", "bun", "infra/verify/postgres.ts"], {
-    cwd: checkout,
-  })
-  if (cloud()) await releasedHerdrCore(checkout)
-  else await herdrCore(checkout)
-  await shell(checkout, LAYOUT)
-  await shell(checkout, DESKTOP)
+  const postgres = await optional("the server's and chat's tests", () =>
+    isbOutput(["exec", "dev", "--", "bun", "infra/verify/postgres.ts"], { cwd: checkout }),
+  )
+  await optional("the server's browser journeys and the layout check", () =>
+    cloud() ? releasedHerdrCore(checkout) : herdrCore(checkout),
+  )
+  await optional("the browser journeys and the layout check", () => shell(checkout, LAYOUT))
+  await optional("the desktop app's cargo checks and tests", () => shell(checkout, DESKTOP))
   if (!cloud()) await shell(checkout, SANDBOX_SCCACHE)
-  return postgres.split("\n").at(-1) ?? postgres
+  return postgres?.split("\n").at(-1) ?? ""
 }
