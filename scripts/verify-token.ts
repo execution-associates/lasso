@@ -1,6 +1,6 @@
 // Makes the Cloudflare Access service token an agent's headless browser uses
 // to load the deployed throne (scripts/live-shots.ts), once: the token, kept in
-// 1Password as op://$THRONE_VERIFY_VAULT/throne-verify-token/{CLIENT_ID,CLIENT_SECRET}
+// 1Password as op://$THRONE_VERIFY_VAULT/lasso-verify-token/{CLIENT_ID,CLIENT_SECRET}
 // (point THRONE_VERIFY_CLIENT_ID and _SECRET in deploy.env at those), and a
 // policy on throne's Access app (THRONE_ACCESS_APP_ID) admitting it. throne itself
 // admits it only while its client id is in THRONE_ACCESS_SERVICE_TOKENS (the
@@ -68,7 +68,7 @@ main(async () => {
       writeFileSync(
         template,
         JSON.stringify({
-          title: "throne-verify-token",
+          title: "lasso-verify-token",
           category: "API_CREDENTIAL",
           fields: [
             { id: "client_id", label: "CLIENT_ID", type: "CONCEALED", value: made.client_id },

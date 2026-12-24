@@ -56,6 +56,8 @@ const KEEP: ReadonlyArray<RegExp> = [
   // Claude Code wants a variable's name written out where a mod reads it.
   /\$\.env\.get\("LASSO_\w+"\)/,
   /LASSO_IOS_SIGNING_KEYCHAIN|lasso-ios-signing/,
+  // Secrets by the names they are stored under.
+  /LASSO_DESKTOP_UPDATER_(?:KEY|PASSWORD)|\blasso-verify-token\b/,
   // Alchemy's state: the stack, its resource types and ids, its folder.
   /\bLassoNext\b/,
   /\bLasso(?:Hostname|Admin|RuntimeToken)\b/,
