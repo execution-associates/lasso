@@ -20,7 +20,7 @@
 import type { BotPlace, WatchResult } from "@throne/chat-server"
 import { INBOX_DIR, PlaceError } from "@throne/chat-server"
 import type { Terminal } from "@throne/protocol"
-import { FORMER_NAME } from "@throne/protocol"
+import { FORMER_NAME, formerName } from "@throne/protocol"
 
 export const OUTPUT_CAP = 64 * 1024
 export const TRUNCATED_TAG = "\n[output cut off at 64 KiB]"
@@ -186,7 +186,7 @@ set -- "PATH=\${PATH:-${DEFAULT_PATH}}"
 [ -n "\${HOME:-}" ] && set -- "$@" "HOME=$HOME"
 [ -n "\${LANG:-}" ] && set -- "$@" "LANG=$LANG"
 [ -n "\${TZ:-}" ] && set -- "$@" "TZ=$TZ"
-exec env -i "$@" "THRONE_JOB=$job" "THRONE_BOT=$bot" sh -c "$cmd" </dev/null 2>&1`
+exec env -i "$@" "THRONE_JOB=$job" "THRONE_BOT=$bot" "${formerName("THRONE_JOB")}=$job" "${formerName("THRONE_BOT")}=$bot" sh -c "$cmd" </dev/null 2>&1`
 
 /** The output of a watch as it is reported: valid UTF-8, at most the cap, and marked when it was cut. */
 export function cappedOutput(bytes: Uint8Array, truncated: boolean): string {

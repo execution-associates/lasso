@@ -1,4 +1,4 @@
-import { shareErrors } from "@throne/protocol"
+import { FORMER_NAME, shareErrors } from "@throne/protocol"
 import type { Db } from "@throne/chat-server/pg"
 import { randomBytes } from "node:crypto"
 import { CloudflareError, type CfAccounts } from "./cf-accounts.ts"
@@ -54,7 +54,7 @@ export async function setup(
   const install = (await db.get<{ value: string }>(
     "SELECT value FROM kv WHERE key='share_install'",
   ))!.value
-  const name = `throne-share-${install}`
+  const name = `${FORMER_NAME}-share-${install}` // The Worker and bucket an install has already.
   const domain = (
     await cf.request<{ hostname: string; service: string }[]>(
       root + "/workers/domains?hostname=" + encodeURIComponent(host),

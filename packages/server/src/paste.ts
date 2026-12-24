@@ -216,7 +216,9 @@ export class PasteUploads {
       await writeFile(partial, new Uint8Array(), { mode: 0o644, flag: "wx" })
     } else {
       partial = remotePartial(id)
-      await this.exec(machine, 'mkdir -p "$HOME/${1%/*}" && : > "$HOME/$1"', [partial])
+      await this.exec(machine, adoptFolderScript + 'mkdir -p "$HOME/${1%/*}" && : > "$HOME/$1"', [
+        partial,
+      ])
     }
     const name = pasteFileName(
       url.searchParams.get("name") ?? "",

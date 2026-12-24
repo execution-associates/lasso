@@ -1,14 +1,16 @@
 // A job's script imports the SDK as "throne/jobs", or as "lasso/jobs" when it
-// was written before throne had its name: a revision is never rewritten.
+// was written before throne had its name: a revision is never rewritten, nor
+// is its lock, which names the SDK's package and folder. So a revision's
+// folder keeps the names it has always had, and "throne" is led to the same
+// SDK beside them. The release before runs a folder made by this one, too.
 
-/** The packages the SDK is installed as. */
-export const sdkPackages: ReadonlyArray<string> = ["throne", "lasso"]
-/** The names a script imports it by. */
-export const jobsModules: ReadonlyArray<string> = sdkPackages.map((name) => `${name}/jobs`)
+/** The package and folder the SDK is installed from, as every lock has them. */
+export const sdkPackage = "lasso"
+export const sdkFolder = ".lasso-sdk"
+/** What starts a revision, and what says it was built. */
+export const starterFile = ".lasso-start.ts"
+export const builtMark = ".lasso-built"
 
-/** The folders a built revision keeps the SDK in; one built before has only the former. */
-export const sdkFolders: ReadonlyArray<string> = [".throne-sdk", ".lasso-sdk"]
-/** What starts a revision, newest name first. */
-export const starterFiles: ReadonlyArray<string> = [".throne-start.ts", ".lasso-start.ts"]
-/** What says a revision was built, and with which lock. */
-export const builtMarks: ReadonlyArray<string> = [".throne-built", ".lasso-built"]
+/** The names a script imports the SDK's package by. */
+export const sdkNames: ReadonlyArray<string> = ["throne", sdkPackage]
+export const jobsModules: ReadonlyArray<string> = sdkNames.map((name) => `${name}/jobs`)

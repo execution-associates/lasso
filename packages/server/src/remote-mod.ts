@@ -83,9 +83,9 @@ def installed(config):
         return
     for account in accounts:
         entries = read(account / 'manifest.json').get('plugins')
-        if isinstance(entries, list) and any(isinstance(p, dict) and p.get('name') in ('throne', '${FORMER_NAME}') for p in entries):
-            yield 'throne@synced'
-            return
+        for name in ('throne', '${FORMER_NAME}'):
+            if isinstance(entries, list) and any(isinstance(p, dict) and p.get('name') == name for p in entries):
+                yield name + '@synced'
 
 home = Path.home()
 ${adoptFolderPython}config = Path(os.environ.get('THRONE_SESSION_CONFIG', os.environ.get('CLAUDE_CONFIG_DIR')) or home / '.claude')

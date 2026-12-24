@@ -221,7 +221,7 @@ export function job<I = unknown, O = unknown>(
   return definition
 }
 
-// ---- the runtime: throne starts each part of a run with `bun .throne-start.ts` --
+// ---- the runtime: throne starts each part of a run with the revision's starter file --
 
 /** The exit of a script that waits: throne starts it again when it is time. */
 const suspendedExit = 75

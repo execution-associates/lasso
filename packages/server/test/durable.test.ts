@@ -2,6 +2,7 @@
 // with a real DBOS in the test's Postgres database. DBOS is one per process,
 // so the file launches it once.
 import { afterEach, afterAll, beforeAll, expect, test } from "bun:test"
+import { sdkFolder, sdkPackage } from "../src/jobs/former-name.ts"
 import { existsSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
@@ -1306,7 +1307,9 @@ test("a job built by an older throne runs on this one's SDK", async () => {
   const job = await make("older", `    return await step("one", () => 1)`)
   expect((await runner.build(job.id, job.revision)).ok).toBe(true)
   const folder = join(h.dir, "jobs", job.id, `r${job.revision}`)
-  const files = [".throne-sdk/jobs.ts", "node_modules/throne/jobs.ts"].map((at) => join(folder, at))
+  const files = [`${sdkFolder}/jobs.ts`, `node_modules/${sdkPackage}/jobs.ts`].map((at) =>
+    join(folder, at),
+  )
   for (const file of files) {
     rmSync(file)
     await Bun.write(

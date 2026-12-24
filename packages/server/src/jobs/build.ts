@@ -5,12 +5,20 @@
 // (job_versions.build); any later build of it (another machine, a state
 // folder emptied) installs from that lock, so a revision's runs all run the
 // same packages.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
 import { importsOf, type JobSpec } from "./spec.ts"
-import { builtMarks, sdkFolders, sdkPackages, starterFiles } from "./former-name.ts"
+import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
 const sdkSource = sdkModule as unknown as string
@@ -33,13 +41,6 @@ export function bun(): { command: ReadonlyArray<string>; env: Record<string, str
     : { command: [process.execPath], env: {} }
 }
 
-const starterFile = ".throne-start.ts"
-const builtMark = ".throne-built"
-
-/** The file that starts the revision built in `dir`. */
-export const starterOf = (dir: string): string =>
-  starterFiles.find((name) => existsSync(join(dir, name))) ?? starterFile
-
 /** The script's syntax, checked without running it: an error's text, or undefined. */
 export function syntaxError(code: string): string | undefined {
   try {
@@ -59,21 +60,17 @@ export function dependenciesOf(spec: JobSpec): Record<string, string> {
 
 /** Whether `dir` holds this build, ready to run. */
 export const built = (dir: string, lock: string | undefined): boolean =>
-  builtMarks.some(
-    (name) => existsSync(join(dir, name)) && readFileSync(join(dir, name), "utf8") === (lock ?? ""),
-  )
+  existsSync(join(dir, builtMark)) && readFileSync(join(dir, builtMark), "utf8") === (lock ?? "")
 
 /**
  * Gives a folder built by another throne this one's SDK: the SDK and throne
  * speak to each other, so it is throne's version that counts, not the revision's.
  */
 export function refreshSdk(dir: string): void {
-  for (const folder of [
-    ...sdkFolders.map((name) => join(dir, name)),
-    ...sdkPackages.map((name) => join(dir, "node_modules", name)),
+  for (const file of [
+    join(dir, sdkFolder, "jobs.ts"),
+    join(dir, "node_modules", sdkPackage, "jobs.ts"),
   ]) {
-    if (!existsSync(folder)) continue
-    const file = join(folder, "jobs.ts")
     if (existsSync(file) && readFileSync(file, "utf8") === sdkSource) continue
     // Renamed into place: another run of the revision may be reading it.
     const next = `${file}.${process.pid}`
@@ -96,13 +93,13 @@ export async function buildRevision(
   const wrong = syntaxError(spec.code)
   if (wrong) return { ok: false, at, error: `main.ts: ${wrong}` }
   rmSync(dir, { recursive: true, force: true })
-  mkdirSync(join(dir, ".throne-sdk"), { recursive: true })
+  mkdirSync(join(dir, sdkFolder), { recursive: true })
   writeFileSync(join(dir, "main.ts"), spec.code)
-  writeFileSync(join(dir, ".throne-sdk", "jobs.ts"), sdkSource)
+  writeFileSync(join(dir, sdkFolder, "jobs.ts"), sdkSource)
   writeFileSync(
-    join(dir, ".throne-sdk", "package.json"),
+    join(dir, sdkFolder, "package.json"),
     JSON.stringify({
-      name: "throne",
+      name: sdkPackage,
       private: true,
       type: "module",
       exports: { "./jobs": "./jobs.ts" },
@@ -110,18 +107,17 @@ export async function buildRevision(
   )
   writeFileSync(
     join(dir, starterFile),
-    'import definition from "./main.ts"\nimport { __start } from "throne/jobs"\nawait __start(definition)\n',
+    `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
   )
   const dependencies = dependenciesOf(spec)
-  const sdk = Object.fromEntries(sdkPackages.map((name) => [name, "file:./.throne-sdk"]))
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify(
       {
-        name: "throne-job",
+        name: `${sdkPackage}-job`,
         private: true,
         type: "module",
-        dependencies: { ...dependencies, ...sdk },
+        dependencies: { ...dependencies, [sdkPackage]: `file:./${sdkFolder}` },
       },
       null,
       2,
@@ -168,6 +164,11 @@ export async function buildRevision(
       at,
       error: `bun install: ${(err || out).trim().slice(-4000) || `exited ${code}`}`,
     }
+  }
+  // The names a script may import the SDK by that the lock does not have.
+  for (const name of sdkNames) {
+    const at = join(dir, "node_modules", name)
+    if (!existsSync(at)) symlinkSync(join("..", sdkFolder), at)
   }
   const written = existsSync(join(dir, "bun.lock"))
     ? readFileSync(join(dir, "bun.lock"), "utf8")

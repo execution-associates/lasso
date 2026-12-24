@@ -1,6 +1,6 @@
 # Throne share Worker
 
-`mise run build:share` produces `dist/worker.mjs` with the shell embedded and `dist/manifest.json` with the initial SQLite migration and binding requirements. Supply the `SHARES` namespace, `FILES` R2 bucket, `MAIL` Email Sending binding, `INSTALL_ID` plain text (eight hexadecimal characters), `HOSTS` JSON map of hostnames to `{slug,from}` (null slug for shared hosts, null sender until Email Sending is ready), and `ACCOUNT_KEY` secret (32 random bytes encoded as lowercase hex). The Worker and bucket use `throne-share-<INSTALL_ID>`. Apply migration `v1` once. `mise run test` runs local workerd, a mail sink, a fake link and sandbox Chrome.
+`mise run build:share` produces `dist/worker.mjs` with the shell embedded and `dist/manifest.json` with the initial SQLite migration and binding requirements. Supply the `SHARES` namespace, `FILES` R2 bucket, `MAIL` Email Sending binding, `INSTALL_ID` plain text (eight hexadecimal characters), `HOSTS` JSON map of hostnames to `{slug,from}` (null slug for shared hosts, null sender until Email Sending is ready), and `ACCOUNT_KEY` secret (32 random bytes encoded as lowercase hex). The Worker and bucket use `lasso-share-<INSTALL_ID>`. Apply migration `v1` once. `mise run test` runs local workerd, a mail sink, a fake link and sandbox Chrome.
 
 ## Control plane
 

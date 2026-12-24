@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto"
 import type { Db } from "@throne/chat-server/pg"
 import type { LogSink } from "./log/log.ts"
 import { Schema } from "effect"
+import { formerName } from "@throne/protocol"
 
 export const replyWait = Schema.optionalKey(
   Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 50 })).annotate({
@@ -58,6 +59,8 @@ interface ReplyRow {
 
 /** The file a token's replies go in, below the agent's home. */
 export const replyFile = (token: string): string => `.throne-replies/${token}`
+/** Where a message sent before throne had its name told its agent to put them. */
+export const formerReplyFile = (token: string): string => formerName(replyFile(token))
 
 /** What a message carries so its agent can answer. */
 export function replyFooter(token: string): string {
@@ -173,11 +176,12 @@ export class ReplyInbox {
         const got = await this.exec(row.machine, [
           "sh",
           "-c",
-          'f="$HOME/$1"; [ -f "$f" ] || exit 0; tail -c +"$2" "$f" | head -c "$3"',
+          'f="$HOME/$1"; [ -f "$f" ] || f="$HOME/$4"; [ -f "$f" ] || exit 0; tail -c +"$2" "$f" | head -c "$3"',
           "sh",
           replyFile(row.token),
           String(row.read_bytes + 1),
           String(replyCap - row.read_bytes),
+          formerReplyFile(row.token),
         ]).catch(() => undefined)
         if (!got || got.code !== 0 || got.stdout === "") return
         const bytes = Buffer.byteLength(got.stdout)

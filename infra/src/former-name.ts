@@ -15,7 +15,10 @@ export const presentSetting = (name: string, value: string): readonly [string, s
   const now = name.startsWith("LASSO_") ? present(name) : name
   if (now === "THRONE_ENV_KEYS") return [now, present(value)]
   if (now === "THRONE_ENV_THRONE_MOD_DIR")
-    return [now, value.replace("/.local/share/lasso/", "/.local/share/throne/")]
+    // Not when the install itself was put in that folder by name, and stays there.
+    return process.env.LASSO_INSTALL_DIR || process.env.THRONE_INSTALL_DIR
+      ? [now, value]
+      : [now, value.replace("/.local/share/lasso/", "/.local/share/throne/")]
   return [now, value]
 }
 
@@ -49,11 +52,13 @@ export const keepFormerInstall = (dir: string, stage: string): void => {
   for (const id of former) {
     const path = join(dir, ".alchemy/state/LassoNext", stage, `${id}.json`)
     if (!existsSync(path)) continue
-    const row = JSON.parse(readFileSync(path, "utf8")) as { removalPolicy?: string }
+    // A row that holds a secret starts with a line that says how it is sealed.
+    const text = readFileSync(path, "utf8")
+    const at = text.startsWith("{") ? 0 : text.indexOf("\n") + 1
+    const row = JSON.parse(text.slice(at)) as { removalPolicy?: string }
     if (row.removalPolicy === "retain") continue
-    writeFileSync(`${path}.new`, JSON.stringify({ ...row, removalPolicy: "retain" }, null, 2), {
-      mode: 0o600,
-    })
+    const kept = JSON.stringify({ ...row, removalPolicy: "retain" }, null, 2)
+    writeFileSync(`${path}.new`, text.slice(0, at) + kept, { mode: 0o600 })
     renameSync(`${path}.new`, path)
   }
 }
@@ -63,6 +68,20 @@ export const inPlaceOfFormer = (name: string, content: string): string => {
   const was = `${name.replace("throne", "lasso")}.service`
   return content.replace("[Unit]\n", `[Unit]\nConflicts=${was}\nAfter=${was}\n`)
 }
+
+/**
+ * The former install's binary, set aside and a link to throne's in its place. A
+ * checkout from before the rename asks that path which version is installed,
+ * and must hear throne's: else it would deploy over it, and remove it.
+ */
+export const setFormerAside = (
+  home: string,
+  throne: string,
+): string => `cd ${home}/.local/share/lasso 2>/dev/null || exit 0
+if [ -f lasso ] && [ ! -L lasso ]; then
+  mv lasso lasso.before-throne
+  ln -s ${throne} lasso
+fi`
 
 /** Run once throne's units are up: the former ones stay off after a restart of the machine. */
 export const retireFormerUnits = `for unit in lasso lasso-tap lasso-llm; do

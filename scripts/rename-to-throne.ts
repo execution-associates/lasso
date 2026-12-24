@@ -41,7 +41,7 @@ const KEEP: ReadonlyArray<RegExp> = [
   /\blasso:bot-generation:/,
   /\blasso-llm:(?! )/,
   // The sharing worker's name, bucket, routes, cookies and signed headers.
-  /"lasso-share"/,
+  /\blasso-share\b/,
   /\/_lasso\b/,
   /__(?:Host|Secure)-lasso\b/,
   /\b[Xx]-[Ll]asso-(?:[Ss]ignature|[Tt]ime|SHA256|sha256)\b/,
@@ -55,11 +55,11 @@ const KEEP: ReadonlyArray<RegExp> = [
   /<string>lasso<\/string>|\["throne", "lasso"\]|"throne" \| "lasso"/,
   // Claude Code wants a variable's name written out where a mod reads it.
   /\$\.env\.get\("LASSO_\w+"\)/,
-  /LASSO_IOS_SIGNING_KEYCHAIN/,
+  /LASSO_IOS_SIGNING_KEYCHAIN|lasso-ios-signing/,
   // Alchemy's state: the stack, its resource types and ids, its folder.
   /\bLassoNext\b/,
   /\bLasso(?:Hostname|Admin|RuntimeToken)\b/,
-  /\bLasso\.(?:MacApp|GitHubRelease|IosBuild|IsbSandbox|IsbDatabase)\b/,
+  /\bLasso\.(?:MacApp|Release|GitHubRelease|IosBuild|IsbSandbox|IsbDatabase)\b/,
   /\blasso-infra\b/,
   // titan's database, and locks checkouts from before the rename also take.
   /\blasso-db\b/,

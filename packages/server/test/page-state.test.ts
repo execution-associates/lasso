@@ -1,3 +1,4 @@
+import { FORMER_NAME } from "@throne/protocol"
 import { memoryStore } from "../src/store.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
@@ -133,4 +134,13 @@ test("shared changes compare per key, advance the page clock and retain deletion
   expect(await state.set(shared, "b", false, "owner")).toBe(16)
   await state.acknowledge(shared.page, shared.id, "a", 13)
   expect(await db.all("SELECT * FROM page_deletes")).toEqual([])
+})
+
+test("the owner's shared state is kept under the source the sharing Worker is replayed from", async () => {
+  const store = await database()
+  await new PageState(store).set(shared, "score", 1, "owner")
+  // share-edge.ts replays what is not the edge's own by this word, which every release has written.
+  expect(await store.get("SELECT source FROM page_state WHERE key = 'score'")).toEqual({
+    source: FORMER_NAME,
+  })
 })

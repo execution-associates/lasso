@@ -21,13 +21,13 @@ export class Providers extends Provider.ProviderCollection<Providers>()("Throne"
  * still records one can let it go: removing it touches nothing on the host.
  */
 type RetiredRelease = Resource<
-  "Throne.Release",
+  "Lasso.Release",
   Record<string, unknown>,
   Record<string, unknown>,
   never,
   Providers
 >
-const RetiredRelease = Resource<RetiredRelease>("Throne.Release")
+const RetiredRelease = Resource<RetiredRelease>("Lasso.Release")
 const RetiredReleaseProvider = () =>
   Provider.succeed(
     RetiredRelease,

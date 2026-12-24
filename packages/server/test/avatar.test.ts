@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { FORMER_NAME } from "@throne/protocol"
 import { mkdtempSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -49,4 +50,15 @@ test("it lives in the folder as .throne/avatar.<ext>, one at a time, and is serv
   )
   expect(removed.status).toBe(200)
   expect((await serveAvatar(new Request("http://x/api/bots/b/avatar"), folder)).status).toBe(404)
+})
+
+test("a picture set before throne had its name is still the bot's, and goes when it is replaced", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "former-name-avatar-"))
+  const folder = localFolder(dir)
+  const before = `.${FORMER_NAME}/avatar.png`
+  await folder.write(before, png, 0o644)
+  expect((await readAvatar(folder))?.mime).toBe("image/png")
+  await writeAvatar(folder, gif)
+  expect((await readAvatar(folder))?.mime).toBe("image/gif")
+  expect(await folder.read(before)).toBeUndefined()
 })

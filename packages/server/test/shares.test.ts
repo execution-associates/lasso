@@ -224,7 +224,7 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   expect(upload.metadata).not.toContain("migrations")
   expect(calls.some((c) => c === "GET /accounts/" + "a".repeat(32) + "/r2/buckets")).toBeFalse()
   expect(
-    calls.filter((c) => c.includes("GET ") && c.includes("/r2/buckets/throne-share-")),
+    calls.filter((c) => c.includes("GET ") && c.includes("/r2/buckets/lasso-share-")),
   ).toHaveLength(3)
 }, 60000)
 test("Inbox approval gates publishing, and local workerd carries guest events, state and revocation", async () => {

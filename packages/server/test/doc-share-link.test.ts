@@ -413,7 +413,7 @@ test("throne upgrades its own Worker that predates Docs before it invites anyone
     await docs.close()
   })
   const uploads = () =>
-    calls.filter((c) => /^PUT .*\/workers\/scripts\/throne-share-/.test(c)).length
+    calls.filter((c) => /^PUT .*\/workers\/scripts\/lasso-share-/.test(c)).length
   // The deployed Worker accepts a Doc's access but cannot serve it, until throne
   // uploads its own bundle again.
   let outdated = () => uploads() < 2

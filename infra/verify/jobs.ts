@@ -73,6 +73,7 @@ const tests = (database: string | undefined): Array<Job> => [
     name: "test-mod",
     command: "cd mod && bunx --package @anthropic-ai/claude-code@2.1.348 claude plugin test .",
   },
+  { kind: "test", name: "test-infra", command: "bun test infra/src" },
   { kind: "test", name: "test-panes", command: "bun test mod/skills/panes" },
   { kind: "test", name: "test-desktop", command: "cd desktop/src-tauri && cargo test --locked" },
   { kind: "test", name: "test-ui", command: "cd packages/ui && bun run test" },

@@ -82,7 +82,7 @@ async function dispatch(
   if (method === "resources/read") {
     if (typeof params.uri !== "string") throw new RpcError(-32602, "Expected URI")
     if (direct) return gateway.invoke(caller, direct, method, params)
-    const match = /^throne-gw:\/\/([a-z0-9-]+)\/(.+)$/.exec(params.uri)
+    const match = /^[a-z]+-gw:\/\/([a-z0-9-]+)\/(.+)$/.exec(params.uri)
     if (!match?.[1]) throw new RpcError(-32602, "Expected gateway URI")
     const id = match[1],
       result = await gateway.invoke(caller, id, method, { ...params, uri: match[2] })

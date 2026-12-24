@@ -3,6 +3,7 @@
 // stdin. Whatever the bot, or a person's file name, or a link left in the
 // folder says, nothing is written or read outside where it should be.
 import { afterEach, describe, expect, test } from "bun:test"
+import { formerName } from "@throne/protocol"
 import {
   mkdirSync,
   mkdtempSync,
@@ -297,7 +298,13 @@ describe("a watch's command", () => {
     expect(where).toBe(realpathSync(root))
     expect(stdin).toBe("no stdin")
     expect(env.map((line) => line.split("=")[0]).toSorted()).toEqual(
-      ["HOME", "LANG", "THRONE_BOT", "THRONE_JOB", "PATH", ...(process.env.TZ ? ["TZ"] : [])]
+      [
+        "HOME",
+        "LANG",
+        "PATH",
+        ...["THRONE_BOT", "THRONE_JOB"].flatMap((name) => [name, formerName(name)]),
+        ...(process.env.TZ ? ["TZ"] : []),
+      ]
         .filter((key) => key !== "LANG" || process.env.LANG)
         .toSorted(),
     )

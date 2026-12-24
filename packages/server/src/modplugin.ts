@@ -20,17 +20,18 @@ export interface ModPluginOptions {
 const readJson = async (file: string): Promise<unknown> =>
   JSON.parse(await readFile(file, "utf8").catch(() => "null"))
 
-/** Check every account manifest for a plugin named throne. */
-async function syncedFromAccount(claudeDir: string): Promise<boolean> {
+/** The names throne's plugin goes by in the account manifests: its own, its former one. */
+async function syncedFromAccount(claudeDir: string): Promise<ReadonlyArray<string>> {
   const root = join(claudeDir, "plugins", "synced")
+  const names = new Set<string>()
   for (const account of await readdir(root).catch(() => [] as string[])) {
     const manifest = (await readJson(join(root, account, "manifest.json")).catch(() => null)) as {
       plugins?: ReadonlyArray<{ name?: string }>
     } | null
-    if (manifest?.plugins?.some((one) => one.name === "throne" || one.name === FORMER_NAME))
-      return true
+    for (const name of ["throne", FORMER_NAME])
+      if (manifest?.plugins?.some((one) => one.name === name)) names.add(name)
   }
-  return false
+  return [...names]
 }
 
 function canonical(path: string): string {
@@ -67,7 +68,7 @@ async function pluginKey(claudeDir: string, cwd: string): Promise<string | undef
           entries.some((e) => applies(e, cwd)),
       )
       .map(([key]) => key)
-    if (await syncedFromAccount(claudeDir)) keys.push("throne@synced")
+    for (const name of await syncedFromAccount(claudeDir)) keys.push(`${name}@synced`)
     if (keys.length === 0) return undefined
     const settings = (await readJson(join(claudeDir, "settings.json"))) as {
       enabledPlugins?: Record<string, boolean>

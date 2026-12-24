@@ -52,7 +52,7 @@ import {
 } from "./providers.ts"
 import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
 import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
-import { headerOf } from "@throne/protocol"
+import { formerName, headerOf } from "@throne/protocol"
 
 /** Everything here has a default; tests pass them. */
 export interface LlmOptions {
@@ -993,7 +993,12 @@ const handOff = (id: string, anthropicId: string): Response =>
     ),
     {
       status: 409,
-      headers: { "content-type": "application/json", "x-throne-fallback-to": anthropicId },
+      headers: {
+        "content-type": "application/json",
+        "x-throne-fallback-to": anthropicId,
+        // A session started before reads it by its former name.
+        [formerName("x-throne-fallback-to")]: anthropicId,
+      },
     },
   )
 

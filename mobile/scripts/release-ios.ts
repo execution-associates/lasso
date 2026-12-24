@@ -10,7 +10,7 @@
 // Signing is manual, with what is already on the Mac (nothing here creates or
 // changes a certificate, a profile or the keychain search list): the identity
 // "Apple Distribution: Stephan Fitzpatrick (<team>)" in
-// ~/Library/Keychains/throne-ios-signing.keychain-db, and the App Store
+// ~/Library/Keychains/lasso-ios-signing.keychain-db, and the App Store
 // profile "Lasso iOS App Store" for com.orangecountyai.Lasso.ios. The
 // project's Release configuration names both (on the App target only: a
 // setting on the xcodebuild command line would reach Capacitor's Swift
@@ -48,7 +48,7 @@ const TEAM = (await Bun.file("ios/App/App.xcodeproj/project.pbxproj").text()).ma
 if (!TEAM) stop("no DEVELOPMENT_TEAM in ios/App/App.xcodeproj")
 const BUNDLE_ID = "com.orangecountyai.Lasso.ios"
 const IDENTITY = `Apple Distribution: Stephan Fitzpatrick (${TEAM})`
-const KEYCHAIN = `${process.env.HOME}/Library/Keychains/throne-ios-signing.keychain-db`
+const KEYCHAIN = `${process.env.HOME}/Library/Keychains/lasso-ios-signing.keychain-db`
 const PROFILE_NAME = "Lasso iOS App Store"
 const PROFILES = `${process.env.HOME}/Library/MobileDevice/Provisioning Profiles`
 

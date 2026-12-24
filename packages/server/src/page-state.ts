@@ -1,5 +1,6 @@
 import type { Db } from "@throne/chat-server/pg"
 import { ActionError } from "./actions.ts"
+import { FORMER_NAME } from "@throne/protocol"
 
 // Both throne listeners admit the same owner. Guests at the edge have their
 // own identities, supplied by the share rather than by this server.
@@ -116,7 +117,7 @@ export class PageState {
         rev,
         Date.now(),
         by,
-        incoming === undefined ? "throne" : "edge",
+        incoming === undefined ? FORMER_NAME : "edge",
       )
       if (shared && at.scope === "shared")
         await this.db.run(
@@ -141,7 +142,7 @@ export class PageState {
         ...address(at),
         key,
       )
-      if (row && at.scope === "shared") await this.tombstone(at, key, row.rev, "throne")
+      if (row && at.scope === "shared") await this.tombstone(at, key, row.rev, FORMER_NAME)
       return row?.rev ?? 0
     })
   }

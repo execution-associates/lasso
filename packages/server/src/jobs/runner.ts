@@ -1,5 +1,5 @@
 // What a job's run does on throne's machine. A run is its script, run in
-// parts: each part starts `bun .throne-start.ts` in the revision's folder
+// parts: each part runs its starter file in the revision's folder
 // (build.ts) and ends when the script ends, fails, or stops to wait (exit
 // 75). A part replays the script from the top, and the SDK (sdk/jobs.ts)
 // asks throne, at `/api/job-sdk/<op>` on the local listener with the part's
@@ -19,7 +19,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { bun, type Build, buildRevision, built, refreshSdk, starterOf } from "./build.ts"
+import { bun, type Build, buildRevision, built, refreshSdk } from "./build.ts"
 import { retryDelaySeconds, secretsOf, hooksOf } from "./spec.ts"
 import {
   JobError,
@@ -31,6 +31,7 @@ import {
 } from "./store.ts"
 import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
 import { bothVariables } from "@throne/protocol"
+import { starterFile } from "./former-name.ts"
 
 /** Starts, cancels and wakes runs: DBOS's, once it is up (durable.ts). */
 export interface RunControl {
@@ -653,7 +654,7 @@ export class JobRunner implements JobWorkService {
     this.parts.set(sha(token), part)
     await store.markRun(runId, "running")
     const runner = bun()
-    const line = [...runner.command, starterOf(dir)].map(shellQuote).join(" ")
+    const line = [...runner.command, starterFile].map(shellQuote).join(" ")
     const proc = Bun.spawn(["/bin/sh", "-c", supervise, "throne", line], {
       cwd: dir,
       stdin: "pipe",

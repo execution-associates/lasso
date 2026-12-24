@@ -6,7 +6,7 @@
 import { checkJobUi, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
 import { envNameRule } from "../fnox.ts"
-import { sdkPackages } from "./former-name.ts"
+import { sdkNames } from "./former-name.ts"
 import { shapeOf } from "./shape.ts"
 
 const S = Schema
@@ -161,7 +161,7 @@ export function checkSpec(spec: JobSpec): JobSpec {
       bundled,
     )
   for (const [name, version] of Object.entries(spec.dependencies ?? {})) {
-    if (!packageName.test(name) || sdkPackages.includes(name)) {
+    if (!packageName.test(name) || sdkNames.includes(name)) {
       throw new SpecError(`${JSON.stringify(name)} is no package throne installs`)
     }
     if (!packageVersion.test(version)) {
@@ -226,7 +226,7 @@ export function importsOf(code: string): ReadonlyArray<string> {
     if (/^(\.|\/|node:|bun(:|$))/.test(spec)) continue
     const parts = spec.split("/")
     const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
-    if (!sdkPackages.includes(name)) names.add(name)
+    if (!sdkNames.includes(name)) names.add(name)
   }
   return [...names]
 }

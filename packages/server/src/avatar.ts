@@ -5,6 +5,7 @@
 // the bot's folder, so a bot on another machine has one too.
 import { createHash } from "node:crypto"
 import type { BotFolder } from "./folder.ts"
+import { FORMER_NAME } from "@throne/protocol"
 
 export const avatarMax = 2 << 20
 
@@ -38,7 +39,10 @@ export const sniffImage = (bytes: Uint8Array) => kinds.find((one) => one.is(byte
 
 export class AvatarError extends Error {}
 
-const files = kinds.map((one) => `.throne/avatar.${one.ext}`)
+/** Where a picture is, and where one set before throne had its name still is. */
+const files = [".throne", `.${FORMER_NAME}`].flatMap((dir) =>
+  kinds.map((one) => `${dir}/avatar.${one.ext}`),
+)
 
 /** The picture, its type and a tag for revalidation; undefined when it has none. */
 export async function readAvatar(

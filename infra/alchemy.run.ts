@@ -52,7 +52,7 @@ import * as Throne from "./src/providers.ts"
 import { account, envLines, host, installDir, optional, required } from "./src/settings.ts"
 import { unit } from "./src/units.ts"
 import { programs, type Target } from "./src/targets.ts"
-import { FORMER_NAME, formerLinks, retireFormerUnits } from "./src/former-name.ts"
+import { FORMER_NAME, formerLinks, retireFormerUnits, setFormerAside } from "./src/former-name.ts"
 
 if (process.env.THRONE_INFRA_READONLY === "1") guardReadOnly()
 
@@ -263,12 +263,19 @@ const machine = (runtime?: {
       sha("dist/llm-service.js"),
       envFile.sha256,
     ])
-    // Once all three are up. The names order it after them; none changes, so it runs once.
+    // Once all three are up: the names order it after them. Again with each new
+    // binary, so a deploy after going back to the former units retires them anew.
     yield* Host.Command("RetireFormerUnits", {
       host,
       root: true,
       run: retireFormerUnits,
-      triggers: [server.name, tap.name, llm.name],
+      triggers: [server.name, tap.name, llm.name, throne.sha256],
+    })
+
+    yield* Host.Command("SetFormerAside", {
+      host,
+      run: setFormerAside(Host.quote(account.home), Host.quote(`${installDir}/throne`)),
+      triggers: [server.name, tap.name, llm.name, throne.sha256],
     })
 
     return { throne: throne.sha256, mod: mod.tree, env: env.keys }
