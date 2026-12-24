@@ -50,11 +50,11 @@ test("deploy settings from before are read under their present names", () => {
 })
 
 test("a checkout from before asks the former binary its version and hears throne's", async () => {
-  const home = mkdtempSync(join(tmpdir(), "former home-"))
+  const home = mkdtempSync(join(tmpdir(), "former-home-"))
   const was = join(home, ".local/share/lasso")
   mkdirSync(was, { recursive: true })
   writeFileSync(join(was, "lasso"), "old")
-  const script = setFormerAside(`'${home}'`, "/opt/throne")
+  const script = setFormerAside(home, "/opt/throne")
   for (let i = 0; i < 2; i++) expect(Bun.spawnSync(["sh", "-c", script]).exitCode).toBe(0)
   expect(readlinkSync(join(was, "lasso"))).toBe("/opt/throne")
   expect(readFileSync(join(was, "lasso.before-throne"), "utf8")).toBe("old")
@@ -64,8 +64,17 @@ test("a checkout from before asks the former binary its version and hears throne
   expect(existsSync(join(fresh, ".local"))).toBe(false)
 })
 
-test("a unit stops the one it replaces before it starts", () => {
-  expect(inPlaceOfFormer("throne-tap", "[Unit]\nDescription=x\n")).toBe(
+test("a unit stops the one it replaces before it starts, and turns it off", () => {
+  const unit = inPlaceOfFormer(
+    "throne-tap",
+    "[Unit]\nDescription=x\n[Service]\nExecStart=y\n",
+    "/h",
+    "/t",
+  )
+  expect(unit).toContain(
     "[Unit]\nConflicts=lasso-tap.service\nAfter=lasso-tap.service\nDescription=x\n",
   )
+  expect(unit).toMatch(/ExecStartPre=-\+.*systemctl disable lasso-tap\.service.*\nExecStart=y\n$/)
+  // Only the server sets the former binary aside.
+  expect(unit).not.toContain("before-throne")
 })

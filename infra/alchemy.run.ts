@@ -52,7 +52,7 @@ import * as Throne from "./src/providers.ts"
 import { account, envLines, host, installDir, optional, required } from "./src/settings.ts"
 import { unit } from "./src/units.ts"
 import { programs, type Target } from "./src/targets.ts"
-import { FORMER_NAME, formerLinks, retireFormerUnits, setFormerAside } from "./src/former-name.ts"
+import { FORMER_NAME, formerLinks } from "./src/former-name.ts"
 
 if (process.env.THRONE_INFRA_READONLY === "1") guardReadOnly()
 
@@ -249,34 +249,16 @@ const machine = (runtime?: {
         content: unit(required("THRONE_UNITS"), name),
         restartOn: restartOn as Array<string>,
       }).pipe(adopt(true))
-    const server = yield* service("throne", [throne.sha256, mod.tree, envFile.sha256])
+    yield* service("throne", [throne.sha256, mod.tree, envFile.sha256])
     // The tap and the gateway run the same binary, installed first (its path,
     // which never changes, orders them after it without restarting them).
     // The tap carries every running agent's traffic: restarted only when its own code changed.
-    const tap = yield* service("throne-tap", [
+    yield* service("throne-tap", [
       throne.path,
       sha("packages/server/src/tap.ts", "packages/server/src/tap-proxy.ts"),
     ])
     // The model gateway: only when what it runs (its bundle) or its environment changed.
-    const llm = yield* service("throne-llm", [
-      throne.path,
-      sha("dist/llm-service.js"),
-      envFile.sha256,
-    ])
-    // Once all three are up: the names order it after them. Again with each new
-    // binary, so a deploy after going back to the former units retires them anew.
-    yield* Host.Command("RetireFormerUnits", {
-      host,
-      root: true,
-      run: retireFormerUnits,
-      triggers: [server.name, tap.name, llm.name, throne.sha256],
-    })
-
-    yield* Host.Command("SetFormerAside", {
-      host,
-      run: setFormerAside(Host.quote(account.home), Host.quote(`${installDir}/throne`)),
-      triggers: [server.name, tap.name, llm.name, throne.sha256],
-    })
+    yield* service("throne-llm", [throne.path, sha("dist/llm-service.js"), envFile.sha256])
 
     return { throne: throne.sha256, mod: mod.tree, env: env.keys }
   })

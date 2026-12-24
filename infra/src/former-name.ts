@@ -63,30 +63,32 @@ export const keepFormerInstall = (dir: string, stage: string): void => {
   }
 }
 
-/** A unit that takes its former one's place: starting it stops that one first, which frees its port. */
-export const inPlaceOfFormer = (name: string, content: string): string => {
+/**
+ * A unit that takes its former one's place. Starting it stops that one first,
+ * which frees its port, and turns it off, so a restart of the machine does not
+ * start both. In the unit and not a step of the deploy: it holds after going
+ * back to the former units and here again, when a deploy has nothing to change.
+ */
+export const inPlaceOfFormer = (name: string, content: string, home: string, throne: string) => {
   const was = `${name.replace("throne", "lasso")}.service`
-  return content.replace("[Unit]\n", `[Unit]\nConflicts=${was}\nAfter=${was}\n`)
+  // `-`: nothing here keeps throne from starting. `+`: as root.
+  const before = [
+    `ExecStartPre=-+/bin/sh -c 'if [ -e /etc/systemd/system/${was} ]; then systemctl disable ${was}; fi'`,
+    ...(name === "throne" ? [`ExecStartPre=-/bin/sh -c '${setFormerAside(home, throne)}'`] : []),
+  ]
+  return content
+    .replace("[Unit]\n", `[Unit]\nConflicts=${was}\nAfter=${was}\n`)
+    .replace("\nExecStart=", `\n${before.join("\n")}\nExecStart=`)
 }
 
 /**
  * The former install's binary, set aside and a link to throne's in its place. A
  * checkout from before the rename asks that path which version is installed,
- * and must hear throne's: else it would deploy over it, and remove it.
+ * and must hear throne's: else it would deploy over it, and remove it. One
+ * line, with nothing in it systemd or a single-quoted shell word would read.
  */
-export const setFormerAside = (
-  home: string,
-  throne: string,
-): string => `cd ${home}/.local/share/lasso 2>/dev/null || exit 0
-if [ -f lasso ] && [ ! -L lasso ]; then
-  mv lasso lasso.before-throne
-  ln -s ${throne} lasso
-fi`
-
-/** Run once throne's units are up: the former ones stay off after a restart of the machine. */
-export const retireFormerUnits = `for unit in lasso lasso-tap lasso-llm; do
-  if [ -f "/etc/systemd/system/$unit.service" ]; then systemctl disable --now "$unit.service"; fi
-done`
+export const setFormerAside = (home: string, throne: string): string =>
+  `cd ${home}/.local/share/lasso 2>/dev/null || exit 0; if [ -f lasso ] && [ ! -L lasso ]; then mv lasso lasso.before-throne; ln -s ${throne} lasso; fi`
 
 /** Commands someone already has by the former names run throne. */
 export const formerLinks = (bin: string, throne: string): string =>
