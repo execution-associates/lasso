@@ -345,9 +345,7 @@ export const LogPage = Html.component({
     return h.div.class(pageClass).children(
       Bar(h, {
         title: "Jobs",
-        controls: [
-          JobsTabs(h, "logs"),
-        ],
+        controls: [JobsTabs(h, "logs")],
       }),
       h.div.class(bodyClass).children(
         h.div.class("log-filters flex flex-wrap items-center gap-2").children(
