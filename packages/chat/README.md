@@ -48,9 +48,9 @@ owner-side operation is a new action, never logic in a handler.
 
 ## Commands
 
-From the repository root, in its isb sandbox like everything else: `mise run test`
+From the repository root, in its isb sandbox like everything else: `bun run test`
 runs these tests (`bun test packages/chat`, the end-to-end suite included);
-`mise run check` typechecks (`packages/chat/tsconfig.json`) and lints.
+`bun run check` typechecks (`packages/chat/tsconfig.json`) and lints.
 `bun packages/chat/cli/src/main.ts` is the
 admin CLI against throne's database (`THRONE_DATABASE_URL`, else the one
 `/etc/throne.env` names). The tests need a Postgres server:

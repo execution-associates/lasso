@@ -1,7 +1,7 @@
 // This install's settings, from deploy.env (deploy.env.example lists every
 // setting): this host's, ~/.config/throne/deploy.env, which every checkout
 // deploys with and no sandbox mounts, else the one beside the checkout's
-// mise.toml; THRONE_DEPLOY_ENV names another. The file is shell assignments,
+// package.json; THRONE_DEPLOY_ENV names another. The file is shell assignments,
 // read by bash exactly as the deploy has always read it (quotes, ~), into this
 // process's environment. A value may be an op:// reference: `withSecrets`
 // then runs a command under `op run`, which resolves them.

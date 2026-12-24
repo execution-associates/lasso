@@ -2,8 +2,8 @@
 // machine throne runs on over ssh, with sudo where root is needed, so it runs
 // on the host and never in a sandbox (infra/src/stage.ts says how).
 //
-//   bun infra/host.ts plan                     (mise run plan)
-//   bun infra/host.ts deploy [--yes]           (mise run deploy, deploy:yes)
+//   bun infra/host.ts plan                     (bun run plan)
+//   bun infra/host.ts deploy [--yes]           (bun run deploy, deploy:yes)
 //
 // What it installs is this checkout's dist/ and mod/, built beforehand
 // (infra/deploy.ts builds and then deploys), and never a throne older than the
@@ -13,7 +13,7 @@
 // THRONE_DEPLOY_YES=1 approves the plan up front. One run at a time on this
 // host, plans too (the deploy lock): every checkout stages into the same folder.
 import { join } from "node:path"
-import { attempt, fail, main, output, root } from "./src/checkout.ts"
+import { attempt, fail, main, notInCloud, output, root } from "./src/checkout.ts"
 import { loadDeployEnv, need } from "./src/deploy-env.ts"
 import { deployLock } from "./src/lock.ts"
 import { alchemy, stageDir } from "./src/stage.ts"
@@ -77,6 +77,7 @@ export const host = async (
   action: "plan" | "deploy",
   options: { readonly yes?: boolean; readonly checkout?: string } = {},
 ): Promise<number> => {
+  notInCloud(action, "ssh to the machine throne runs on and its secrets")
   const checkout = options.checkout ?? root
   loadDeployEnv(checkout)
   need(

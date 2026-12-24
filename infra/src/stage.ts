@@ -13,10 +13,19 @@
 // as a deploy. `yes` approves the plan up front.
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { must, root, run } from "./checkout.ts"
+import { must, output, root, run } from "./checkout.ts"
 import { withSecrets } from "./deploy-env.ts"
 
+/** package.json's packageManager pins the same. */
 export const BUN_VERSION = "1.4.4"
+
+/** bun at BUN_VERSION on this machine: this process's own, else the toolchain's (scripts/toolchain.sh). */
+const pinnedBun = async (checkout: string): Promise<string> =>
+  Bun.version === BUN_VERSION
+    ? process.execPath
+    : output(["bash", "-c", '. scripts/toolchain.sh >&2 && echo "$bun_dir/bin/bun"'], {
+        cwd: checkout,
+      })
 
 /** Which program alchemy.run.ts declares: throne's machine, a checkout's sandbox, the Mac app's release, the iPhone app's. */
 export type Target = "host" | "sandbox" | "mac" | "ios"
@@ -82,19 +91,10 @@ export const stageStack = async (dir: string, checkout = root): Promise<void> =>
   } finally {
     rmSync(exported, { recursive: true, force: true })
   }
-  await must(
-    [
-      "mise",
-      "exec",
-      `bun@${BUN_VERSION}`,
-      "--",
-      "bun",
-      "install",
-      "--frozen-lockfile",
-      "--ignore-scripts",
-    ],
-    { cwd: dir, quiet: true },
-  )
+  await must([await pinnedBun(checkout), "install", "--frozen-lockfile", "--ignore-scripts"], {
+    cwd: dir,
+    quiet: true,
+  })
 }
 
 /** Stages the stack, then runs Alchemy on it; Alchemy's exit status. */
@@ -121,11 +121,7 @@ export const alchemy = async (options: AlchemyRun): Promise<number> => {
   const args: Array<string> = [options.action]
   if (options.action !== "plan" && (options.yes || ci)) args.push("--yes")
   const argv = withSecrets([
-    "mise",
-    "exec",
-    `bun@${BUN_VERSION}`,
-    "--",
-    "bun",
+    await pinnedBun(checkout),
     "--bun",
     join(dir, "node_modules/.bin/alchemy"),
     ...args,
@@ -169,7 +165,7 @@ export const alchemy = async (options: AlchemyRun): Promise<number> => {
   ])
   if (refused) {
     console.error(
-      "alchemy: Alchemy stopped for approval and changed nothing; run it again with the plan approved (mise run deploy:yes, or --yes)",
+      "alchemy: Alchemy stopped for approval and changed nothing; run it again with the plan approved (bun run deploy:yes, or --yes)",
     )
     return code === 0 ? 3 : code
   }

@@ -1,6 +1,6 @@
 name: ci
 
-# The same checks and tests as `mise run check` and `mise run test`, which run
+# The same checks and tests as `bun run check` and `bun run test`, which run
 # them in the isb sandbox on a workstation; here the runner is the sandbox.
 
 on:

@@ -1,4 +1,4 @@
-# `mise run dev` (scripts/dev.ts): the UI's Vite dev server, in a sandbox of
+# `bun run dev` (scripts/dev.ts): the UI's Vite dev server, in a sandbox of
 # its own beside isb.yaml's, so ending it stops only this one and never the
 # sandbox the builds, tests and deploys run in. It mounts the same tree, so
 # it shares node_modules.
@@ -23,6 +23,9 @@ services:
     command:
       - env
       - THRONE_BACKEND=http://127.0.0.1:8390
+      - bash
+      - -c
+      - . ../../scripts/toolchain.sh && exec "$$0" "$$@"
       - bunx
       - vite
       - --host
@@ -33,7 +36,7 @@ services:
     exec:
       env:
         HOME: /home/dev
-        PATH: /home/dev/.local/share/mise/shims:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        PATH: /home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     ports:
       # sandbox 127.0.0.1:8390 -> this machine's 127.0.0.1:<backend port>, a
       # running throne's local listener. Loopback on both sides.

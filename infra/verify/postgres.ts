@@ -3,7 +3,8 @@
 // installs Postgres there once (the PGDG apt repository), makes a cluster in
 // ~/pgtest that trusts every local connection and listens on 127.0.0.1:5433
 // only, and starts it unless it runs. `bun infra/verify/postgres.ts` prints
-// the URL the tests take.
+// the URL the tests take. As root (a claude.ai cloud session, which is its own
+// sandbox) the cluster is the postgres user's, since Postgres refuses root.
 import { existsSync, statSync } from "node:fs"
 import { join } from "node:path"
 
@@ -15,24 +16,30 @@ const sh = (argv: Array<string>) => {
   if (ran.exitCode !== 0) throw new Error(`${argv.join(" ")} failed (exit ${ran.exitCode})`)
 }
 
+const root = process.getuid?.() === 0
+const sudo = root ? [] : ["sudo", "-n"]
+const asOwner = root ? ["runuser", "-u", "postgres", "--"] : []
+
 /** Installs, makes and starts the sandbox's Postgres as needed; its URL. */
 export const ensurePostgres = (): string => {
-  const data = join(process.env.HOME ?? "", "pgtest")
+  const data = join(root ? "/var/lib/postgresql" : (process.env.HOME ?? ""), "pgtest")
   if (!existsSync(`${bin}/postgres`)) {
-    sh(["sudo", "-n", "apt-get", "install", "-y", "-q", "postgresql-common"])
-    sh(["sudo", "-n", "/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh", "-y"])
-    sh(["sudo", "-n", "apt-get", "install", "-y", "-q", "postgresql-17"])
+    sh([...sudo, "apt-get", "update", "-qq"])
+    sh([...sudo, "apt-get", "install", "-y", "-q", "postgresql-common"])
+    sh([...sudo, "/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh", "-y"])
+    sh([...sudo, "apt-get", "install", "-y", "-q", "postgresql-17"])
   }
   const version = join(data, "PG_VERSION")
   if (!existsSync(version) || statSync(version).size === 0)
-    sh([`${bin}/initdb`, "-D", data, "-U", "dev", "--auth=trust", "-E", "UTF8"])
-  const status = Bun.spawnSync([`${bin}/pg_ctl`, "-D", data, "status"], {
+    sh([...asOwner, `${bin}/initdb`, "-D", data, "-U", "dev", "--auth=trust", "-E", "UTF8"])
+  const status = Bun.spawnSync([...asOwner, `${bin}/pg_ctl`, "-D", data, "status"], {
     stdout: "ignore",
     stderr: "ignore",
   })
   if (status.exitCode !== 0)
     // Fast and unsafe on a crash (fsync off): it holds nothing but test databases.
     sh([
+      ...asOwner,
       `${bin}/pg_ctl`,
       "-D",
       data,
