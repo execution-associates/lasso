@@ -69,6 +69,8 @@ export async function run(s: System) {
     const now = terminals.find((one) => one.address === address)
     return sessions.length > 0 && now?.status?.state === "idle"
   }, "the agent's session")
+  // Throne believes "no session there" for two seconds (transcript.ts), and it may have looked just before.
+  await Bun.sleep(2100)
 
   // It asks by the command it was told of, with the address it was given, and
   // the answer is typed under the mark its session watches for.
