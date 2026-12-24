@@ -269,6 +269,8 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     id: route.id,
     name: route.name,
     to: whoOfTarget(route.target) ?? null,
+    // `to` has the name it had then; this is the project it is.
+    ...(route.target?.kind === "project" ? { project: route.target.id } : {}),
     filter: route.filter,
     digest: route.digest,
     ...(route.decision === null ? {} : { decision: route.decision }),

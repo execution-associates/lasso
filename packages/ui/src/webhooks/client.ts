@@ -15,6 +15,8 @@ export const Route = S.Struct({
   id: S.String,
   name: S.String,
   to: S.NullOr(S.String),
+  /** The id of the Claude project it goes to, whose name may have changed since. */
+  project: S.optionalKey(S.String),
   filter: S.Array(Condition),
   digest: S.NullOr(S.Struct({ times: S.Array(S.String), zone: S.String })),
   shadow: S.Boolean,

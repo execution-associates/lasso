@@ -135,3 +135,24 @@ test("list_coordinators keeps Duet's and the projects apart", async () => {
     ],
   })
 })
+
+test("a send that was not answered is a failure, not a coordinator that is away", async () => {
+  const sessions = (fails: "GET" | "POST") =>
+    claudeProjects(
+      claudeSessions({
+        login: async () => ({ token: "t", org: "o" }),
+        fetch: (async (_input: string, init: RequestInit = {}) => {
+          if ((init.method ?? "GET") === fails) throw new Error("timed out")
+          return Response.json({ channel: project("chan_1", "Axel") })
+        }) as unknown as typeof fetch,
+      }),
+    )
+  const caught = (fails: "GET" | "POST") =>
+    sessions(fails)
+      .send("chan_1", "hi", "x")
+      .catch((one: unknown) => one)
+  expect(await caught("GET")).toBeInstanceOf(DuetAway)
+  const unsure = await caught("POST")
+  expect(unsure).toBeInstanceOf(Error)
+  expect(unsure).not.toBeInstanceOf(DuetAway)
+})

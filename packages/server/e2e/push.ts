@@ -171,6 +171,55 @@ export async function run(s: System) {
       return entries[0]
     }, "the message in the log")
     assert.equal(kept.to, "project:Ticket 500")
+
+    // One made in Chrome for a project picked from those there are, not the channel beside it.
+    const { page } = s
+    const press = (label: string) =>
+      page.waitForFunction(
+        (label) => {
+          const button = [...document.querySelectorAll<HTMLElement>(".webhooks button")].find(
+            (one) => one.textContent === label,
+          )
+          button?.click()
+          return button !== undefined
+        },
+        {},
+        label,
+      )
+    await page.goto(`${s.base}/jobs/webhooks`)
+    await press("New webhook")
+    await page.waitForSelector('.push-form optgroup[label="Claude projects"] option')
+    const choices = await page.$$eval(".push-form optgroup option", (all) =>
+      all.map((one) => [one.textContent, (one as HTMLOptionElement).value]),
+    )
+    for (const one of [
+      ["Duet ticket-500", "duet:ticket-500"],
+      ["Project Ticket 500", "project:chan_ticket"],
+    ])
+      assert.ok(choices.some((has) => has[0] === one[0] && has[1] === one[1]))
+    await page.type('.push-form input[placeholder="Deploys"]', "Box office")
+    await page.evaluate(() => {
+      const select = document
+        .querySelector('.push-form optgroup[label="Claude projects"]')!
+        .closest("select")!
+      select.value = "project:chan_ticket"
+      select.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    await press("Create")
+    const made = await s.until(async () => {
+      const { webhooks } = await s.tool<{
+        webhooks: Array<{ id: string; name: string; routes: Array<{ to: string }> }>
+      }>("list_webhooks", {})
+      return webhooks.find((one) => one.name === "Box office" && one.routes.length > 0)
+    }, "the webhook made for the project")
+    assert.equal(made.routes[0]!.to, "project:Ticket 500")
+    await s.tool("test_push", { id: made.id })
+    await s.until(
+      async () => to("session_project").some((one) => one.text.includes("[push Box office]")),
+      "its test in the project",
+      45_000,
+    )
+    assert.equal(to("session_duet").length, 1)
   } finally {
     await claude.stop()
   }

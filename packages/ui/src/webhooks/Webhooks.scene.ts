@@ -129,10 +129,26 @@ describe("webhooks", () => {
     }),
   )
 
+  const toProject = (id: string, name: string) => ({
+    ...source("a", "Tickets", null),
+    routes: [{ ...route("ra", `project:${name}`), project: id }],
+  })
+
+  it("a project is told by its id, though another has the name it had", () => {
+    const there = toProject("chan_1", "Axel")
+    const at = there.routes[0]!
+    const shown = draftOf(there, at)
+    assert.strictEqual(shown.to, "project:chan_1")
+    const changed = (to: string) =>
+      (changesOf({ ...shown, to }, there, at) as { change: object }).change
+    assert.notProperty(changed("project:chan_1"), "to")
+    assert.deepInclude(changed("project:chan_2"), { to: { project: "chan_2" } })
+  })
+
   it.effect("a webhook can go to any Duet channel or Claude project, told apart", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Webhooks, { ...props, only: null })
-      s.resolve(LoadWebhooks, M.Loaded({ sources: [source("a", "Tickets", "project:Gone")] }))
+      s.resolve(LoadWebhooks, M.Loaded({ sources: [toProject("chan_gone", "Gone")] }))
       s.click(HtmlLocator.role("button", { name: "New webhook" }))
       // What could be read of them so far, or ever: the main one is always there.
       s.expect(HtmlLocator.role("option", { name: "Duet" })).toExist()
@@ -141,7 +157,7 @@ describe("webhooks", () => {
         M.LoadedCoordinators({
           coordinators: {
             duet: ["duet:Claude", "duet:ticket-500"],
-            projects: [{ id: "project:Ticket 500", label: "Project Ticket 500" }],
+            projects: [{ id: "project:chan_t", label: "Project Ticket 500" }],
             problem: null,
           },
         }),

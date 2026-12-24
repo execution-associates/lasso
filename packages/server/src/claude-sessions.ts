@@ -104,10 +104,15 @@ export function claudeSessions(deps: SessionsDeps) {
         signal: AbortSignal.timeout(20_000),
       })
     } catch (err) {
-      throw new DuetAway(
-        `Claude's sessions API could not be reached: ${err instanceof Error ? err.message : String(err)}`,
-        502,
-      )
+      const why = err instanceof Error ? err.message : String(err)
+      // A message may have arrived though its answer did not: a push counts it as a
+      // failure, so it is not sent again without end, as one that is away would be.
+      if (init.method === "POST")
+        throw new ActionError(
+          `Claude's sessions API did not answer, so it may have the message: ${why}`,
+          502,
+        )
+      throw new DuetAway(`Claude's sessions API could not be reached: ${why}`, 502)
     }
     if (answer.status === 401 || answer.status === 403) throw new DuetAway(loginExpired, 503)
     return answer

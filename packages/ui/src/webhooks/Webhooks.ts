@@ -49,7 +49,7 @@ const Draft = Schema.Struct({
   auth: Outside,
   event: Schema.String,
   arguments: Schema.String,
-  /** `bot:ops`, `agent:t7`, `duet:Claude`, `project:Axel`, or "" for the log alone. */
+  /** `bot:ops`, `agent:t7`, `duet:Claude`, `project:chan_…`, or "" for the log alone. */
   to: Schema.String,
   /** All must hold. Several values are told apart by ` | `. */
   conditions: Schema.Array(DraftCondition),
@@ -87,6 +87,9 @@ const shownAs = ({ field, op, value }: Condition): typeof DraftCondition.Type =>
   op,
   value: value === undefined ? "" : typeof value === "string" ? value : value.join(" | "),
 })
+/** Where a route goes, as the form has it: a project by its id. */
+const aimOf = ({ to, project }: Route): string =>
+  project === undefined ? (to ?? "") : `project:${project}`
 /** What is there, as the form shows it. */
 export const draftOf = (source: Source, route: Route): Draft => ({
   name: source.name,
@@ -94,7 +97,7 @@ export const draftOf = (source: Source, route: Route): Draft => ({
   auth: source.auth ?? "",
   event: source.event?.name ?? "",
   arguments: "",
-  to: route.to ?? "",
+  to: aimOf(route),
   conditions: route.filter.map(shownAs),
   times: route.digest?.times.join(" ") ?? "",
   content: route.content,
@@ -267,7 +270,7 @@ export function changesOf(
       content: draft.content,
       instructions: draft.instructions.trim() === "" ? null : draft.instructions.trim(),
       // An agent that has ended is no target to name again.
-      ...(draft.to === (route.to ?? "") ? {} : { to: targetOf(draft.to) }),
+      ...(draft.to === aimOf(route) ? {} : { to: targetOf(draft.to) }),
     },
     auth: source.kind === "webhook" && draft.auth !== (source.auth ?? "") ? draft.auth : null,
   }
@@ -285,14 +288,17 @@ export const LoadEvents = Command.make("push/LoadEvents", {}, () =>
     return M.LoadedEvents({ events: got.ok ? got.value.events.map((one) => one.name) : [] })
   }),
 )
-/** A project goes by its name, as its routes say it, but where two have the same one. */
+/** A project's name says which it is, but where two have the same one. */
 const projectChoice = (
   { id, name }: { readonly id: string; readonly name: string },
   all: ReadonlyArray<{ readonly name: string }>,
-) =>
-  all.filter((one) => one.name === name).length === 1
-    ? { id: `project:${name}`, label: `Project ${name}` }
-    : { id: `project:${id}`, label: `Project ${name} (${id})` }
+) => ({
+  id: `project:${id}`,
+  label:
+    all.filter((one) => one.name === name).length === 1
+      ? `Project ${name}`
+      : `Project ${name} (${id})`,
+})
 export const LoadCoordinators = Command.make("push/LoadCoordinators", {}, () =>
   Effect.promise(async () => {
     const got = await listCoordinators()
@@ -783,6 +789,11 @@ export const Webhooks = Html.component({
         { label: "Agents", options: of("agent:") },
       ].filter((one) => one.options.length > 0)
       const listed = groups.some((one) => one.options.some(({ id }) => id === draft.to))
+      const edited = model.sources
+        ?.find((one) => one.id === model.editing?.source)
+        ?.routes.find((one) => one.id === model.editing?.route)
+      const unlisted =
+        edited !== undefined && aimOf(edited) === draft.to ? (edited.to ?? "") : draft.to
       return Panel(
         h,
         { key: "push-form", title, hook: "push-form" },
@@ -849,7 +860,7 @@ export const Webhooks = Html.component({
                       // Where it goes now, though it is not among those there are.
                       draft.to !== "" &&
                         !listed &&
-                        h.option.key(draft.to).attr("value", draft.to).children(whoWord(draft.to)),
+                        h.option.key(draft.to).attr("value", draft.to).children(whoWord(unlisted)),
                       ...groups.map((group) =>
                         h.optgroup
                           .key(group.label)

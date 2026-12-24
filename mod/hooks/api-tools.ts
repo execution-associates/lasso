@@ -103,6 +103,12 @@ export const API_TOOLS: ApiTool[] = [
     "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents, Duet and Claude projects.",
   ),
   tool(
+    "list_coordinators",
+    "GET",
+    "coordinators",
+    "The Duet channels and Claude projects a push can go to: duet, each by its channel, and projects, each by its id and name. Their names can be alike but for capitals; they are different sessions.",
+  ),
+  tool(
     "list_webhooks",
     "GET",
     "webhooks",

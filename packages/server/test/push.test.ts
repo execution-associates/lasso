@@ -326,7 +326,7 @@ test("a Claude project is sent to by its id, waits while it has no coordinator, 
   const { secret, source } = await make({ to: { project: "Ticket 500" } })
   const [route] = await store.routes(source.id)
   expect(route!.target).toEqual({ kind: "project", id: "chan_t", name: "Ticket 500" })
-  expect(source.routes[0]).toMatchObject({ to: "project:Ticket 500" })
+  expect(source.routes[0]).toMatchObject({ to: "project:Ticket 500", project: "chan_t" })
   await post(source.id, secret, "hello")
   fail = new Away("no live coordinator now")
   const asked: string[] = []
