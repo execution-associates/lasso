@@ -1893,21 +1893,31 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   }
   if (local) {
     await startDrafts($, e).catch(() => undefined)
-    await $.tool.register(OPEN_FILE).catch(() => {})
-    await $.tool.register(OPEN_PAGE).catch(() => {})
-    for (const tool of SHARE_TOOLS) await $.tool.register(tool).catch(() => {})
-    await $.tool.register(SEND_PAGE).catch(() => {})
-    await $.tool.register(PAGE_EVENTS).catch(() => {})
-    await $.tool.register(PAGE_STATE).catch(() => {})
-    for (const { name, description, inputSchema } of [...DOC_TOOLS, ...API_TOOLS])
-      await $.tool.register({ name, description, inputSchema }).catch(() => {})
-    await $.command
-      .register({
-        name: ASKS_COMMAND,
-        description: "Open this session's open asks in a pane and answer them",
-        immediate: true,
-      })
-      .catch(() => {})
+    // Together: one at a time they take many seconds, and every plugin beneath
+    // this one starts, and lists its own commands, only after them.
+    const tools = [
+      OPEN_FILE,
+      OPEN_PAGE,
+      ...SHARE_TOOLS,
+      SEND_PAGE,
+      PAGE_EVENTS,
+      PAGE_STATE,
+      ...[...DOC_TOOLS, ...API_TOOLS].map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        inputSchema,
+      })),
+    ]
+    await Promise.all([
+      $.command
+        .register({
+          name: ASKS_COMMAND,
+          description: "Open this session's open asks in a pane and answer them",
+          immediate: true,
+        })
+        .catch(() => {}),
+      ...tools.map((tool) => $.tool.register(tool).catch(() => {})),
+    ])
     // A resumed session's asks may still be open: the band shows them.
     void reloadAsks($)
     mirrorLook?.cancel()

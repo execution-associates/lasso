@@ -34,11 +34,12 @@ export function subagents() {
       }
       const names = new Set(agents.map((agent) => agent.name))
       for (const name of offered.keys()) if (!names.has(name)) offered.delete(name)
-      for (const agent of agents) {
+      // Together: session.start waits for them, and every plugin beneath waits for that.
+      const add = async (agent: Agent) => {
         const { name, model, description, effort } = agent
         const old = offered.get(name)
         if (old && old.model === model && old.description === description && old.effort === effort)
-          continue
+          return
         const window = windows.get(model)
         await register({
           name,
@@ -52,6 +53,9 @@ export function subagents() {
         offered.set(name, agent)
         models.add(model)
       }
+      const settled = await Promise.allSettled(agents.map(add))
+      const failed = settled.find((one) => one.status === "rejected")
+      if (failed) throw failed.reason
       previous = response.text
     } catch (error) {
       log(`throne: could not refresh subagents: ${(error as Error).message}`)
