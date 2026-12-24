@@ -1,7 +1,7 @@
 // The checks and the tests, in this checkout's sandbox, all at once
 // (infra/verify/jobs.ts is the list). Runs on the host.
 //
-//   bun infra/verify/verify.ts [check|test|all]     (mise run check, test, verify)
+//   bun infra/verify/verify.ts [check|test|all]     (bun run check, test, verify)
 //
 // When all of them pass on a checkout with nothing uncommitted, the tree they
 // passed on is stamped (infra/src/checkout.ts, `verified`), and infra/deploy.ts

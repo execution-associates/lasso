@@ -1,5 +1,5 @@
 // The layout check against a real throne, all inside the isb sandbox
-// (`mise run layout`): builds the UI, starts herdr-core and a throne on a
+// (`bun run layout`): builds the UI, starts herdr-core and a throne on a
 // throwaway state with a few real terminals (an agent, its split, a shell)
 // and a bot, runs scripts/layout.ts over every view at three widths, then
 // takes it all down again.

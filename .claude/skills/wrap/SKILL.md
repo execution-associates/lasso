@@ -15,7 +15,7 @@ Only on `/wrap hotfix` or explicit authorization to skip the full release during
 
 1. Identify the failing operation, affected records and last good state. Tell competing deployers to yield. Restore service first. If the fault is live configuration or job code, repair it through the supported API, not a binary deployment. Preserve unrelated fields, check each new revision and verify real runs. A job retry reuses the broken revision: replay missed events with their original input on the fixed revision only when safe. Do not replay a backlog of periodic side effects.
 2. For repository changes, use step 0 and merge current `origin/main` into the branch. Keep the diff incident-only, run targeted checks in the sandbox and commit. For a binary change bump the patch above main and the installed version; for instructions or deploy tooling alone skip the bump and deploy. Land under step 4's wrap lock, rechecking main and repeating affected checks if it moved. Push main, **do not tag**, and release the wrap lock immediately after the push.
-3. If the host needs new binaries, run `mise run deploy:script -- --hotfix` from that clean checkout. This skips the full suite without creating a verification stamp. It takes priority over queued normal installs. An active Alchemy install must finish its writes first. Never unlink a live flock, kill an installer mid-write, bypass the lock or force a downgrade. If superseded, verify the installed release contains the fix.
+3. If the host needs new binaries, run `bun run deploy:script --hotfix` from that clean checkout. This skips the full suite without creating a verification stamp. It takes priority over queued normal installs. An active Alchemy install must finish its writes first. Never unlink a live flock, kill an installer mid-write, bypass the lock or force a downgrade. If superseded, verify the installed release contains the fix.
 4. Check service health as in step 5 and the affected production operation, not just the build. Report what changed, recovery evidence, any missed work, and which gates were skipped. No release workflow or self-deletion. The next normal wrap includes the fix and runs all gates.
 
 ## Normal release
@@ -54,7 +54,7 @@ For behavior changes, include in the review whether the changed workflow is cove
 ## 3. Verify
 
 ```bash
-mise run verify
+bun run verify
 ```
 
 This is the single release gate. It includes the browser journeys in the server tests and prints the output of failed jobs. Do not run a separate end-to-end suite or substitute a subset. If anything fails, fix it here, commit, and run verification again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 5 build without running them a second time, so nothing is committed after it.
@@ -77,7 +77,7 @@ git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `mise run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
+When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
 
 ```bash
 git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main
@@ -90,7 +90,7 @@ Stay in this checkout: `$MAIN` moves with the next wrap, and steps 5 and 6 build
 
 ## 5. Deploy and check the release
 
-None of this holds the wrap lock. Deploy, from this checkout, now equal to main: `mise run deploy:script`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show throne -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$THRONE_PORT/healthz` (`THRONE_PORT` from `/etc/throne.env`) answers `ok`.
+None of this holds the wrap lock. Deploy, from this checkout, now equal to main: `bun run deploy:script`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show throne -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$THRONE_PORT/healthz` (`THRONE_PORT` from `/etc/throne.env`) answers `ok`.
 
 Then check the release workflow:
 

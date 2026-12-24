@@ -259,7 +259,7 @@ Open `https://throne.example.com`, sign in through Access, and it is the same
 throne. `GET /healthz` is the one path throne answers without an assertion, so an
 uptime monitor can use it once the Access application lets that path through.
 [Settings](docs/development.md#settings) lists every variable, and
-[Deploying](docs/development.md#deploying) describes `mise run deploy`, which
+[Deploying](docs/development.md#deploying) describes `bun run deploy`, which
 creates the DNS record and the Access application from a `deploy.env` (the
 tunnel's ingress stays yours to set).
 

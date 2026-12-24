@@ -4,7 +4,7 @@ import type { Plugin, ProxyOptions } from "vite"
 import { defineConfig } from "vitest/config"
 import { isXtermModule, splitGlyphRuns } from "./src/terminal/xtermRuns.ts"
 
-// `mise run dev` (scripts/dev.ts): Vite serves the UI with hot reload inside
+// `bun run dev` (scripts/dev.ts): Vite serves the UI with hot reload inside
 // the dev sandbox and passes everything the UI asks of its own origin (/api,
 // the terminal websockets under /ws) to a running throne, by default the one
 // on this machine's local listener, reached through the sandbox's `backend`

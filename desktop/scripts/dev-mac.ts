@@ -1,13 +1,14 @@
 // Builds the desktop app on the Mac (a debug build, ad-hoc signed) and opens
 // it there, for trying a change. Run on titan:
 //
-//   bun desktop/scripts/dev-mac.ts        (mise run desktop:dev)
+//   bun desktop/scripts/dev-mac.ts        (bun run desktop:dev)
 //
 // THRONE_MAC picks the Mac (default minime); THRONE_MAC_DIR the folder there.
-import { main, root } from "../../infra/src/checkout.ts"
+import { main, notInCloud, root } from "../../infra/src/checkout.ts"
 import { MAC, macEnv, macLock, quote, remoteDir, ssh, syncMac } from "../../infra/src/mac.ts"
 
 main(async () => {
+  notInCloud("desktop:dev", "ssh to the Mac (minime)")
   await macLock("desktop")
   await syncMac(root, "desktop")
   const code =

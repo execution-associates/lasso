@@ -3,13 +3,13 @@
 // /etc/throne.env, and the units, each restarted only when what it runs
 // changed. The host runs only the compiled binary and the built UI.
 //
-//   bun infra/deploy.ts            build, then deploy      (mise run deploy:script)
+//   bun infra/deploy.ts            build, then deploy      (bun run deploy:script)
 //   bun infra/deploy.ts --plan     build, then show what a deploy would change
 //   bun infra/deploy.ts --hotfix   priority install after targeted checks (wrap skill)
 //
-// The checks and tests run first, in the sandbox, unless `mise run verify`
+// The checks and tests run first, in the sandbox, unless `bun run verify`
 // already passed on this very tree (its stamp).
-import { fail, main, mustIsb, tree, verified } from "./src/checkout.ts"
+import { fail, main, mustIsb, notInCloud, tree, verified } from "./src/checkout.ts"
 import { deployLock } from "./src/lock.ts"
 import { host } from "./host.ts"
 
@@ -33,6 +33,7 @@ const build = `
 `
 
 main(async () => {
+  notInCloud("deploy:script", "ssh to the machine throne runs on and its secrets")
   const flag = process.argv.slice(2).join(" ")
   const action =
     flag === "" ? "deploy" : flag === "--plan" ? "plan" : flag === "--hotfix" ? "hotfix" : undefined

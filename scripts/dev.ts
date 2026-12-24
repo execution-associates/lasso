@@ -1,10 +1,10 @@
-// `mise run dev`: the UI with hot reload, on this machine's tailnet name over
+// `bun run dev`: the UI with hot reload, on this machine's tailnet name over
 // HTTPS, talking to a running throne (by default the one installed here, on its
 // local listener 127.0.0.1:8390; THRONE_DEV_BACKEND=<port> picks another).
 // The UI reloads as its files change; server changes need a deploy
 // (infra/deploy.ts), unless:
 //
-// `mise run dev -- --server` (or THRONE_DEV_SERVER=1) also runs this checkout's
+// `bun run dev --server` (or THRONE_DEV_SERVER=1) also runs this checkout's
 // server on the host, `bun --watch`, on the first free loopback port from 8291,
 // and points Vite at it: a server edit restarts it in about a second. It shares
 // production's database and herdr-core, so it runs with THRONE_RUNNER=0 and
@@ -31,7 +31,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Subprocess } from "bun"
-import { attempt, fail, main, root, sandboxEnv } from "../infra/src/checkout.ts"
+import { attempt, fail, main, notInCloud, root, sandboxEnv } from "../infra/src/checkout.ts"
 import { tryLock } from "../infra/src/lock.ts"
 import "../infra/src/former-name.ts"
 
@@ -103,6 +103,7 @@ const child = (
 }
 
 main(async () => {
+  notInCloud("dev", "isb and this machine's tailnet (tailscale serve)")
   if (!Bun.which("tailscale")) fail("dev: tailscale is required")
   let withServer = env.THRONE_DEV_SERVER ?? ""
   for (const arg of process.argv.slice(2)) {
@@ -115,7 +116,7 @@ main(async () => {
     return existsSync(path) && statSync(path).size > 0
   }
   if (withServer && !(share("manifest.json") && share("worker.mjs")))
-    fail("dev: the sharing bundle is missing. Run mise run build:share first.")
+    fail("dev: the sharing bundle is missing. Run bun run build:share first.")
 
   let dns = ""
   try {
@@ -184,7 +185,7 @@ main(async () => {
   })
   if (up.exitCode !== 0) return up.exitCode
   Bun.spawnSync(
-    ["isb", ...files, "exec", "web", "--", "bash", "-lc", "cd /home/dev/throne && bun install"],
+    ["isb", ...files, "exec", "web", "--", "bash", "-lc", "cd /home/dev/throne && . scripts/toolchain.sh && bun install"],
     {
       cwd: root,
       env,

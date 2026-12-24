@@ -52,7 +52,7 @@ export const checkMac = (version: string): void => {
   if (missing === undefined) throw new Error(`no release v${version} on ${REPO}`)
   if (missing.length > 0)
     throw new Error(
-      `v${version} lacks the Mac app: ${missing.join(" ")} (mise run desktop:release -- ${version})`,
+      `v${version} lacks the Mac app: ${missing.join(" ")} (bun run desktop:release ${version})`,
     )
   console.log(`v${version} carries the Mac app`)
 }

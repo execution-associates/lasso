@@ -2,13 +2,14 @@
 # mounted: installs, builds and tests run in here, never on the host.
 #
 # Each checkout has a sandbox of its own, named by infra/src/checkout.ts.
-# The mise tasks and the scripts set its name; a bare isb command is
-# `scripts/isb.ts …`.
+# The package.json scripts set its name; a bare isb command is
+# `scripts/isb.ts …`, which also puts the pinned node and bun on the PATH of
+# what it runs (scripts/toolchain.sh).
 name: throne
 
 services:
   dev:
-    container_name: "${THRONE_SANDBOX:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
+    container_name: "${THRONE_SANDBOX:?not set. Use `bun run`, or scripts/isb.ts in place of isb}"
     image: dev-base
     cpus: 8
     mem_limit: 8g
@@ -17,7 +18,7 @@ services:
       owner: throne
       # titan's prune finds a gone checkout's sandbox by the former-name label.
       lasso.checkout: "${THRONE_CHECKOUT}" # former-name
-      throne.checkout: "${THRONE_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
+      throne.checkout: "${THRONE_CHECKOUT:?not set. Use `bun run`, or scripts/isb.ts in place of isb}"
     volumes:
       - ".:/home/dev/throne"
       # One sccache store for every checkout's sandbox, so a new checkout's
@@ -33,7 +34,7 @@ services:
         HOME: /home/dev
         SCCACHE_DIR: /home/dev/.cache/sccache
         SCCACHE_CACHE_SIZE: 20G
-        PATH: /home/dev/.local/share/mise/shims:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        PATH: /home/dev/.local/bin:/home/dev/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 volumes:
   sccache:

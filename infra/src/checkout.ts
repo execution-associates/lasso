@@ -124,9 +124,67 @@ export const attempt = (
   return ran.exitCode === 0 ? ran.stdout.toString().trim() : undefined
 }
 
+/**
+ * A claude.ai cloud session: already an isolated machine, with no isb, so what
+ * would run in the sandbox runs directly on it.
+ */
+export const cloud = (): boolean => process.env.CLAUDE_CODE_REMOTE === "true"
+
+/** Ends the process, in a cloud session, for a task that needs a machine it cannot reach. */
+export const notInCloud = (task: string, needs: string): void => {
+  if (cloud()) fail(`${task}: not possible in a claude.ai cloud session; it needs ${needs}`)
+}
+
+/** A command line, run with the node and bun package.json pins (scripts/toolchain.sh). */
+const pinned = (checkout: string, argv: ReadonlyArray<string>) => [
+  "bash",
+  "-c",
+  '. "$0" && exec "$@"',
+  `${checkout}/scripts/toolchain.sh`,
+  ...argv,
+]
+
+/**
+ * What `isb <args>` comes to for a checkout: the argv to run, or undefined when
+ * there is nothing to do. `exec` runs its command with the pinned toolchain. In
+ * a cloud session `up` has nothing to make and `exec` runs its command here,
+ * without a login shell, which would drop the PATH the toolchain is on.
+ */
+export const isbCommand = (
+  args: ReadonlyArray<string>,
+  checkout: string,
+  inCloud = cloud(),
+): Array<string> | undefined => {
+  const at = args.indexOf("--")
+  const command = args[0] === "exec" && at >= 0 ? args.slice(at + 1) : undefined
+  if (!inCloud)
+    return command === undefined
+      ? ["isb", ...args]
+      : // where isb.yaml mounts the checkout
+        ["isb", ...args.slice(0, at + 1), ...pinned("/home/dev/throne", command)]
+  if (args[0] === "up") return undefined
+  if (command === undefined)
+    throw new Error(`isb ${args.join(" ")}: there is no isb in a claude.ai cloud session`)
+  return pinned(
+    checkout,
+    command[0] === "bash" && command[1] === "-lc" ? ["bash", "-c", ...command.slice(2)] : command,
+  )
+}
+
+const isbOptions = (options: RunOptions): RunOptions => ({
+  ...options,
+  env: { ...sandboxEnv(options.cwd ?? root), ...options.env },
+})
+
 /** isb with this checkout's sandbox named (isb.yaml takes it from the environment). */
-export const isb = (args: ReadonlyArray<string>, options: RunOptions = {}) =>
-  run(["isb", ...args], { ...options, env: { ...sandboxEnv(options.cwd ?? root), ...options.env } })
+export const isb = async (args: ReadonlyArray<string>, options: RunOptions = {}) => {
+  const argv = isbCommand(args, options.cwd ?? root)
+  return argv === undefined ? 0 : run(argv, isbOptions(options))
+}
+
+/** `isb exec`'s stdout, trimmed; throws unless it exits 0. */
+export const isbOutput = (args: ReadonlyArray<string>, options: RunOptions = {}) =>
+  output(isbCommand(args, options.cwd ?? root) ?? ["true"], isbOptions(options))
 
 export const mustIsb = async (args: ReadonlyArray<string>, options: RunOptions = {}) => {
   const code = await isb(args, options)

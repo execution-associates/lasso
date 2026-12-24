@@ -11,12 +11,31 @@
     "packages/chat/*"
   ],
   "type": "module",
+  "packageManager": "bun@1.4.4",
+  "engines": {
+    "node": "26.7.0"
+  },
   "scripts": {
+    "setup": "scripts/setup.sh",
+    "dev": "bun scripts/dev.ts",
+    "build": "scripts/isb.ts up -d && scripts/isb.ts exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun scripts/compile-server.ts dist/throne && bun build packages/server/src/llm-service.ts --target bun --outfile dist/llm-service.js >/dev/null'",
+    "build:share": "scripts/isb.ts exec dev -- bash -c 'cd packages/share && bun run build'",
     "check": "bun infra/verify/verify.ts check",
     "lint": "oxlint",
-    "format": "oxfmt",
+    "format": "scripts/isb.ts up -d && scripts/isb.ts exec dev -- bunx oxfmt",
     "format:check": "oxfmt --check",
-    "test": "bun infra/verify/verify.ts test"
+    "test": "bun infra/verify/verify.ts test",
+    "verify": "bun infra/verify/verify.ts",
+    "layout": "scripts/isb.ts up -d && scripts/isb.ts exec dev -- bash -lc 'cd packages/ui && bun scripts/layout-check.ts'",
+    "desktop:dev": "bun desktop/scripts/dev-mac.ts",
+    "desktop:release": "bun infra/release.ts mac",
+    "mobile:dev": "bun mobile/scripts/dev-ios.ts open",
+    "mobile:test": "bun mobile/scripts/dev-ios.ts test",
+    "mobile:release": "bun infra/release.ts ios",
+    "plan": "bun infra/host.ts plan",
+    "deploy": "bun infra/host.ts deploy",
+    "deploy:yes": "bun infra/host.ts deploy --yes",
+    "deploy:script": "bun infra/deploy.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

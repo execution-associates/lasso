@@ -260,7 +260,7 @@ const live = Layer.effect(
     const [executablePath] = new Bun.Glob(
       "chrome-headless-shell/*/*/chrome-headless-shell",
     ).scanSync({ cwd: join(homedir(), "browsers"), absolute: true })
-    if (!executablePath) throw new Error("Missing sandbox Chrome; run mise run install")
+    if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
     const browser = yield* Effect.acquireRelease(
       Effect.promise(() =>
         puppeteer.launch({

@@ -57,7 +57,7 @@ export const waitFor = async (root: string, build: string): Promise<void> => {
     await Bun.sleep(30_000)
   }
   throw new Error(
-    `${build} is still not processed after 30 minutes; check with: mise run mobile:release -- builds`,
+    `${build} is still not processed after 30 minutes; check with: bun run mobile:release builds`,
   )
 }
 

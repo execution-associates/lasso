@@ -530,8 +530,9 @@ granted to each caller.
   machine (Deploying), each checkout's sandbox (Working on it) and the app
   releases (The desktop app, The iPhone app); and the checks' one job list
   (`verify/jobs.ts`). Everything else that runs a step is TypeScript run with
-  bun from mise; `install.sh` alone is shell, since it is what `curl | sh` runs
-  on a bare machine.
+  bun from a package.json script. The shell scripts are `install.sh`, which
+  `curl | sh` runs on a bare machine, and `scripts/setup.sh` and
+  `scripts/toolchain.sh`, which run before there is a bun.
 - `deploy/host`: throne's systemd units, which the stack renders and installs.
 - `docs/spikes`: measurements behind decisions.
 
@@ -1330,31 +1331,39 @@ Installs, checks, tests and builds run in this directory's isb sandbox
 
 Every checkout has a sandbox of its own, so agents in different worktrees
 never build, test or deploy each other's tree. `infra/src/checkout.ts` names
-it from the checkout's path (`THRONE_SANDBOX`, `throne-<tail>-<hash>`); the mise
-tasks and the tools set that name, and `isb.yaml` refuses to run without it.
+it from the checkout's path (`THRONE_SANDBOX`, `throne-<tail>-<hash>`); the
+package.json scripts and the tools set that name, and `isb.yaml` refuses to run without it.
 A bare isb command is `scripts/isb.ts` in place of `isb`: `scripts/isb.ts ps`,
-`scripts/isb.ts exec dev -- …`. A new checkout needs `mise run install` once:
+`scripts/isb.ts exec dev -- …`. A new checkout needs `bun run setup` once:
 Alchemy's `sandbox` target (`infra/sandbox.ts`, the `Lasso.IsbSandbox`
 resource) makes the sandbox, or reuses the one there, and readies it: its
 packages, the test Postgres, what the layout check needs (this machine's `hc`
 and a headless Chrome) and what the desktop app's checks need (Rust,
-sccache, WebKitGTK). Its state is in the checkout's git directory, and
+sccache, WebKitGTK). Commands run there with the node and bun package.json pins
+(`scripts/toolchain.sh` installs them when missing). Its state is in the checkout's git directory, and
 `bun infra/sandbox.ts destroy` removes the sandbox by its name. The sandboxes of
 checkouts that are gone expire by themselves; `isb prune -l throne.checkout
 --missing-path -y` removes them now.
 
+A claude.ai cloud session (`CLAUDE_CODE_REMOTE=true`) is its own sandbox, with
+no isb: `.claude/settings.json` runs `bun run setup` as it starts, which readies
+the machine itself (herdr-core from releases.herdr.dev), and the same scripts
+run directly on it. `dev`, `plan`, the deploys, the releases and the desktop and
+mobile apps' `dev`, `test` and `release` tasks need titan or minime, and say so
+and stop there.
+
 ```sh
-mise run install
-mise run check      # tsc, oxlint, oxfmt --check
-mise run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
-mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
-mise run build      # the UI, then one binary with the UI inside: dist/throne, and the model gateway's bundle
-mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
-mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
-mise run plan       # what a deploy would change
-mise run deploy     # install what dist/ holds; the host restarts what changed
-mise run deploy:script  # build in the sandbox (checks first unless verified), then deploy
-mise run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
+bun run setup
+bun run check      # tsc, oxlint, oxfmt --check
+bun run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
+bun run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
+bun run build      # the UI, then one binary with the UI inside: dist/throne, and the model gateway's bundle
+bun run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
+bun run dev --server       # the same, plus this checkout's server with hot reload (bun --watch)
+bun run plan       # what a deploy would change
+bun run deploy     # install what dist/ holds; the host restarts what changed
+bun run deploy:script  # build in the sandbox (checks first unless verified), then deploy
+bun run deploy:yes # the same with the plan approved up front, where nobody can answer a prompt
 ```
 
 Prefer a journey in `packages/server/e2e` for new behavior that crosses the UI,
@@ -1367,15 +1376,16 @@ The server's Bun tests discover the browser journeys like any other test.
 They build the UI once and run each journey with
 a private home, Postgres database, herdr-core, Throne process and Chrome profile.
 No model account is needed. The browser sees the same HTTP and WebSocket
-listeners as a normal session. `mise run install` supplies Chrome and copies
+listeners as a normal session. `bun run setup` supplies Chrome and copies
 `hc` into the sandbox; have `hc` on the host's PATH before installing.
 
-`mise run test` (also `bun run test` at the root) is the full suite.
-`mise run verify` adds the static checks. CI and an unstamped deploy call the
-same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). Wrap runs `mise run verify` once for
+`bun run test` is the full suite (`bun test` at the root is bun's own runner,
+not this).
+`bun run verify` adds the static checks. CI and an unstamped deploy call the
+same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). Wrap runs `bun run verify` once for
 the tree it lands. A focused run during development is not a release gate.
 
-`mise run dev` (`scripts/dev.ts`) runs Vite in a sandbox of its own
+`bun run dev` (`scripts/dev.ts`) runs Vite in a sandbox of its own
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
 on the first free loopback port from 5173 and put on the tailnet over HTTPS
 by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
@@ -1457,13 +1467,13 @@ folder). Everything else is the server's page.
   `tauri.no-updater.conf.json`, and makes no update archive.
 
 ```sh
-mise run check                 # includes cargo fmt --check and clippy for desktop/
-mise run test                  # includes cargo test
-mise run desktop:dev           # build a debug app on minime and open it there
-mise run desktop:release -- <version> --no-upload   # a signed, notarized build, kept in desktop/dist
+bun run check                 # includes cargo fmt --check and clippy for desktop/
+bun run test                  # includes cargo test
+bun run desktop:dev           # build a debug app on minime and open it there
+bun run desktop:release <version> --no-upload   # a signed, notarized build, kept in desktop/dist
 ```
 
-The sandbox builds the Linux side for the checks (`mise run install` puts
+The sandbox builds the Linux side for the checks (`bun run setup` puts
 Rust and WebKitGTK in it). Releases:
 
 An app release is made on demand, for a version already tagged; a wrap builds
@@ -1474,7 +1484,7 @@ none. Run both of these:
   their update signatures, plus copies under names without the version for
   the README's links; then the `updater-json` job writes `latest.json` from
   those signatures, once. Windows builds are not code-signed.
-- **macOS**: `mise run desktop:release -- <version>` from titan (Alchemy's
+- **macOS**: `bun run desktop:release <version>` from titan (Alchemy's
   `mac` target, `infra/release.ts`: the `Lasso.MacApp` and
   `Lasso.GitHubRelease` resources) syncs
   `desktop/` and `package.json` to minime
@@ -1545,19 +1555,19 @@ taken), and its home-screen name is Throne.
   build's production.
 - **Version.** `release-ios.ts` sets `MARKETING_VERSION` from `package.json`
   and the build number from the UTC time (`YYYYMMDDHHMM`), on the command line.
-  A release is one TestFlight build per version: `mise run mobile:release`
+  A release is one TestFlight build per version: `bun run mobile:release`
   (Alchemy's `ios` target, `infra/release.ts`, the `Lasso.IosBuild` resource)
   asks App Store Connect first and uploads nothing when it has processed a
   build of that version.
 
 ```sh
-mise run mobile:dev        # a Debug build in minime's simulator, opened there
-mise run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
-THRONE_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real throne (mise run dev serves one)
-mise run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
-mise run mobile:release -- --plan        # what that would do
-mise run mobile:release -- --no-upload   # a signed archive only
-mise run mobile:release -- builds        # recent builds, their state, and which TestFlight groups have the newest
+bun run mobile:dev        # a Debug build in minime's simulator, opened there
+bun run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
+THRONE_TEST_SERVER=<tailnet address> bun run mobile:test   # also opens a real throne (bun run dev serves one)
+bun run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
+bun run mobile:release --plan        # what that would do
+bun run mobile:release --no-upload   # a signed archive only
+bun run mobile:release builds        # recent builds, their state, and which TestFlight groups have the newest
 ```
 
 Capacitor's packages and `cap sync` run on the Mac, which builds: the sync
@@ -1614,22 +1624,22 @@ TestFlight app on the iPhone and Throne from it.
 throne's deployment is the `host` target of the one Alchemy program,
 `infra/alchemy.run.ts` (stage `ALCHEMY_STAGE`, `prod`): the machine throne runs
 on and what is in front of it. Each install's settings live in
-`deploy.env` (git-ignored), beside `mise.toml`, else the host's
+`deploy.env` (git-ignored), beside `package.json`, else the host's
 `~/.config/throne/deploy.env`, which every checkout deploys with: copy
 `deploy.env.example` and fill it in. A secret there is an `op://` reference,
 which the tools resolve with `op run`, so no secret sits in the file.
 
-`infra/deploy.ts` (`mise run deploy:script`; `-- --plan`, `-- --hotfix`) builds throne in the sandbox (the
-typechecks and tests first, unless `mise run verify` passed on this tree: its
+`infra/deploy.ts` (`bun run deploy:script`; `--plan`, `--hotfix`) builds throne in the sandbox (the
+typechecks and tests first, unless `bun run verify` passed on this tree: its
 stamp in the checkout's git directory names that tree), then deploys it with
 `infra/host.ts`, holding the host's deploy lock throughout (a flock on
 `~/.local/state/lasso-deploy.lock`: a second deploy waits for the first, a
 hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
-INSTALLED`; `THRONE_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `mise run plan` shows
-what a deploy would change; `mise run deploy` applies the stack with whatever
+INSTALLED`; `THRONE_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `bun run plan` shows
+what a deploy would change; `bun run deploy` applies the stack with whatever
 `dist/` holds.
 
-`infra/host.ts` (`mise run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
+`infra/host.ts` (`bun run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
 reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
 sandbox can write runs with that power: the checkout is mounted into its
 sandbox, so the stack and the unit templates are taken from git (`git archive

@@ -5,13 +5,13 @@
 // and one a run left half done is finished.
 //
 //   bun infra/release.ts mac [version]              build, sign and notarize on the Mac, attach to
-//                                                   release v<version>, mark it Latest   (mise run desktop:release)
+//                                                   release v<version>, mark it Latest   (bun run desktop:release)
 //   bun infra/release.ts mac [version] --plan       what that would do
 //   bun infra/release.ts mac [version] --no-upload  only the build, into desktop/dist
 //   bun infra/release.ts check-mac [version]        fails unless the release carries the Mac app
 //   bun infra/release.ts mark-latest [version]      marks it Latest once every download is attached
 //   bun infra/release.ts ios                        build, sign, upload to TestFlight and wait for
-//                                                   Apple to process it                   (mise run mobile:release)
+//                                                   Apple to process it                   (bun run mobile:release)
 //   bun infra/release.ts ios --plan | --no-upload   what that would do | a signed archive only
 //   bun infra/release.ts ios builds                 recent builds, their state, and which TestFlight groups have the newest
 //   bun infra/release.ts ios wait <build>           wait until Apple has processed that build
@@ -24,7 +24,7 @@
 // latest.json (gh workflow run release.yml --ref v<version>).
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { fail, main, root } from "./src/checkout.ts"
+import { fail, main, notInCloud, root } from "./src/checkout.ts"
 import { lock } from "./src/lock.ts"
 import { buildMac } from "./src/release/desktop.ts"
 import { checkMac, markLatest } from "./src/release/github.ts"
@@ -50,6 +50,7 @@ const stack = (target: "mac" | "ios", version: string, plan: boolean) => {
 }
 
 main(async () => {
+  notInCloud("release", "ssh to the Mac (minime) and its signing keys")
   const [what, ...rest] = process.argv.slice(2)
   const flags = rest.filter((a) => a.startsWith("--"))
   const words = rest.filter((a) => !a.startsWith("--"))

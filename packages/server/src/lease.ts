@@ -1,7 +1,7 @@
 // Which of several throne processes on one database runs the work that must
 // happen once: the bot supervisor, the admin's agent notifications, the trust
 // dialog's answer (chat's loops hold their own lock, chat_locks). A dev server
-// beside production (`mise run dev -- --server`) shares the database and
+// beside production (`bun run dev --server`) shares the database and
 // herdr-core; without this both would start the same bot or press the same
 // key. A lease in the database, renewed every tick, which another process may
 // take only once it has lapsed, so a process that dies without a word hands
