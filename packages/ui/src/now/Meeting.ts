@@ -2,7 +2,7 @@
 // sentence row) saying when and what, which opens its details: the link to
 // join it, where, and what the invitation says.
 import type { Html } from "@effect/ui/html"
-import type { Meeting } from "@lasso/protocol"
+import type { Meeting } from "@throne/protocol"
 import {
   isSoon,
   linkHost,

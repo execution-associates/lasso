@@ -1,6 +1,6 @@
 import UIKit
 
-/// The one window, and what reaches it from outside: lasso:// links, the
+/// The one window, and what reaches it from outside: throne:// links, the
 /// Home Screen icon's Switch Server quick action and a tapped notification,
 /// at launch or later.
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {

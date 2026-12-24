@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { exampleTheme } from "@lasso/protocol"
+import { exampleTheme } from "@throne/protocol"
 import { builtInThemes, fileTheme, xtermTheme } from "./themes.ts"
 import { chatVars, terminalTextOf } from "./text.ts"
 
 const theme = builtInThemes[0]!
 
 describe("text settings", () => {
-  it("the terminal defaults are today's lasso's; chat stays heavier for a backdrop", () => {
+  it("the terminal defaults are today's throne's; chat stays heavier for a backdrop", () => {
     const painting = JSON.parse(xtermTheme(theme)) as Record<string, unknown>
     // JetBrainsMono Nerd Font at 14px, regular, bold 700, at the built-in theme's line height.
     expect(painting).toMatchObject({ weight: 400, boldWeight: 700, size: 14, lineHeight: 1.3 })
@@ -41,7 +41,7 @@ describe("text settings", () => {
 
 describe("a theme's own terminal text", () => {
   it("sets the terminals as the legacy theme was, and the person's settings still win", () => {
-    // As ~/.config/lasso/themes/execution-associates-legacy.json has it.
+    // As ~/.config/throne/themes/execution-associates-legacy.json has it.
     const legacy = fileTheme({
       ...exampleTheme,
       id: "execution-associates-legacy",

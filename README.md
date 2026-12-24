@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="brand/lasso-wordmark.png" alt="lasso: the Execution Associates EXA monogram beside the word lasso, over a blue-hour coast" width="460">
+<img src="brand/throne-wordmark.png" alt="throne: the Execution Associates EXA monogram beside the word throne, over a blue-hour coast" width="460">
 
 **Run coding agents, bots and terminals on every machine you own.
 See what needs you in one place. Answer it with a tap.**
@@ -10,7 +10,7 @@ See what needs you in one place. Answer it with a tap.**
 </div>
 
 An agent that waited forty minutes on a question you never saw did nothing for
-forty minutes. Lasso is one place for every coding agent, long-lived bot and
+forty minutes. Throne is one place for every coding agent, long-lived bot and
 plain terminal you run, on this machine and any other you reach over SSH.
 
 But it is less an agent manager than a system for managing work. It surfaces
@@ -21,7 +21,7 @@ it.
 
 https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 
-<p align="center"><sub><a href="docs/assets/readme/walkthrough.mp4">Play the video</a> (3 min, narrated, with captions). Every screen in it is a real lasso running real Claude Code sessions in a throwaway sandbox.</sub></p>
+<p align="center"><sub><a href="docs/assets/readme/walkthrough.mp4">Play the video</a> (3 min, narrated, with captions). Every screen in it is a real throne running real Claude Code sessions in a throwaway sandbox.</sub></p>
 
 ## What you get
 
@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   model and thinking effort below the composer. On this machine, switching
   between Chat and Terminal moves unsent text with you when the Claude Code
   mod or Oh My Pi extension supports it. Attachments stay in their original
-  view. If both have different drafts, Lasso keeps both instead of overwriting
+  view. If both have different drafts, Throne keeps both instead of overwriting
   either. Files and changes sit beside the conversation.
 - **Forks keep the context straight.** A bot has one conversation with you.
   To take a topic aside, **Fork** the bot from its chat: a new agent starts
@@ -50,21 +50,21 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   chat stays where you left it.
 - **Bots are teammates, not tasks.** An agent has one job and is done when it
   is merged. A bot stays: a long-lived Claude Code session with its own folder,
-  instructions, chat and scheduled jobs. Lasso keeps it running, and
+  instructions, chat and scheduled jobs. Throne keeps it running, and
   tells you when it stops answering.
 - **Any model.** Open **Model** when starting Claude Code and type to filter.
-  On lasso's machine you can pick a gateway model, including models from your
+  On throne's machine you can pick a gateway model, including models from your
   Codex login, without making a profile. In **Settings › Agents › Profiles**,
   map Opus, Sonnet, Haiku and subagents separately for reuse by agents and bots.
   For an endpoint that needs a token, paste it or a 1Password `op://` reference.
   Gateway sessions use [MCP servers configured in Claude Code](https://code.claude.com/docs/en/mcp),
   not connectors imported from claude.ai.
-- **Agents that run agents.** Lasso is an MCP server: everything the UI does is
+- **Agents that run agents.** Throne is an MCP server: everything the UI does is
   a tool. One agent can start others, hand them work, read what they did and
   report back.
 - **Commands that outlive a session.** Use [schedule_command](docs/development.md#scheduled-commands)
   over MCP to run a shell command once, repeat it, or monitor a stream until
-  you cancel it. Lasso can wake an agent when there’s an update.
+  you cancel it. Throne can wake an agent when there’s an update.
 - **Run it by voice.** Add that same MCP server to claude.ai as a connector and
   talk to Claude on your phone: ask what your agents are doing, tell one what
   to do next.
@@ -74,7 +74,7 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   `read_terminal` for the screen and up to 400 lines of history, `send_terminal`
   for text plus Enter, or `send_terminal_keys` in plain terminals for keys like `["up", "enter"]`
   or `["ctrl+c"]`. `close_terminal` ends a plain terminal and its children.
-- **Your phone is a full client.** The same lasso at a phone's width, with a
+- **Your phone is a full client.** The same throne at a phone's width, with a
   push notification the moment something lands in the Inbox.
 
 <table>
@@ -114,65 +114,65 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
       <b>Terminals</b>: the shells your agents work beside
     </td>
     <td width="50%" valign="top">
-      <a href="docs/assets/readme/lead.jpg"><img src="docs/assets/readme/lead.jpg" alt="An agent's chat: asked to lead an investigation, it started two more agents through lasso's tools, which appear in the agent list, and reports on what each did"></a><br>
+      <a href="docs/assets/readme/lead.jpg"><img src="docs/assets/readme/lead.jpg" alt="An agent's chat: asked to lead an investigation, it started two more agents through throne's tools, which appear in the agent list, and reports on what each did"></a><br>
       <b>Agents that run agents</b>: one leads, two do the work
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <a href="docs/assets/readme/phone.jpg"><img src="docs/assets/readme/phone.jpg" alt="Lasso on a phone: the Now page with a bot's question, and that bot's chat with its ask" width="560"></a><br>
+  <a href="docs/assets/readme/phone.jpg"><img src="docs/assets/readme/phone.jpg" alt="Throne on a phone: the Now page with a bot's question, and that bot's chat with its ask" width="560"></a><br>
   <sub><b>On a phone</b>: the same Inbox, the same answers.</sub>
 </p>
 
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/execution-associates/lasso/main/install.sh | sh
-export LASSO_DATABASE_URL=postgresql://lasso@127.0.0.1:5432/lasso   # your Postgres
-lasso                        # then open http://127.0.0.1:8290
+curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/install.sh | sh
+export THRONE_DATABASE_URL=postgresql://throne@127.0.0.1:5432/throne   # your Postgres
+throne                        # then open http://127.0.0.1:8290
 ```
 
-Lasso keeps its state in a Postgres server (16 or later) that you give it in
-`LASSO_DATABASE_URL`; put the password in `~/.pgpass` (mode 600) rather than in
+Throne keeps its state in a Postgres server (16 or later) that you give it in
+`THRONE_DATABASE_URL`; put the password in `~/.pgpass` (mode 600) rather than in
 the URL. It makes its own tables on first start.
 
 It installs the newest release for Linux (x64, arm64) or macOS (Apple
-silicon): `lasso`, one program, and the Claude Code mod in
-`~/.local/share/lasso`, with `lasso`, `lasso-ask` and `lasso-ask-wait` linked
-into `~/.local/bin` (an agent's `lasso ask` and `lasso ask wait`, by the names
-agents know them by). `lasso --version` says which release runs.
+silicon): `throne`, one program, and the Claude Code mod in
+`~/.local/share/throne`, with `throne`, `throne-ask` and `throne-ask-wait` linked
+into `~/.local/bin` (an agent's `throne ask` and `throne ask wait`, by the names
+agents know them by). `throne --version` says which release runs.
 
-Lasso needs [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) on the
+Throne needs [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) on the
 same machine: it is what keeps every terminal alive and reports what each agent
 is doing. Agents are your own Claude Code, on your own login.
 
-Lasso listens on loopback only, and that listener trusts whoever reaches it.
+Throne listens on loopback only, and that listener trusts whoever reaches it.
 To run it as a service, see [Deploying](docs/development.md#deploying).
-For streaming Claude Code replies, run `lasso tap` beside it ([below](#streaming-chat-the-tap)).
+For streaming Claude Code replies, run `throne tap` beside it ([below](#streaming-chat-the-tap)).
 
 Oh My Pi agents started or resumed on the same machine stream directly into
-Chat, without the tap. Lasso loads an extension for that run only. Chat shows
+Chat, without the tap. Throne loads an extension for that run only. Chat shows
 the model, thinking effort and how full the context is under its composer.
 When omp asks a question, answer in the Inbox or the terminal, whichever is
 handy. Forms the Inbox can't represent stay in the terminal.
 
 ### The desktop app
 
-Lasso is also a desktop app for macOS, Windows and Linux: a window on your
-lasso that stays in the tray when closed, shows the Inbox as native
-notifications, opens `lasso://` links and updates itself. It needs a lasso
+Throne is also a desktop app for macOS, Windows and Linux: a window on your
+throne that stays in the tray when closed, shows the Inbox as native
+notifications, opens `throne://` links and updates itself. It needs a throne
 running somewhere it can reach (its Cloudflare Access address, or one on this
 machine or your tailnet); it asks which on first launch.
 
-- macOS (Apple silicon and Intel, signed and notarized): [Lasso.dmg](https://github.com/execution-associates/lasso/releases/latest/download/Lasso.dmg)
-- Windows: [Lasso-windows-x64-setup.exe](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
-- Linux: [AppImage](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/lasso/releases/latest/download/Lasso-linux-amd64.deb)
+- macOS (Apple silicon and Intel, signed and notarized): [Throne.dmg](https://github.com/execution-associates/throne/releases/latest/download/Throne.dmg)
+- Windows: [Throne-windows-x64-setup.exe](https://github.com/execution-associates/throne/releases/latest/download/Throne-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
+- Linux: [AppImage](https://github.com/execution-associates/throne/releases/latest/download/Throne-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/throne/releases/latest/download/Throne-linux-amd64.deb)
 
 ### The iPhone app
 
-Lasso for iPhone (`mobile/`) is the same window on your lasso, built for
-TestFlight: it asks which lasso to open on first launch and opens it from then
+Throne for iPhone (`mobile/`) is the same window on your throne, built for
+TestFlight: it asks which throne to open on first launch and opens it from then
 on, and its icon's Switch Server quick action picks another. It notifies
 through Apple's push service, as the server's Web Push does, and a tap opens
 what needs you. Building and signing it: [The iPhone app](docs/development.md#the-iphone-app).
@@ -180,28 +180,28 @@ what needs you. Building and signing it: [The iPhone app](docs/development.md#th
 ### Streaming Chat: the tap
 
 Claude Code writes a reply to its transcript only once the reply is whole, so
-on its own a Chat shows each answer when it is finished. `lasso tap` lets the
+on its own a Chat shows each answer when it is finished. `throne tap` lets the
 Chat show it as it is written. It is the same binary, run as its own process
-(`lasso-tap.service` when lasso runs as a service).
+(`throne-tap.service` when throne runs as a service).
 
-- **What it is:** a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`). A Claude
-  Code agent or bot lasso starts or resumes on this machine while the tap runs
+- **What it is:** a proxy on `127.0.0.1:8380` (`THRONE_TAP_PORT`). A Claude
+  Code agent or bot throne starts or resumes on this machine while the tap runs
   gets `HTTPS_PROXY` pointed at it, so its traffic goes through the tap.
 - **What it reads:** `api.anthropic.com`, and the hosts you send a secret to
   (below). For each it presents a certificate from an
-  authority of lasso's own, which may sign for that one name and no other. They
-  are kept in `~/.lasso/state/tap`, and only the agents and bots lasso starts
+  authority of throne's own, which may sign for that one name and no other. They
+  are kept in `~/.throne/state/tap`, and only the agents and bots throne starts
   are told to trust them (`NODE_EXTRA_CA_CERTS`). Every other host is passed
   through encrypted and unread.
 - **Secrets:** in Settings › Connections › Secrets, each secret is a name, a note and a
-  value (or an `op://` reference). A command gets one with `lasso secret exec
+  value (or an `op://` reference). A command gets one with `throne secret exec
   NAME -- command`, a job by naming it. Give one a host and a header and the
   tap adds it to every request an agent or bot sends to that host, so they
   call the API without holding the key; a session started before the host was
   added needs a restart to trust it. Every value is masked as `⟨secret NAME⟩`
   in what a session sends its model, wherever it shows up; an agent can reveal
   one (`read_secret`) or unmask it in its own session (`unmask_secret`).
-  Secrets change only from this machine's own lasso.
+  Secrets change only from this machine's own throne.
   [docs/development.md](docs/development.md#secrets) says which clients the
   tap covers and its limits.
 - **What it keeps:** the streamed reply of each session's main thread, plus
@@ -209,35 +209,35 @@ Chat show it as it is written. It is the same binary, run as its own process
   Chat shows under its composer. Nothing else of a request is kept.
 - **What it leaves alone:** Claude Code still talks to Anthropic's own
   address, so Remote Control and your login work as before.
-- **Turning it off:** stop the tap, or set `LASSO_TAP=0` in lasso's
+- **Turning it off:** stop the tap, or set `THRONE_TAP=0` in throne's
   environment. Agents and bots started then go out directly. One already
   running picks up the change when it is next started or resumed.
 
 Because every process an agent runs (its shell commands, its MCP servers)
-goes out through the tap, restarting or redeploying lasso never touches it.
+goes out through the tap, restarting or redeploying throne never touches it.
 
 ### Reaching it from anywhere
 
-Lasso runs agents as you, with a terminal and your files, so never give it a
+Throne runs agents as you, with a terminal and your files, so never give it a
 public port or point a tunnel at the local listener. The recommended way to
 reach it from a phone or another computer is a Cloudflare Tunnel with
-Cloudflare Access (Zero Trust) in front. Lasso has a second listener for
+Cloudflare Access (Zero Trust) in front. Throne has a second listener for
 exactly this: it checks the Access assertion on every request itself, so a
 request that did not come through your Access application is refused even if
 it reaches the port.
 
 1. In Cloudflare Zero Trust, create a tunnel and run `cloudflared` on the
-   machine lasso is on.
+   machine throne is on.
 2. On that machine, open `http://127.0.0.1:8290` and go to Settings › Server.
    Under **Admins**, set your email addresses (only they are admitted), and
-   under **Remote access**, the **Public host name** (`lasso.example.com`).
+   under **Remote access**, the **Public host name** (`throne.example.com`).
    Save each.
-3. Let lasso set up Access, or do it by hand:
+3. Let throne set up Access, or do it by hand:
    - **With a Cloudflare API token:** make an account token with Access: Apps
      and Policies Edit, put it and your account id in **Cloudflare API token**
      and **Cloudflare account** under Settings › Connections › Cloudflare,
      save, and press **Set up with Cloudflare** under Remote access.
-     Lasso finds the self-hosted Access application at your host name, or
+     Throne finds the self-hosted Access application at your host name, or
      makes one whose one policy admits the admins (and keeps it in step when
      they change). It then fills in the team, the application's audience and
      the listener's port (`8096`). An application you made yourself is
@@ -255,8 +255,8 @@ it reaches the port.
 4. Point the tunnel's public hostname at `http://127.0.0.1:8096` (your port),
    the Access listener, not at 8290.
 
-Open `https://lasso.example.com`, sign in through Access, and it is the same
-lasso. `GET /healthz` is the one path lasso answers without an assertion, so an
+Open `https://throne.example.com`, sign in through Access, and it is the same
+throne. `GET /healthz` is the one path throne answers without an assertion, so an
 uptime monitor can use it once the Access application lets that path through.
 [Settings](docs/development.md#settings) lists every variable, and
 [Deploying](docs/development.md#deploying) describes `mise run deploy`, which
@@ -266,18 +266,18 @@ tunnel's ingress stays yours to set).
 ## How it fits together
 
 - **herdr-core** owns the terminals and each agent's status (working, idle,
-  blocked). Lasso never guesses status from a screen.
-- **lasso** is one binary: a server with the web UI inside it. It adds the
+  blocked). Throne never guesses status from a screen.
+- **throne** is one binary: a server with the web UI inside it. It adds the
   Inbox, worktrees, bots, chat, jobs, notifications and the MCP tools.
-- **The lasso mod** is a Claude Code plugin. It turns Claude Code's questions
+- **The throne mod** is a Claude Code plugin. It turns Claude Code's questions
   and permission prompts into Inbox asks, and gives an agent `ask_user` to put
-  its own questions to you. Lasso supplies the bundled mod when it starts,
+  its own questions to you. Throne supplies the bundled mod when it starts,
   forks or resumes a Claude Code agent or starts or restarts a bot. If you
-  have the `lasso` plugin enabled, Claude Code uses your copy. Disable it to
-  use the bundled version. On another machine, lasso needs Python 3 to check
+  have the `throne` plugin enabled, Claude Code uses your copy. Disable it to
+  use the bundled version. On another machine, throne needs Python 3 to check
   for the plugin and copy the mod. Sessions can start if that step fails.
 - **Bots** are Claude Code sessions with one instructions file, `CLAUDE.md`.
-  Lasso types each chat message into the bot's terminal, and the bot answers
+  Throne types each chat message into the bot's terminal, and the bot answers
   with its chat's tools.
 
 [docs/development.md](docs/development.md) has the repository's layout, how to

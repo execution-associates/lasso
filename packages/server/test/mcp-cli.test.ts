@@ -1,6 +1,6 @@
-// `lasso mcp`'s reading of a tool's schema into flags, and of flags into a
+// `throne mcp`'s reading of a tool's schema into flags, and of flags into a
 // call's arguments: the parsing boundary the agent journey's calls do not
-// reach (e2e/agent.ts lists and calls this lasso's own tools through it).
+// reach (e2e/agent.ts lists and calls this throne's own tools through it).
 import { expect, test } from "bun:test"
 import { aliases, callArguments, parameters, type Tool } from "../src/mcp-cli.ts"
 

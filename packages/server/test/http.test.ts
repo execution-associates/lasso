@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { scratchDb } from "@lasso/chat-server/pg"
+import { scratchDb } from "@throne/chat-server/pg"
 import { migrateAll } from "../src/store.ts"
 import { actionRoutes, httpHandler, route } from "../src/http.ts"
 import { serverSettingActions } from "../src/api-server-settings.ts"
@@ -51,7 +51,7 @@ test("Access cannot change admission through direct or normalized action routes"
     const url = new URL(`/api/${path}`, "http://localhost")
     const request = new Request(url, {
       method: "PUT",
-      body: JSON.stringify({ settings: { LASSO_ACCESS_TEAM: "other" } }),
+      body: JSON.stringify({ settings: { THRONE_ACCESS_TEAM: "other" } }),
     })
     const response = await handle({
       url,
@@ -91,17 +91,17 @@ test("parallel requests keep their admitted identity and decode path parameters 
 
 test("without a core, real listeners still isolate bots and serve JSON, streams and uploads", async () => {
   const { db, address } = await scratchDb(migrateAll)
-  const home = await mkdtemp(join(tmpdir(), "lasso-http-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-http-"))
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts")], {
     env: {
       HOME: home,
       PATH: process.env.PATH,
-      LASSO_DATABASE_URL: address,
-      LASSO_RUNNER: "0",
-      LASSO_PORT: "0",
-      LASSO_LISTEN_BOTS: "127.0.0.1:0",
-      LASSO_STATE_DIR: home,
-      LASSO_HC_SOCKET: join(home, "absent.sock"),
+      THRONE_DATABASE_URL: address,
+      THRONE_RUNNER: "0",
+      THRONE_PORT: "0",
+      THRONE_LISTEN_BOTS: "127.0.0.1:0",
+      THRONE_STATE_DIR: home,
+      THRONE_HC_SOCKET: join(home, "absent.sock"),
     },
     stdout: "pipe",
     stderr: "inherit",
@@ -115,7 +115,7 @@ test("without a core, real listeners still isolate bots and serve JSON, streams 
       log += value
     }
     reader.releaseLock()
-    const local = /lasso listening on (http:\/\/\S+)/.exec(log)![1]!
+    const local = /throne listening on (http:\/\/\S+)/.exec(log)![1]!
     const bots = /listening for bots on (http:\/\/\S+)/.exec(log)![1]!
     for (const path of [
       "/api/fleet",
@@ -142,7 +142,7 @@ test("without a core, real listeners still isolate bots and serve JSON, streams 
     expect((await fetch(local + "/mcp")).headers.get("allow")).toBe("POST")
     expect(
       await (await fetch(local + "/api/chat-queue/mine/take", { method: "POST" })).json(),
-    ).toEqual({ error: "x-lasso-terminal is required" })
+    ).toEqual({ error: "x-throne-terminal is required" })
     const stream = await fetch(local + "/api/fleet", { headers: { accept: "text/event-stream" } })
     expect(stream.headers.get("content-type")).toBe("text/event-stream")
     const body = stream.body!.getReader()

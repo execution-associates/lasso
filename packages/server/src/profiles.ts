@@ -1,9 +1,9 @@
-// Model profiles: a named set of environment variables lasso gives an agent or
+// Model profiles: a named set of environment variables throne gives an agent or
 // bot it starts, for the rare session that should not run on the person's own
 // Claude Code subscription. There is no default profile. A one-off gateway
 // model uses the same environment without saving a profile.
 //
-// A profile's endpoint is lasso's own model gateway (`baseUrl` "lasso", which
+// A profile's endpoint is throne's own model gateway (`baseUrl` "throne", which
 // serves `<provider>/<model>` ids), Claude Code's own (`baseUrl` "", to remap
 // models on the subscription), or any Anthropic-compatible URL.
 //
@@ -11,11 +11,12 @@
 // straight in. A value is kept in the database's `secrets` table under a name of
 // its own, never in the profiles' kv entry and never in an API answer: the
 // profile only says one is there (`authTokenSet`).
-import { type Db, isConflict } from "@lasso/chat-server/pg"
-import type { Profile } from "@lasso/protocol"
+import { type Db, isConflict } from "@throne/chat-server/pg"
+import type { Profile } from "@throne/protocol"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { findModel, listProviders } from "./llm/providers.ts"
 import { readSecret, writeSecret } from "./secrets.ts"
+import { FORMER_NAME } from "@throne/protocol"
 
 export class ProfileError extends Error {}
 
@@ -24,8 +25,8 @@ const nameRule = /^[A-Za-z0-9._-]{1,64}$/
 const modelRule = /^[^\s"\\]{1,200}$/
 const envRule = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 
-/** The endpoint value that means lasso's own model gateway. */
-export const gatewayEndpoint = "lasso"
+/** The endpoint value that means throne's own model gateway. */
+export const gatewayEndpoint = "throne"
 
 /** The name a profile's directly typed auth token is kept under (secrets.ts). */
 export const profileTokenSecret = (name: string): string => `profile.${name}.auth-token`
@@ -55,7 +56,7 @@ export function validateProfile(input: unknown): Profile {
   const baseUrl = body.baseUrl === undefined ? gatewayEndpoint : text(body.baseUrl)
   if (baseUrl !== gatewayEndpoint && baseUrl !== "" && !/^https?:\/\/[^/\s]+/.test(baseUrl)) {
     throw new ProfileError(
-      'the endpoint is "lasso" (lasso\'s model gateway), "" (Claude Code\'s own), or an http(s) URL',
+      'the endpoint is "throne" (throne\'s model gateway), "" (Claude Code\'s own), or an http(s) URL',
     )
   }
   const models = Object.fromEntries(
@@ -69,7 +70,7 @@ export function validateProfile(input: unknown): Profile {
   ) as Record<(typeof modelFields)[number], string>
   if (baseUrl === gatewayEndpoint && models.model === "") {
     throw new ProfileError(
-      "a profile on lasso's model gateway names its model: the gateway serves <provider>/<model> ids only",
+      "a profile on throne's model gateway names its model: the gateway serves <provider>/<model> ids only",
     )
   }
   const authToken = text(body.authToken)
@@ -119,7 +120,9 @@ export class Profiles {
     )
     return parsed.flatMap((one) => {
       try {
-        const profile = validateProfile(one)
+        const profile = validateProfile(
+          one?.baseUrl === FORMER_NAME ? { ...one, baseUrl: gatewayEndpoint } : one,
+        )
         return profile.authToken === "" && stored.has(profileTokenSecret(profile.name))
           ? [{ ...profile, authTokenSet: true }]
           : [profile]
@@ -195,16 +198,20 @@ export class Profiles {
       "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       key,
       JSON.stringify(
-        profiles.map((profile) =>
-          profile.authTokenSet ? { ...profile, authTokenSet: undefined } : profile,
-        ),
+        profiles.map((one) => {
+          const profile = { ...one, authTokenSet: undefined }
+          // Kept in the word an earlier release reads: it drops a profile whose endpoint it does not know.
+          return profile.baseUrl === gatewayEndpoint
+            ? { ...profile, baseUrl: FORMER_NAME }
+            : profile
+        }),
       ),
     )
   }
 }
 
 export interface ProfileEnvOptions {
-  /** Lasso's model gateway as this session reaches it, `http://127.0.0.1:<port>/llm`; undefined where it cannot. */
+  /** Throne's model gateway as this session reaches it, `http://127.0.0.1:<port>/llm`; undefined where it cannot. */
   readonly gateway: string | undefined
   /** Reads the auth token's reference. */
   readonly resolve: (reference: string) => Promise<string>
@@ -213,7 +220,7 @@ export interface ProfileEnvOptions {
 }
 
 /**
- * The environment a session on this profile starts with. On lasso's gateway
+ * The environment a session on this profile starts with. On throne's gateway
  * every model slot left empty takes the profile's model (the gateway serves
  * no Claude id), and the session sends the gateway a placeholder token rather
  * than the person's Claude login.
@@ -227,7 +234,7 @@ export async function profileEnv(
   if (onGateway) {
     if (options.gateway === undefined) {
       throw new ProfileError(
-        `${profile.name} is on lasso's model gateway, which this machine cannot reach; give the profile an endpoint it does`,
+        `${profile.name} is on throne's model gateway, which this machine cannot reach; give the profile an endpoint it does`,
       )
     }
     env.ANTHROPIC_BASE_URL = options.gateway
@@ -260,7 +267,7 @@ export async function profileEnv(
   } else if (profile.authTokenSet === true) {
     if (options.db === undefined) {
       throw new ProfileError(
-        `${profile.name}'s auth token is kept in lasso, which this environment cannot read; give the profile a reference instead`,
+        `${profile.name}'s auth token is kept in throne, which this environment cannot read; give the profile a reference instead`,
       )
     }
     const token = await readSecret(options.db, profileTokenSecret(profile.name))
@@ -268,7 +275,7 @@ export async function profileEnv(
       throw new ProfileError(`${profile.name}'s stored auth token is gone; set it again`)
     }
     env.ANTHROPIC_AUTH_TOKEN = token
-  } else if (onGateway) env.ANTHROPIC_AUTH_TOKEN = "lasso-gateway"
+  } else if (onGateway) env.ANTHROPIC_AUTH_TOKEN = "throne-gateway"
   return { ...env, ...profile.env }
 }
 

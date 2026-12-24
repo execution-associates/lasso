@@ -62,14 +62,14 @@ export function checkoutName(prompt: string, random = Math.random): string {
 }
 
 /**
- * A branch or commit lasso passes to git: letters, digits and `._/-`, never
+ * A branch or commit throne passes to git: letters, digits and `._/-`, never
  * an option and never `..`. Narrower than git's rules on purpose.
  */
 export const branchName = (name: string): boolean =>
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(name) && !name.includes("..") && !name.endsWith(".lock")
 
 export const checkoutsRoot = (): string =>
-  process.env.LASSO_CHECKOUTS_DIR ?? join(homedir(), ".lasso", "checkouts")
+  process.env.THRONE_CHECKOUTS_DIR ?? join(homedir(), ".throne", "checkouts")
 
 /**
  * Makes a checkout of `repo` for an agent. `none` runs the agent in the
@@ -85,7 +85,7 @@ export async function createCheckout(
   base?: string,
 ): Promise<Checkout> {
   if (kind === "none") return { kind, path: repo, repo, branch: null }
-  if (!branchName(name)) throw new CheckoutError(`${name} is not a branch name lasso makes`)
+  if (!branchName(name)) throw new CheckoutError(`${name} is not a branch name throne makes`)
   if (base !== undefined && !branchName(base))
     throw new CheckoutError(`${base} is not a commit to start from`)
 
@@ -149,7 +149,7 @@ export async function checkoutState(path: string, run: Run = spawn): Promise<Che
 }
 
 /**
- * Removes a worktree lasso made, and its branch when the main line has all of it.
+ * Removes a worktree throne made, and its branch when the main line has all of it.
  * `force`: the folder goes even with uncommitted changes or commits the main line
  * lacks (lost, the changes; the commits stay on its branch, which then is kept).
  */
@@ -251,7 +251,7 @@ async function moveRef(repo: string, branch: string, upstream: string, run: Run)
       "git",
       "update-ref",
       "-m",
-      `lasso: fast-forward to ${upstream}`,
+      `throne: fast-forward to ${upstream}`,
       `refs/heads/${branch}`,
       to,
       from,

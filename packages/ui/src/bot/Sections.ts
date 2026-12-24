@@ -119,7 +119,7 @@ export const FixAccess = Command.make(
 
 /**
  * Who may use the bot. The admin is implicit; an invited person reaches
- * only this bot's chat, behind its own Access app, which lasso keeps in step
+ * only this bot's chat, behind its own Access app, which throne keeps in step
  * with this list.
  */
 export const BotPeople = Html.component({
@@ -348,7 +348,7 @@ const namesOf = (server: BotMcpServer): string =>
 
 /**
  * The bot's own MCP servers, as its `.mcp.json` has them. The bot edits that
- * file itself; the servers lasso wrote when it connected the bot are marked.
+ * file itself; the servers throne wrote when it connected the bot are marked.
  */
 export const BotMcp = Html.component({
   name: "BotMcp",
@@ -413,7 +413,7 @@ export const BotMcp = Html.component({
                             .children(namesOf(server)),
                         h.span
                           .class("text-12 text-muted")
-                          .children(server.managed ? "written by lasso" : "the bot's own"),
+                          .children(server.managed ? "written by throne" : "the bot's own"),
                       ),
                   ),
               ),

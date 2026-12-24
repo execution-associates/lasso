@@ -5,14 +5,14 @@ import { homedir } from "node:os"
 import { globSync } from "node:fs"
 import puppeteer from "puppeteer-core"
 import { local, email, until } from "./local.mjs"
-test("Chrome signs in, loads an opaque module, persists localStorage and emits to lasso", async (t) => {
+test("Chrome signs in, loads an opaque module, persists localStorage and emits to throne", async (t) => {
   const x = await local(t),
     { base } = await x.setup("board")
   const folder = {
     "index.html":
       '<!doctype html><button>Save</button><script type="module" src="app.js"></script>',
-    "other.html": `<!doctype html><script>lasso.emit("pick",{label:"sub"})</script>`,
-    "app.js": `const b=document.querySelector('button');b.textContent=localStorage.getItem('answer')||'Save';b.onclick=async()=>{localStorage.setItem('answer','saved');const label=await lasso.state.get('ls:answer',{scope:'mine'});lasso.emit('pick',{label})}`,
+    "other.html": `<!doctype html><script>throne.emit("pick",{label:"sub"})</script>`,
+    "app.js": `const b=document.querySelector('button');b.textContent=localStorage.getItem('answer')||'Save';b.onclick=async()=>{localStorage.setItem('answer','saved');const label=await throne.state.get('ls:answer',{scope:'mine'});throne.emit('pick',{label})}`,
   }
   await x.publish("board", folder)
   const link = await x.link("board")
@@ -52,20 +52,20 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
     const frame = await frameWith("Save")
     assert.deepEqual(
       await frame.evaluate(
-        () => new Promise((resolve) => lasso.on("hello", ({ viewer }) => resolve(viewer))),
+        () => new Promise((resolve) => throne.on("hello", ({ viewer }) => resolve(viewer))),
       ),
       { role: "guest", name: email },
     )
     assert.equal(await frame.evaluate(() => self.origin), "null")
     await page.evaluate(() =>
       window.postMessage(
-        { lasso: 1, type: "event", name: "pick", data: { label: "wrong frame" } },
+        { throne: 1, type: "event", name: "pick", data: { label: "wrong frame" } },
         "*",
       ),
     )
     await frame.evaluate(() =>
       parent.postMessage(
-        { lasso: 2, type: "event", name: "pick", data: { label: "wrong version" } },
+        { throne: 2, type: "event", name: "pick", data: { label: "wrong version" } },
         "*",
       ),
     )
@@ -95,15 +95,15 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
       window.previous = window.testSocket
     })
     await frame.evaluate(() =>
-      lasso.state.on((change) => {
+      throne.state.on((change) => {
         if (change.load && change.scope === "shared") window.resynced = true
       }),
     )
     await x.fetch(base, { headers: { "test-drop": "1" } })
     await page.waitForFunction(() => window.previous.readyState === 3)
     await frame.evaluate(() => {
-      window.gap = lasso.emit("pick", { label: "gap" })
-      window.write = lasso.state.set("gap", 123)
+      window.gap = throne.emit("pick", { label: "gap" })
+      window.write = throne.state.set("gap", 123)
     })
     assert.equal((await link.next("event")).data.label, "gap")
     await frame.waitForFunction(() => window.resynced)
@@ -112,9 +112,9 @@ test("Chrome signs in, loads an opaque module, persists localStorage and emits t
       await frame.evaluate(() =>
         Promise.all([
           window.gap,
-          lasso.emit("unknown"),
-          lasso.emit("pick", "x".repeat(8192)),
-          lasso.emit(
+          throne.emit("unknown"),
+          throne.emit("pick", "x".repeat(8192)),
+          throne.emit(
             "pick",
             Array.from({ length: 60 }).reduce((v) => [v], 0),
           ),

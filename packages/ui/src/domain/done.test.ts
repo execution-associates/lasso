@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { Parked } from "@lasso/protocol"
+import type { Parked } from "@throne/protocol"
 import { ask, at, epoch } from "./chat.fixtures.ts"
 import { doneItems, doneKey, recentMs, shownDone } from "./done.ts"
 

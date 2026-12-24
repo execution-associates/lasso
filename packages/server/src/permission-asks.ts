@@ -1,7 +1,7 @@
-// Every permission prompt an agent in one of lasso's terminals shows is an ask
+// Every permission prompt an agent in one of throne's terminals shows is an ask
 // in the Inbox, filed here from herdr-core's status, so it reaches the person
 // whichever harness the agent runs, on whichever machine, with or without the
-// mod, and also when the prompt came up while lasso was down.
+// mod, and also when the prompt came up while throne was down.
 //
 // - Filed once the dialog has been read off its screen (fleet.describe), so the
 //   ask says what would be allowed. One ask a dialog: its key is the status's
@@ -10,15 +10,15 @@
 //   again, however its ask was settled. The same words under a status a few
 //   seconds apart are the same dialog: herdr-core's time for a status can move
 //   by milliseconds across a restart.
-// - Answered in lasso, its keys are pressed in the terminal (Yes once, or No),
+// - Answered in throne, its keys are pressed in the terminal (Yes once, or No),
 //   only while that very dialog is still on screen, by the process that holds
 //   the runner lease, once: a press is recorded as the ask's delivery, and a
 //   press that cannot be made is recorded as the answer's failure.
 // - Answered in the terminal (it is no longer blocked on that dialog), the ask
 //   is withdrawn. A terminal still blocked on a dialog not yet read again
-//   (lasso just started) keeps its ask.
+//   (throne just started) keeps its ask.
 // - A plan's approval ("Would you like to proceed?") is the mod's own ask
-//   (register.ts, ExitPlanMode), and the folder trust dialog lasso answers or
+//   (register.ts, ExitPlanMode), and the folder trust dialog throne answers or
 //   shows as it is: neither is filed here.
 // - The Inbox's rule for whose dialogs it shows holds: a bot's permissions are
 //   its chat's, and a split or a background command is its parent's.
@@ -32,7 +32,7 @@ import {
   workingFor,
   type PermissionDialog,
   type Terminal,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import type { AgentAsks, AgentAskView } from "./agent-asks.ts"
 import { answerPermission, permissionDialog, type DialogDeps } from "./dialogs.ts"
 import { pageOf, titleOf } from "./push.ts"
@@ -117,7 +117,7 @@ export function promptKey(terminal: Terminal, dialog: PermissionDialog): string 
 
 /**
  * How far apart herdr-core may report one status's time: it was seen to give
- * the same status 2 ms apart before and after lasso restarted.
+ * the same status 2 ms apart before and after throne restarted.
  */
 const SAME_STATUS_MS = 5000
 
@@ -161,7 +161,7 @@ export function permissionAsk(terminal: Terminal, dialog: PermissionDialog, key:
   }
 }
 
-/** An answer from lasso still to press: allow or deny, its label not yet replaced by a failure. */
+/** An answer from throne still to press: allow or deny, its label not yet replaced by a failure. */
 const toPress = (ask: Keyed): "allow" | "deny" | undefined => {
   if (ask.state !== "answered" || ask.delivered) return undefined
   const choice = ask.answer?.choice
@@ -170,7 +170,7 @@ const toPress = (ask: Keyed): "allow" | "deny" | undefined => {
 }
 
 // A running omp may predate the review hook, or have opened its review
-// while lasso was restarting. Never guess approval keys from a TUI screen.
+// while throne was restarting. Never guess approval keys from a TUI screen.
 function planKey(terminal: Terminal): string | undefined {
   if (
     !isOmpAgent(terminal) ||
@@ -191,7 +191,7 @@ export class PermissionAsks {
 
   /**
    * One pass: files an ask for each new prompt, withdraws those whose prompt
-   * is gone, and presses each answer from lasso not pressed yet.
+   * is gone, and presses each answer from throne not pressed yet.
    */
   async pass(): Promise<void> {
     if (this.running || this.deps.active?.() === false) return
@@ -280,7 +280,7 @@ export class PermissionAsks {
     }
   }
 
-  /** An ask changed: one of these answered in lasso is pressed at once, not at the next pass. */
+  /** An ask changed: one of these answered in throne is pressed at once, not at the next pass. */
   async settled(ask: AgentAskView): Promise<void> {
     if (ask.state !== "answered" || ask.agent.source !== "hook") return
     if (this.deps.active?.() === false) return
@@ -330,7 +330,7 @@ export class PermissionAsks {
       try {
         await answerPermission(keys, choice === "allow")
       } catch (error) {
-        return await failed(`lasso could not press it: ${String(error)}`)
+        return await failed(`throne could not press it: ${String(error)}`)
       }
       // Pressed: its delivery, so no pass presses it again.
       await this.deps.asks.delivered(ask.id, "self").catch(() => undefined)

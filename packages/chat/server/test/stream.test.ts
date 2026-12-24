@@ -66,7 +66,7 @@ describe("GET /v1/stream", () => {
     w = await world(h)
     const s = await openStream(h.url, w.annToken)
     await s.next()
-    // Lasso's own asks reach the stream this way, with no bot behind them.
+    // Throne's own asks reach the stream this way, with no bot behind them.
     await h.store.emit(w.ann.id, "", "ask", { ask: { id: "a1" } })
     const e = await s.next(1000)
     expect(e.event).toBe("ask")

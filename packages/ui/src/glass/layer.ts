@@ -5,7 +5,7 @@
 // tints and bends the page behind it, as the library's card does. The engine
 // and the page's picture (vendor/) are the library's own files, unchanged.
 //
-// The host keeps lasso's look until the first frame is drawn; then it carries
+// The host keeps throne's look until the first frame is drawn; then it carries
 // `data-glass-ready` and app.css drops its fill. Without WebGL2 nothing here
 // runs and the look stays.
 import { drawAround, drawDom } from "./vendor/dom-snapshot.ts"

@@ -1,5 +1,5 @@
 // The canvas: draws whatever an agent describes in <pane>/spec.json, and redraws when the file
-// changes. It only shows: anything an agent needs from the person goes through lasso's ask_user.
+// changes. It only shows: anything an agent needs from the person goes through throne's ask_user.
 import { readFileSync } from "node:fs"
 import {
   createChart,

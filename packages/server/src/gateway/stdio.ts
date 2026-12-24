@@ -1,4 +1,4 @@
-import type { GatewayServer } from "@lasso/protocol"
+import type { GatewayServer } from "@throne/protocol"
 import { discovery, eventError, eventParams, type EventFrame, type Upstream } from "./client.ts"
 import {
   type Fields,
@@ -26,7 +26,7 @@ export interface StdioOptions {
   readonly startMs?: number
 }
 
-/** What a local server gets of lasso's own environment: enough to run, none of lasso's settings. */
+/** What a local server gets of throne's own environment: enough to run, none of throne's settings. */
 const inherited = [
   "PATH",
   "HOME",
@@ -55,7 +55,7 @@ const bootstrap = [
   "shift",
   // A login shell that is not POSIX (fish, nushell) cannot run `exec "$@"`: then sh's own.
   'case "${SHELL##*/}" in sh|bash|zsh|dash|ksh|mksh) login="$SHELL" ;; *) login=/bin/sh ;; esac',
-  `exec "$login" -lc 'exec "$@"' lasso-gateway "$@"`,
+  `exec "$login" -lc 'exec "$@"' throne-gateway "$@"`,
 ].join("\n")
 export const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
@@ -66,7 +66,7 @@ export function remoteLaunch(
   env: Record<string, string>,
 ) {
   const words = [server.cwd ?? "", server.command ?? "", ...(server.args ?? [])]
-  const script = `exec /bin/sh -c ${quote(bootstrap)} lasso-gateway ${words.map(quote).join(" ")}`
+  const script = `exec /bin/sh -c ${quote(bootstrap)} throne-gateway ${words.map(quote).join(" ")}`
   const argv = machine.via
     ? [...machine.target.split(/\s+/).filter(Boolean), script]
     : [
@@ -200,7 +200,7 @@ class Running {
         // Each request has a token of its own here, as callers' tokens can collide.
         const token = object(msg.params).progressToken
         for (const [id, p] of this.pending)
-          if (token === `lasso-${id}`)
+          if (token === `throne-${id}`)
             p.progress?.({ ...msg, params: { ...object(msg.params), progressToken: p.token } })
       }
       return
@@ -245,7 +245,7 @@ class Running {
     const id = this.nextId++
     const token = object(params._meta).progressToken
     if (token !== undefined)
-      params = { ...params, _meta: { ...object(params._meta), progressToken: `lasso-${id}` } }
+      params = { ...params, _meta: { ...object(params._meta), progressToken: `throne-${id}` } }
     return new Promise<Fields>((resolve, reject) => {
       // A slow consumer must not stall the shared stdout reader or buffer without bound.
       let tail: Promise<void> | undefined
@@ -342,7 +342,7 @@ class Running {
 }
 
 /**
- * An upstream MCP server lasso runs as a process, here or on a machine
+ * An upstream MCP server throne runs as a process, here or on a machine
  * herdr-core reaches, speaking newline-delimited JSON-RPC on its stdin and
  * stdout. One process serves every caller (a stdio server is always shared).
  * It starts on the first call; one that exits is started again by the next.
@@ -361,7 +361,7 @@ export class StdioClient implements Upstream {
   problem() {
     return this.failure
   }
-  /** Ends the process now: its config changed or lasso is stopping. */
+  /** Ends the process now: its config changed or throne is stopping. */
   close() {
     this.closed = true
     this.session = undefined

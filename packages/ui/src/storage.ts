@@ -1,9 +1,13 @@
 // What this browser remembers between visits. Storage can be missing or
 // refuse (a private window), and the app works the same without it.
 
+import { formerName } from "@throne/protocol"
+
+/** A choice remembered under throne's former name counts until it is made again. */
 export const remembered = (key: string): string | null => {
   try {
-    return globalThis.localStorage?.getItem(key) ?? null
+    const kept = globalThis.localStorage
+    return kept?.getItem(key) ?? kept?.getItem(formerName(key)) ?? null
   } catch {
     return null
   }

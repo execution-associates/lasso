@@ -1,9 +1,9 @@
-// Jobs in lasso's database (schema.ts): each job with its script at every
+// Jobs in throne's database (schema.ts): each job with its script at every
 // revision, its triggers, and every run with its steps, its log and the
 // events sent to it. The runner (runner.ts) writes a run's rows as its
 // script goes; the actions (api.ts) and the UI read them.
-import type { Db } from "@lasso/chat-server/pg"
-import { nextFire, parseCron } from "@lasso/chat-server"
+import type { Db } from "@throne/chat-server/pg"
+import { nextFire, parseCron } from "@throne/chat-server"
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import type { Seal } from "../agent-secrets.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
@@ -532,7 +532,7 @@ export class JobStore {
 
   private sealHook(secret: string): string {
     if (!this.sealer) {
-      throw new JobError("this lasso has no key to seal a signed webhook's secret with", 503)
+      throw new JobError("this throne has no key to seal a signed webhook's secret with", 503)
     }
     return `${sealedPrefix}${this.sealer.seal(secret)}`
   }
@@ -641,7 +641,7 @@ export class JobStore {
 
   /**
    * Moves a schedule past its firing at `due`; true for the one process that
-   * moved it, so a firing is started once however many lassos look.
+   * moved it, so a firing is started once however many thrones look.
    */
   async advance(trigger: Trigger, due: number): Promise<boolean> {
     const config = trigger.config as ScheduleConfig

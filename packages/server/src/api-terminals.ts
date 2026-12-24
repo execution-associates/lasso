@@ -10,9 +10,9 @@ import {
   type Fleet,
   parseQuestion,
   type Terminal,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import {
   answerDialog,
   answerInWords,
@@ -49,7 +49,7 @@ export interface TerminalDeps {
   ) => void
   /** Pauses between keys; tests make it instant. */
   readonly sleep?: (ms: number) => Promise<void>
-  /** Other mods' panes, mirrored by the lasso mod (mod-panes.ts); one store per lasso. */
+  /** Other mods' panes, mirrored by the throne mod (mod-panes.ts); one store per throne. */
   readonly modPanes?: ModPanes
   /** Names a terminal started with a command and no title (`naming.ts`). */
   readonly naming?: {
@@ -59,9 +59,9 @@ export interface TerminalDeps {
   /** What agents' chats hold while they work (chat-queue.ts). */
   readonly queue?: ChatQueue
   readonly drafts?: Drafts
-  /** Claude Code's replies as they stream, from the sessions lasso started on it (tap.ts). */
+  /** Claude Code's replies as they stream, from the sessions throne started on it (tap.ts). */
   readonly tap?: TapReader
-  /** The environment of a shell lasso starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
+  /** The environment of a shell throne starts on a machine: Claude Code's theme in launch mode (claude-theme.ts). */
   readonly shellEnv?: (machine: string | null) => Promise<Record<string, string>>
 }
 
@@ -105,7 +105,7 @@ export async function dialogQuestions(
     deps.annotate?.(terminal.address, msg, read)
     return read
   }
-  if (!shown) throw new ActionError("lasso cannot read that dialog's questions", 409)
+  if (!shown) throw new ActionError("throne cannot read that dialog's questions", 409)
   return [{ header: "", text: shown.text, options: shown.options, multi: false }]
 }
 
@@ -114,7 +114,7 @@ export async function terminalSession(
   transcripts: Transcripts,
   terminal: Terminal,
 ): Promise<Session | undefined> {
-  const sdkId = terminal.labels["lasso.sdk"]
+  const sdkId = terminal.labels["throne.sdk"]
   if (!sdkId) return transcripts.session(terminal.address)
   const state = await sdkState(sdkId)
   const spec = await sdkSpec(sdkId)
@@ -150,14 +150,14 @@ export function requirePlainTerminal(found: Terminal) {
   if (
     terminalKind(found) !== "terminal" ||
     becameAgent(found) ||
-    found.labels["lasso.kind"] === "agent" ||
-    found.labels["lasso.checkout"]
+    found.labels["throne.kind"] === "agent" ||
+    found.labels["throne.checkout"]
   ) {
     throw new ActionError("only plain terminals support this operation", 409)
   }
 }
 
-export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> {
+export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction> {
   const { call, fleet } = deps
   const find = (address: string) => fleet().terminals.find((one) => one.address === address)
   const modPanes = deps.modPanes ?? new ModPanes()
@@ -225,7 +225,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "list_terminals",
       description:
-        "List live terminal panes including agents, bots and shells. Each has an exact address (t7 or machine/t7), kind, parent address, working directory, dimensions and url (the link to its page, when lasso has a public hostname). Filter by machine or parent to find a split.",
+        "List live terminal panes including agents, bots and shells. Each has an exact address (t7 or machine/t7), kind, parent address, working directory, dimensions and url (the link to its page, when throne has a public hostname). Filter by machine or parent to find a split.",
       method: "GET",
       path: "terminals",
       input: S.Struct({ machine: optional(S.String), parent: optional(S.String) }),
@@ -289,7 +289,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "start_terminal",
       description:
-        "Start a plain terminal: a login shell, or a command run in one (the shell stays at its prompt when the command ends), in a folder, on this machine or another. Leaving the shell (exit) removes the terminal. With parent, it is that terminal's child, a tab beside it on its lasso page, ending with it.",
+        "Start a plain terminal: a login shell, or a command run in one (the shell stays at its prompt when the command ends), in a folder, on this machine or another. Leaving the shell (exit) removes the terminal. With parent, it is that terminal's child, a tab beside it on its throne page, ending with it.",
       method: "POST",
       path: "terminals",
       input: S.Struct({
@@ -320,15 +320,15 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         if (machine !== null && !machineName.test(machine)) throw new ActionError("no such machine")
         if (cwd !== "" && !cwd.startsWith("/"))
           throw new ActionError("the folder must be an absolute path")
-        const labels: Record<string, string> = { "lasso.kind": "terminal", "lasso.by": "you" }
-        if (command !== "") labels["lasso.command"] = command
-        if (title !== "") labels["lasso.title"] = title
+        const labels: Record<string, string> = { "throne.kind": "terminal", "throne.by": "you" }
+        if (command !== "") labels["throne.command"] = command
+        if (title !== "") labels["throne.title"] = title
         // No title: a trivial command is its own name, any other is named in
         // the background once it runs.
         const naming =
           title === "" && (await deps.naming?.settings())?.terminals ? deps.naming : undefined
         const plain = naming ? trivialCommand(command) : undefined
-        if (plain) labels["lasso.title"] = plain
+        if (plain) labels["throne.title"] = plain
         const params: Record<string, unknown> = { labels }
         if (args.parent) {
           const parent = find(args.parent)
@@ -338,7 +338,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
             throw new ActionError("a split runs on its parent's machine")
           }
           machine = parentMachine
-          labels["lasso.parent"] = parent.address
+          labels["throne.parent"] = parent.address
           // herdr-core's own parent, so the split ends with it, and no notes
           // about the split are typed into the agent beside it.
           params.parent =
@@ -418,7 +418,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const live = fleet().terminals.filter(
           (one) =>
             one.live &&
-            (one.labels["lasso.kind"] === "agent" || one.labels["lasso.kind"] === "bot"),
+            (one.labels["throne.kind"] === "agent" || one.labels["throne.kind"] === "bot"),
         )
         const found = await Promise.all(
           live.map(async (one) => {
@@ -432,7 +432,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "put_mod_pane",
       description:
-        "The lasso mod's mirror of what another Claude Code mod drew in a session, a pane or its place at the prompt (slot): its plugin, id, title and render tree (null when it closed). Lasso keeps the latest of each for that session's Chat.",
+        "The throne mod's mirror of what another Claude Code mod drew in a session, a pane or its place at the prompt (slot): its plugin, id, title and render tree (null when it closed). Throne keeps the latest of each for that session's Chat.",
       method: "POST",
       path: "mod-panes",
       input: S.Struct({
@@ -451,7 +451,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "put_mod_frame",
       description:
-        "The lasso mod's mirror of an animation: the next picture (a PNG, base64) of an image a mod drew, by its key in the drawing put_mod_pane sent. Lasso passes it to the Chats showing that session and keeps nothing; watched says whether there are any.",
+        "The throne mod's mirror of an animation: the next picture (a PNG, base64) of an image a mod drew, by its key in the drawing put_mod_pane sent. Throne passes it to the Chats showing that session and keeps nothing; watched says whether there are any.",
       method: "POST",
       path: "mod-frames",
       input: S.Struct({
@@ -469,7 +469,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "put_mod_commands",
       description:
-        "The slash commands a session takes, plugins' included, as the lasso mod read them: its Chat offers them.",
+        "The slash commands a session takes, plugins' included, as the throne mod read them: its Chat offers them.",
       method: "POST",
       path: "mod-commands",
       input: S.Struct({
@@ -484,7 +484,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_mod_mirror",
       description:
-        "What the lasso mod asks while it mirrors a session: whether a Chat shows it (watched), and which run of lasso this is; another run holds none of what it was told.",
+        "What the throne mod asks while it mirrors a session: whether a Chat shows it (watched), and which run of throne this is; another run holds none of what it was told.",
       method: "GET",
       path: "mod-mirror/:session",
       input: S.Struct({ session: S.String }),
@@ -493,7 +493,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "list_mod_panes",
       description:
-        "The panes other Claude Code mods have open in an agent's session, as the lasso mod mirrored them: each one's plugin, id, title, slot (a pane, or drawn at the prompt) and render tree, the most recently drawn first. Empty when its session has none or does not run the lasso mod.",
+        "The panes other Claude Code mods have open in an agent's session, as the throne mod mirrored them: each one's plugin, id, title, slot (a pane, or drawn at the prompt) and render tree, the most recently drawn first. Empty when its session has none or does not run the throne mod.",
       method: "GET",
       path: "terminals/:address/panes",
       input: S.Struct({ address: S.String }),
@@ -515,7 +515,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
         // An Agent SDK agent takes a follow-up on its runner's socket, even mid-turn.
-        const sdkId = found.labels["lasso.sdk"]
+        const sdkId = found.labels["throne.sdk"]
         if (sdkId) {
           await reachSdk(() => sendSdk(sdkId, { type: "user", text }))
           // The runner reports its turn to herdr-core; until it has, its status is what herdr-core said.
@@ -555,7 +555,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "queue_message",
       description:
-        "Hold a message for an agent that is working, as its chat's queue: the agent takes it at its next step (with the lasso mod) or when it goes idle, and until then it can be taken back with unqueue_message. Its terminal's queued list shows it.",
+        "Hold a message for an agent that is working, as its chat's queue: the agent takes it at its next step (with the throne mod) or when it goes idle, and until then it can be taken back with unqueue_message. Its terminal's queued list shows it.",
       method: "POST",
       path: "terminals/:address/queue",
       input: S.Struct({ address: S.String, text: S.String }),
@@ -563,11 +563,11 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         if (text.trim() === "") throw new ActionError("text is required")
         const found = find(address)
         if (!found?.live) throw new ActionError("no such terminal", 404)
-        if (!deps.queue) throw new ActionError("this lasso holds no chat queue", 409)
+        if (!deps.queue) throw new ActionError("this throne holds no chat queue", 409)
         // An SDK agent's runner takes a follow-up mid-turn itself: send_terminal.
-        if (found.labels["lasso.sdk"])
+        if (found.labels["throne.sdk"])
           throw new ActionError("send it: this agent takes it mid-turn", 409)
-        // Another machine's agent has no mod that reaches this lasso, so only
+        // Another machine's agent has no mod that reaches this throne, so only
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
@@ -582,7 +582,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
       path: "terminals/:address/queue/:id",
       input: S.Struct({ address: S.String, id: S.String }),
       run: async ({ address, id }) => {
-        if (!deps.queue) throw new ActionError("this lasso holds no chat queue", 409)
+        if (!deps.queue) throw new ActionError("this throne holds no chat queue", 409)
         const gone = await deps.queue.remove(address, id)
         if (!gone) throw new ActionError("the agent already has it", 409)
         return { ok: true, text: gone.text }
@@ -591,22 +591,22 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "read_sdk_stream",
       description:
-        "An agent's reply as it streams, partial messages included (text and thinking deltas, tool calls building up), after an offset: an Agent SDK agent, Claude Code through the tap, or a local omp agent with lasso's extension. With whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
+        "An agent's reply as it streams, partial messages included (text and thinking deltas, tool calls building up), after an offset: an Agent SDK agent, Claude Code through the tap, or a local omp agent with throne's extension. With whether a turn is running and the session it is in. The finished conversation is read_transcript's.",
       method: "GET",
       path: "terminals/:address/stream",
       input: S.Struct({ address: S.String, after: optional(S.String) }),
       run: async ({ address, after }) => {
         const found = find(address)
-        const sdkId = found?.labels["lasso.sdk"]
+        const sdkId = found?.labels["throne.sdk"]
         const offset = Number(after ?? "0")
-        if (found?.labels["lasso.ompStream"] === "1" && !address.includes("/")) {
+        if (found?.labels["throne.ompStream"] === "1" && !address.includes("/")) {
           const read = await deps.transcripts.ompStream(
             address,
             Number.isSafeInteger(offset) && offset >= 0 ? offset : 0,
           )
           return { ...read, busy: found.status?.state === "working", error: null }
         }
-        if (found && !sdkId && found.labels["lasso.tap"] && deps.tap) {
+        if (found && !sdkId && found.labels["throne.tap"] && deps.tap) {
           // Claude Code in its terminal, through the tap: its session's reply under way.
           const session = await sessionOf(found).catch(() => undefined)
           const read = session
@@ -644,7 +644,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
         if (!found?.live) throw new ActionError("no such terminal", 404)
         // Whether it works is herdr-core's word, an SDK agent's too (its runner reports it).
         if (found.status?.state !== "working") throw new ActionError("it is not working", 409)
-        const sdkId = found.labels["lasso.sdk"]
+        const sdkId = found.labels["throne.sdk"]
         if (sdkId) {
           await reachSdk(() => sendSdk(sdkId, { type: "interrupt" }))
           return { ok: true, outcome: "stopped" }
@@ -691,7 +691,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<LassoAction> 
     action({
       name: "press_dialog_key",
       description:
-        "Press Enter (continue, confirm) or Esc (cancel) on the dialog an agent is blocked on, only while it is still blocked with that status message (expect: its status message, as list_agents shows it). For a dialog lasso has no answer of its own for, such as a notice that holds the session until Enter; a permission or a question has its own tools.",
+        "Press Enter (continue, confirm) or Esc (cancel) on the dialog an agent is blocked on, only while it is still blocked with that status message (expect: its status message, as list_agents shows it). For a dialog throne has no answer of its own for, such as a notice that holds the session until Enter; a permission or a question has its own tools.",
       method: "POST",
       path: "dialog-key",
       input: S.Struct({

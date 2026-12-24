@@ -2,7 +2,7 @@
 // box, x, shift- and ⌘-click), its right-click menu, and the line a message
 // about it starts with. Pure, so the rules are tested apart from the views;
 // the App keeps the selection, the menu and the composer, and acts on them.
-import { leadYou, type TaskStatus, type TaskView } from "@lasso/protocol"
+import { leadYou, type TaskStatus, type TaskView } from "@throne/protocol"
 import type { MenuItem } from "../shell/Menu.ts"
 import type { TaskChange } from "./client.ts"
 import { addDays } from "./days.ts"

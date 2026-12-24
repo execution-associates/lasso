@@ -18,7 +18,7 @@
 // API key from fnox (RECAP_ASC_KEY_ID, RECAP_ASC_ISSUER_ID, RECAP_ASC_KEY_P8),
 // the key desktop/scripts/release-mac.ts notarizes with.
 //
-// Writes build/Lasso.xcarchive and keeps xcodebuild's logs in build/logs.
+// Writes build/Throne.xcarchive and keeps xcodebuild's logs in build/logs.
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { $ } from "bun"
@@ -54,7 +54,7 @@ const PROFILES = `${process.env.HOME}/Library/MobileDevice/Provisioning Profiles
 
 const out = join(mobile, "build")
 const logs = join(out, "logs")
-const archive = join(out, "Lasso.xcarchive")
+const archive = join(out, "Throne.xcarchive")
 mkdirSync(logs, { recursive: true })
 process.umask(0o077)
 const work = mkdtempSync(join(out, ".release."))
@@ -146,7 +146,7 @@ await $`bunx cap sync ios`
 
 // 4. The archive. Version and build number are the only settings given here.
 rmSync(archive, { recursive: true, force: true })
-console.log(`archiving Lasso ${version} (${build})`)
+console.log(`archiving Throne ${version} (${build})`)
 await xb("archive", [
   "-project",
   "ios/App/App.xcodeproj",
@@ -174,7 +174,7 @@ const authority = (await $`codesign -dvv ${app} 2>&1`.nothrow().text())
   .split("\n")
   .find((line) => line.startsWith("Authority=Apple Distribution"))
 console.log(`signed:   ${authority ?? ""}`)
-console.log(`archived: Lasso ${got} at ${archive}`)
+console.log(`archived: Throne ${got} at ${archive}`)
 if (!upload) process.exit(0)
 
 // 5. Export and upload, with the API key in a mode-600 file for this run only.
@@ -220,4 +220,4 @@ await xb("upload", [
   "-authenticationKeyIssuerID",
   issuer,
 ])
-console.log(`uploaded: Lasso ${got}`)
+console.log(`uploaded: Throne ${got}`)

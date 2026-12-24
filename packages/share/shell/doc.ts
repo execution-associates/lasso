@@ -1,4 +1,4 @@
-import { applyAwarenessUpdate } from "@lasso/docs"
+import { applyAwarenessUpdate } from "@throne/docs"
 import * as Y from "yjs"
 import { bindReplica } from "../../ui/src/docs/replica.ts"
 import {
@@ -102,7 +102,7 @@ export function openGuest() {
             : pending.length
               ? "Saving…"
               : offline
-                ? "Editing · Waiting for Lasso"
+                ? "Editing · Waiting for Throne"
                 : "Editing"
   }
   const connect = () => {

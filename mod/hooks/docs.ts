@@ -1,4 +1,4 @@
-// The mod and the standalone omp extension share this table. Lasso embeds
+// The mod and the standalone omp extension share this table. Throne embeds
 // the data in the extension so it can run without the checkout or the mod.
 const id = { type: "string", description: "Doc id from list_docs." }
 const title = { type: "string" }

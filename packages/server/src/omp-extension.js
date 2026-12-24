@@ -1,5 +1,5 @@
 // Loaded by omp, not the server. Only the main session owns the socket. Keep
-// one reply in memory so a newly opened Chat (or a restarted lasso) can join
+// one reply in memory so a newly opened Chat (or a restarted throne) can join
 // midway. No provider traffic, credentials or tool results cross the socket.
 import { chmodSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -60,10 +60,10 @@ function answerDraft(ctx, job) {
     : { id, status: "unavailable", ...(after ?? before) }
 }
 
-/** Long polls lasso for one request at a time and answers it from the main composer. */
+/** Long polls throne for one request at a time and answers it from the main composer. */
 function registerDrafts(pi, url, terminal) {
   const base = url.replace(/\/+$/, "")
-  const headers = { "x-lasso-terminal": terminal, "content-type": "application/json" }
+  const headers = { "x-throne-terminal": terminal, "content-type": "application/json" }
   const post = (path, body, signal) =>
     fetch(`${base}${path}`, { method: "POST", headers, body, signal, redirect: "error" })
   let ctx
@@ -154,8 +154,8 @@ function registerPages(pi, url, terminal, sessionId) {
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           headers: {
             "content-type": "application/json",
-            "x-lasso-terminal": terminal,
-            "x-lasso-session": sessionId(ctx) ?? "",
+            "x-throne-terminal": terminal,
+            "x-throne-session": sessionId(ctx) ?? "",
           },
           body: JSON.stringify({ ...params, terminal }),
         })
@@ -165,7 +165,7 @@ function registerPages(pi, url, terminal, sessionId) {
   register(
     "open_page",
     "Open page",
-    "Show a sandboxed HTML file or folder with index.html beside you, or give an HTTPS url. The entire folder is available to the page. Declare events from lasso.emit or forward DOM events to receive [lasso page] lines. Submit never forwards passwords and only includes hidden fields named in pick. Use ask for questions.",
+    "Show a sandboxed HTML file or folder with index.html beside you, or give an HTTPS url. The entire folder is available to the page. Declare events from throne.emit or forward DOM events to receive [throne page] lines. Submit never forwards passwords and only includes hidden fields named in pick. Use ask for questions.",
     {
       ...target,
       title: string,
@@ -297,7 +297,7 @@ function registerRoutes(pi, url, terminal) {
           method,
           redirect: "error",
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-          headers: { "content-type": "application/json", "x-lasso-terminal": terminal },
+          headers: { "content-type": "application/json", "x-throne-terminal": terminal },
           ...(method === "GET" ? {} : { body: JSON.stringify(fields) }),
         })
         return { content: [{ type: "text", text: await response.text() }], isError: !response.ok }
@@ -306,9 +306,9 @@ function registerRoutes(pi, url, terminal) {
   }
 }
 
-export default function lasso(pi) {
+export default function throne(pi) {
   const terminal = process.env.HC_TERMINAL_ID
-  const url = process.env.LASSO_URL
+  const url = process.env.THRONE_URL
   if (!terminal || !url) return
   const sessionId = (ctx) =>
     ctx.sessionManager
@@ -335,7 +335,7 @@ export default function lasso(pi) {
     events = []
     message = index = undefined
   }
-  const socket = join(process.env.HOME, ".lasso", "omp", "chat", `${process.pid}.sock`)
+  const socket = join(process.env.HOME, ".throne", "omp", "chat", `${process.pid}.sock`)
   function bind(_, ctx) {
     if (ctx.agent.kind !== "main") return
     reset()
@@ -347,7 +347,7 @@ export default function lasso(pi) {
     server = Bun.serve({
       unix: socket,
       fetch(request) {
-        if (request.headers.get("x-lasso-terminal") !== terminal)
+        if (request.headers.get("x-throne-terminal") !== terminal)
           return new Response(null, { status: 404 })
         if (request.method === "POST" && new URL(request.url).pathname === "/channel")
           return channel(request)
@@ -380,11 +380,11 @@ export default function lasso(pi) {
     chmodSync(socket, 0o600)
     server.unref()
   }
-  // A bot's channel events, handed over by lasso one at a time as user
+  // A bot's channel events, handed over by throne one at a time as user
   // turns: between steps while omp works, at once while it waits. An idle
   // omp's sendUserMessage settles only when the turn it starts ends, so an
   // event counts as taken once omp has not refused it within a moment, and
-  // it is marked taken before it is handed over: a resend (lasso gave up
+  // it is marked taken before it is handed over: a resend (throne gave up
   // waiting, or a second request for it) is answered as taken and never
   // shown again.
   const taken = new Set()
@@ -408,7 +408,7 @@ export default function lasso(pi) {
       )
     const refused = await Promise.race([handed.then((ok) => !ok), delay(admitted, false)])
     if (refused) {
-      // Refused (aborted, a cost cap): lasso hands it over again.
+      // Refused (aborted, a cost cap): throne hands it over again.
       taken.delete(id)
       return Response.json({ taken: false }, { status: 503 })
     }
@@ -423,13 +423,13 @@ export default function lasso(pi) {
     rmSync(socket, { force: true })
   })
 
-  // The chat's queue, taken between steps as the lasso mod takes it for Claude
-  // Code, so a message sent while omp works reaches it mid-turn. lasso keeps
+  // The chat's queue, taken between steps as the throne mod takes it for Claude
+  // Code, so a message sent while omp works reaches it mid-turn. throne keeps
   // an untaken queue and types it in once omp is idle.
   const post = (path, body) =>
     fetch(`${url.replace(/\/+$/, "")}/api/chat-queue/mine/${path}`, {
       method: "POST",
-      headers: { "x-lasso-terminal": terminal, "content-type": "application/json" },
+      headers: { "x-throne-terminal": terminal, "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(3000),
     })
@@ -443,7 +443,7 @@ export default function lasso(pi) {
       const response = await post("take", {})
       const { text } = response.ok ? await response.json() : {}
       if (typeof text !== "string" || !text.trim()) return
-      // Taken from lasso's queue, so it must not be dropped: refused mid-turn, it follows the turn.
+      // Taken from throne's queue, so it must not be dropped: refused mid-turn, it follows the turn.
       await pi
         .sendUserMessage(text)
         .catch(() => pi.sendUserMessage(text, { deliverAs: "followUp" }))

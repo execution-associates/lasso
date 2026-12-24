@@ -2,7 +2,7 @@ import XCTest
 
 // The app on a phone with the software keyboard: the connect page's field stays
 // above the keyboard, an address it refuses says why, and (with
-// LASSO_TEST_SERVER) a real lasso opens below the status bar with its fields
+// THRONE_TEST_SERVER) a real throne opens below the status bar with its fields
 // above the keyboard. scripts/simulator.ts test installs the app fresh first,
 // so it starts on the connect page.
 //
@@ -26,7 +26,7 @@ final class ShellTests: XCTestCase {
     }
 
     func address(_ app: XCUIApplication) -> XCUIElement {
-        app.webViews.textFields["Lasso address"].firstMatch
+        app.webViews.textFields["Throne address"].firstMatch
     }
 
     func test1ConnectPageRefusesPlainHTTP() throws {
@@ -42,13 +42,13 @@ final class ShellTests: XCTestCase {
         XCTAssertLessThanOrEqual(open.frame.maxY, top, "the keyboard covers Open")
 
         field.typeText("http://example.com\n")
-        let refusal = app.webViews.staticTexts["Use https:// for a lasso that is not on your tailnet."].firstMatch
+        let refusal = app.webViews.staticTexts["Use https:// for a throne that is not on your tailnet."].firstMatch
         XCTAssertTrue(refusal.waitForExistence(timeout: 10), "no refusal for a plain-http public address")
     }
 
-    func test2RealLassoOpens() throws {
-        guard let server = env["LASSO_TEST_SERVER"], !server.isEmpty else {
-            throw XCTSkip("LASSO_TEST_SERVER is not set")
+    func test2RealThroneOpens() throws {
+        guard let server = env["THRONE_TEST_SERVER"], !server.isEmpty else {
+            throw XCTSkip("THRONE_TEST_SERVER is not set")
         }
         let app = try launch()
         // test2A has already opened it: the app goes straight there.
@@ -58,18 +58,18 @@ final class ShellTests: XCTestCase {
             field.typeText(server + "\n")
         }
 
-        // lasso's own page: its Settings tab.
+        // throne's own page: its Settings tab.
         let settings = app.webViews.descendants(matching: .any)["Settings"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 60), "lasso's page did not open")
+        XCTAssertTrue(settings.waitForExistence(timeout: 60), "throne's page did not open")
         let web = app.webViews.firstMatch
         let window = app.windows.firstMatch
         print("FRAMES webView=\(web.frame) window=\(window.frame) settings=\(settings.frame)")
         XCTAssertGreaterThan(web.frame.minY, 0, "the page runs under the status bar")
         XCTAssertEqual(web.frame.maxY, window.frame.maxY, accuracy: 1, "the page stops short of the bottom edge")
 
-        // lasso's Search: its field stays above the keyboard. Nothing is sent.
+        // throne's Search: its field stays above the keyboard. Nothing is sent.
         let search = app.webViews.descendants(matching: .any)["Search"].firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 10), "lasso's Search is missing")
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "throne's Search is missing")
         search.tap()
         let fields = app.webViews.descendants(matching: .any).matching(
             NSPredicate(format: "elementType IN %@", [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.searchField.rawValue, XCUIElement.ElementType.textView.rawValue]))
@@ -79,18 +79,18 @@ final class ShellTests: XCTestCase {
         let top = keyboardTop(app)
         print("FRAMES keyboardTop=\(top) input=\(input.frame)")
         XCTAssertGreaterThanOrEqual(input.frame.minY, web.frame.minY - 1, "the field went under the status bar")
-        XCTAssertLessThanOrEqual(input.frame.maxY, top, "the keyboard covers lasso's field")
+        XCTAssertLessThanOrEqual(input.frame.maxY, top, "the keyboard covers throne's field")
     }
 
     func test3AgentComposerAboveKeyboard() throws {
-        guard let server = env["LASSO_TEST_SERVER"], !server.isEmpty else {
-            throw XCTSkip("LASSO_TEST_SERVER is not set")
+        guard let server = env["THRONE_TEST_SERVER"], !server.isEmpty else {
+            throw XCTSkip("THRONE_TEST_SERVER is not set")
         }
         // test2 saved the server, so the app opens it at launch.
         let app = try launch()
         let any = app.webViews.descendants(matching: .any)
         let agents = any["Agents"].firstMatch
-        XCTAssertTrue(agents.waitForExistence(timeout: 60), "lasso's page did not open")
+        XCTAssertTrue(agents.waitForExistence(timeout: 60), "throne's page did not open")
         // The page can show its tabs before its script handles a tap: retry
         // until the Agents view's own New agent button is there.
         let newAgent = app.webViews.buttons["New agent"].firstMatch
@@ -118,11 +118,11 @@ final class ShellTests: XCTestCase {
         if let hold = env["HOLD"].flatMap(UInt32.init) { sleep(hold) }
     }
 
-    /// With LASSO_TEST_SERVER: a lasso opens, iOS asks about notifications
-    /// and is allowed; the app then registers with that lasso (its log says so).
+    /// With THRONE_TEST_SERVER: a throne opens, iOS asks about notifications
+    /// and is allowed; the app then registers with that throne (its log says so).
     func test2AAllowsNotifications() throws {
-        guard let server = env["LASSO_TEST_SERVER"], !server.isEmpty else {
-            throw XCTSkip("LASSO_TEST_SERVER is not set")
+        guard let server = env["THRONE_TEST_SERVER"], !server.isEmpty else {
+            throw XCTSkip("THRONE_TEST_SERVER is not set")
         }
         let app = try launch()
         let field = address(app)
@@ -134,6 +134,6 @@ final class ShellTests: XCTestCase {
         let allow = springboard.buttons["Allow"].firstMatch
         XCTAssertTrue(allow.waitForExistence(timeout: 30), "iOS did not ask about notifications")
         allow.tap()
-        sleep(15)  // the token, then the page's request to lasso
+        sleep(15)  // the token, then the page's request to throne
     }
 }

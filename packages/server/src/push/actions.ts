@@ -2,7 +2,7 @@
 // went. The person and agents manage all of them; a bot only its own, which
 // go to itself.
 import { Schema as S } from "effect"
-import { action, ActionError, type LassoAction } from "../actions.ts"
+import { action, ActionError, type ThroneAction } from "../actions.ts"
 import { gatewayContext } from "../gateway/http.ts"
 import type { Caller } from "../gateway/registry.ts"
 import { signedHeaders } from "../jobs/hook.ts"
@@ -22,7 +22,7 @@ import { PushError, type PushStore, type RouteFields, whoOfTarget } from "./stor
 
 export interface PushDeps {
   readonly store: PushStore
-  /** Who a caller really is: a bot asking from its terminal is that bot. Undefined when lasso cannot tell. */
+  /** Who a caller really is: a bot asking from its terminal is that bot. Undefined when throne cannot tell. */
   readonly acting: (caller: Caller) => Caller | undefined
   /** The live bot or agent a principal names; undefined when there is none. */
   readonly target: (principal: string) => Promise<PushTarget | undefined>
@@ -108,7 +108,7 @@ export const modelChanged =
   "its model changed, and numbers set for one do not hold for another: look at what it decides, then let it send"
 const nameRule = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/
 
-export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
+export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
   const { store } = deps
 
   /** The bot asking, which works on its own pushes only; null for the person and agents. */
@@ -118,9 +118,9 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
   }
   const acting = (): Caller => {
     const caller = gatewayContext.getStore()
-    if (!caller) throw new ActionError("pushes need a caller lasso knows", 403)
+    if (!caller) throw new ActionError("pushes need a caller throne knows", 403)
     const who = deps.acting(caller)
-    if (!who) throw new ActionError("lasso cannot tell who this agent works for", 503)
+    if (!who) throw new ActionError("throne cannot tell who this agent works for", 503)
     return who
   }
   const said = async <T>(run: () => Promise<T>): Promise<T> => {
@@ -302,7 +302,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_pushes",
       description:
-        "What is pushed into lasso and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents and Duet. A bot sees its own.",
+        "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents and Duet. A bot sees its own.",
       method: "GET",
       path: "pushes",
       run: async () => {
@@ -315,7 +315,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_push",
       description:
-        "Push something into a long-running bot, agent or Duet as it happens. from: job makes a webhook only lasso's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
+        "Push something into a long-running bot, agent or Duet as it happens. from: job makes a webhook only throne's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
       method: "POST",
       path: "pushes",
       strict: true,
@@ -513,7 +513,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<LassoAction> {
           if (secret !== undefined && source.auth !== null && source.auth !== "bearer") {
             const bytes = new TextEncoder().encode(JSON.stringify(data))
             const answer = await deps.hook(
-              new Request(`http://lasso/hooks/in/${source.id}`, {
+              new Request(`http://throne/hooks/in/${source.id}`, {
                 method: "POST",
                 headers: {
                   "content-type": "application/json",

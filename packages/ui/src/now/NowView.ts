@@ -1,6 +1,6 @@
 import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import {
   attention,
   finished,
@@ -35,7 +35,7 @@ import { SwipeAway } from "../ui/Swipe.ts"
 import { panelClass } from "../ui/Panel.ts"
 import { Kicker } from "../ui/Kicker.ts"
 import { CardStrip, waitingKey } from "./Cards.ts"
-import type { NeedsMe, RhythmView, TaskView } from "@lasso/protocol"
+import type { NeedsMe, RhythmView, TaskView } from "@throne/protocol"
 import { planRoute, projectRoute } from "../routes.ts"
 import { dayLabel, daysBetween } from "../plan/days.ts"
 import { StatusRing } from "../plan/PlanView.ts"

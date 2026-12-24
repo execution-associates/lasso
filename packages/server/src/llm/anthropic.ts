@@ -2,7 +2,7 @@
 // mark on thinking blocks the gateway made itself, and the pass-through for a
 // provider that already speaks the Messages API (swap the key, rewrite the
 // model id, stream the answer through).
-import type { Provider } from "@lasso/protocol"
+import type { Provider } from "@throne/protocol"
 
 export type Json = Record<string, unknown>
 
@@ -74,7 +74,7 @@ const rateLimited = /rate[ _-]?limit|too many requests|quota/i
 
 /**
  * A provider's failure as Claude Code and a fallback layer expect to read it.
- * A refused key is lasso's fault, not the caller's, so it answers 502.
+ * A refused key is throne's fault, not the caller's, so it answers 502.
  */
 export function failureFor(
   provider: string,
@@ -88,14 +88,14 @@ export function failureFor(
     return {
       status: 502,
       type: "authentication_error",
-      message: `${provider} refused lasso's key for it`,
+      message: `${provider} refused throne's key for it`,
     }
   }
   if (status === 429) {
     return {
       status: 429,
       type: "rate_limit_error",
-      message: `${provider} is rate limiting lasso${detail}`,
+      message: `${provider} is rate limiting throne${detail}`,
       ...(retryAfter ? { retryAfter } : {}),
     }
   }
@@ -135,7 +135,7 @@ export function streamFailure(provider: string, error: unknown): { type: string;
   if (tooLong.test(said))
     return { type: "invalid_request_error", message: `prompt is too long${detail}` }
   if (/\b429\b/.test(code) || rateLimited.test(`${code} ${said}`)) {
-    return { type: "rate_limit_error", message: `${provider} is rate limiting lasso${detail}` }
+    return { type: "rate_limit_error", message: `${provider} is rate limiting throne${detail}` }
   }
   return { type: "overloaded_error", message: `${provider} failed while answering${detail}` }
 }

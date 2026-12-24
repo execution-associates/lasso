@@ -1,15 +1,15 @@
 // The local guard, run before anything else: a request must name this
-// machine, and a browser request must come from lasso's own page. Without it
-// any web page could open a websocket to a loopback lasso and type into a
+// machine, and a browser request must come from throne's own page. Without it
+// any web page could open a websocket to a loopback throne and type into a
 // terminal.
 import type { PageTokens } from "./page-assets.ts"
 import { hostname } from "node:os"
 
-// Read at each request: Settings › Server can change the host names while lasso runs.
+// Read at each request: Settings › Server can change the host names while throne runs.
 const names = () =>
   new Set(
     ["localhost", "127.0.0.1", "[::1]", hostname().toLowerCase()].concat(
-      (process.env.LASSO_HOSTNAMES ?? "")
+      (process.env.THRONE_HOSTNAMES ?? "")
         .split(",")
         .map((name) => name.trim().toLowerCase())
         .filter((name) => name !== ""),

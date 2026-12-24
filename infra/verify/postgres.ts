@@ -1,5 +1,5 @@
 // A throwaway Postgres 17 in the sandbox, for the tests that run on a Postgres
-// server (LASSO_TEST_DATABASE_URL). Runs inside the sandbox, never on the host:
+// server (THRONE_TEST_DATABASE_URL). Runs inside the sandbox, never on the host:
 // installs Postgres there once (the PGDG apt repository), makes a cluster in
 // ~/pgtest that trusts every local connection and listens on 127.0.0.1:5433
 // only, and starts it unless it runs. `bun infra/verify/postgres.ts` prints

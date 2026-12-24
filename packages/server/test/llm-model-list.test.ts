@@ -114,7 +114,7 @@ test("a refused or missing list says why, never with the key in it", async () =>
   expect(scrub("token sk-abcdefghijklmnop here")).not.toContain("sk-abcdefghijklmnop")
 })
 
-test("a merge adds new models, keeps what lasso knew, and marks the missing as gone", () => {
+test("a merge adds new models, keeps what throne knew, and marks the missing as gone", () => {
   const now = new Date("2026-11-29T04:00:00Z")
   const merged = mergeModels(
     [

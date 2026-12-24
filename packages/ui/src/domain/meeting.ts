@@ -1,6 +1,6 @@
 // The next meeting as Now says it (the server reads it: calendar.ts). Every
 // function takes `now`, so the words tick with the clock.
-import type { Meeting } from "@lasso/protocol"
+import type { Meeting } from "@throne/protocol"
 import { clock, when } from "./time.ts"
 
 const minute = 60_000

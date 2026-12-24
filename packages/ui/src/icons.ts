@@ -78,7 +78,7 @@ import {
 } from "lucide"
 
 /**
- * Lasso's icons: Lucide's, drawn inline at 16px in the text colour. Lucide
+ * Throne's icons: Lucide's, drawn inline at 16px in the text colour. Lucide
  * gives each as a list of SVG elements, which are built here as virtual
  * nodes so they take part in the view like any other markup.
  */
@@ -94,7 +94,7 @@ const icons = {
   chat: MessageSquare,
   terminal: SquareTerminal,
   inbox: Inbox,
-  // Now, lasso's home: what needs the person.
+  // Now, throne's home: what needs the person.
   now: House,
   bots: Bot,
   // Jobs: steps that run in order, on a schedule or a trigger.

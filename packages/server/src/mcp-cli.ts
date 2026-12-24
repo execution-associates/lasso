@@ -1,26 +1,26 @@
-// `lasso mcp …`: an MCP server's tools as a command line, this lasso's own
+// `throne mcp …`: an MCP server's tools as a command line, this throne's own
 // /mcp unless --url names another. It lists the tools, prints one's
 // definition, and calls one with flags made from its input schema; what it
 // prints is JSON. A port of mcp2cli's MCP mode (its tool aliases, flags,
 // coercion and output), over the MCP SDK's client.
 //
-//   lasso mcp [--url URL] [--header "Name: value"]... [--search TEXT] [--compact] [--json]
+//   throne mcp [--url URL] [--header "Name: value"]... [--search TEXT] [--compact] [--json]
 //       the tools: name (the command), toolName, description; --json adds
 //       each one's parameters
-//   lasso mcp [options] --schema TOOL       the tool's definition as the server gave it
-//   lasso mcp [options] TOOL --help         its flags
-//   lasso mcp [options] TOOL [--param value]... [--req-json JSON | --stdin] [--json]
+//   throne mcp [options] --schema TOOL       the tool's definition as the server gave it
+//   throne mcp [options] TOOL --help         its flags
+//   throne mcp [options] TOOL [--param value]... [--req-json JSON | --stdin] [--json]
 //       calls it. A text answer that is JSON is printed as JSON, other text as
 //       it is; --json prints the whole result. A tool's error exits 1.
 //
-// The default server is lasso at $LASSO_URL, else this machine's
-// (127.0.0.1:$LASSO_PORT, 8390 by default), as this terminal
+// The default server is throne at $THRONE_URL, else this machine's
+// (127.0.0.1:$THRONE_PORT, 8390 by default), as this terminal
 // ($HC_TERMINAL_ID) when there is one. A header's value can be env:NAME or
 // file:PATH, so a token stays out of the command line.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { readFileSync } from "node:fs"
-import { lassoVersion } from "./version.ts"
+import { throneVersion } from "./version.ts"
 
 type Env = Record<string, string | undefined>
 type Json = Record<string, unknown>
@@ -37,12 +37,12 @@ export class McpCliError extends Error {
 
 const usageError = (message: string) => new McpCliError(message, 2)
 
-/** This lasso's /mcp: $LASSO_URL, else 127.0.0.1:$LASSO_PORT (8390). */
+/** This throne's /mcp: $THRONE_URL, else 127.0.0.1:$THRONE_PORT (8390). */
 export const localMcp = (env: Env = process.env): string => {
-  const url = env.LASSO_URL?.trim()
+  const url = env.THRONE_URL?.trim()
   const base = url
     ? url.replace(/\/+$/, "")
-    : `http://127.0.0.1:${env.LASSO_PORT?.trim() || "8390"}`
+    : `http://127.0.0.1:${env.THRONE_PORT?.trim() || "8390"}`
   return `${base}/mcp`
 }
 
@@ -449,8 +449,8 @@ export function parseOptions(
   }
   if (!options.url) {
     options.url = localMcp(env)
-    // This lasso hears who is calling: the terminal, as its other commands say it.
-    if (env.HC_TERMINAL_ID) options.headers["X-Lasso-Terminal"] = env.HC_TERMINAL_ID
+    // This throne hears who is calling: the terminal, as its other commands say it.
+    if (env.HC_TERMINAL_ID) options.headers["X-Throne-Terminal"] = env.HC_TERMINAL_ID
   }
   for (const pair of given) {
     const [name, header] = headerPair(pair, env)
@@ -466,7 +466,7 @@ export interface McpSession {
 }
 
 async function connect(options: Options): Promise<{ session: McpSession; close(): Promise<void> }> {
-  const client = new Client({ name: "lasso mcp", version: lassoVersion })
+  const client = new Client({ name: "throne mcp", version: throneVersion })
   const transport = new StreamableHTTPClientTransport(new URL(options.url), {
     requestInit: { headers: options.headers },
   })
@@ -539,7 +539,7 @@ function envelope(result: Json): Json {
 }
 
 function help(io: Out, alias: string, tool: Tool, params: ReadonlyArray<Parameter>) {
-  const lines = [`usage: lasso mcp ${alias} [options]`, tool.description ?? "", ""]
+  const lines = [`usage: throne mcp ${alias} [options]`, tool.description ?? "", ""]
   if (!params.some((p) => p.name === "schema")) {
     lines.push("  --schema  Print the raw tool definition")
   }
@@ -602,7 +602,7 @@ export async function mcpCommand(
     const exact = tools.findIndex((tool) => tool.name === query)
     if (exact >= 0) at = exact
   }
-  if (at < 0) throw new McpCliError(`no tool named '${query}'; run lasso mcp for the list`)
+  if (at < 0) throw new McpCliError(`no tool named '${query}'; run throne mcp for the list`)
   const tool = tools[at]!
   if (options.schema !== undefined) {
     emit(io, tool)
@@ -645,14 +645,14 @@ export async function mcpCommand(
     text = JSON.stringify(result.structuredContent)
   }
   if (failed) {
-    io.err(`lasso mcp: ${text || "tool reported an error"}\n`)
+    io.err(`throne mcp: ${text || "tool reported an error"}\n`)
     return 1
   }
   writeResult(io, text)
   return 0
 }
 
-/** `lasso mcp …`: its exit status. */
+/** `throne mcp …`: its exit status. */
 export async function runMcpCli(
   args: ReadonlyArray<string>,
   env: Env = process.env,
@@ -680,7 +680,7 @@ export async function runMcpCli(
       io,
     )
   } catch (error) {
-    errors.push(`lasso mcp: ${(error as Error).message}\n`)
+    errors.push(`throne mcp: ${(error as Error).message}\n`)
     code = error instanceof McpCliError ? error.code : 1
   } finally {
     await closing?.().catch(() => {})

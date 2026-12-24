@@ -207,7 +207,7 @@ describe("DocPage", () => {
         .toBeAbsent()
         .expect(
           Locator.text(
-            "This server provides read-only access. To edit, open the doc on the primary Lasso server.",
+            "This server provides read-only access. To edit, open the doc on the primary Throne server.",
           ),
         )
         .toExist()

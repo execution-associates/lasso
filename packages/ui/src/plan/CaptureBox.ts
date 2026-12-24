@@ -5,7 +5,7 @@
 // agent on it in its place's repo; Escape closes it.
 import { Command, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { leadYou, PlanSnapshot, Project } from "@lasso/protocol"
+import { leadYou, PlanSnapshot, Project } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { Modal } from "../ui/Modal.ts"
 import { startAgent } from "../client.ts"
@@ -53,7 +53,7 @@ const Add = Command.make(
     }),
 )
 
-/** Where ⌘↵ starts its agent: the place's first repo lasso knows, as a project folder. */
+/** Where ⌘↵ starts its agent: the place's first repo throne knows, as a project folder. */
 export const repoFor = (
   plan: PlanSnapshot,
   text: string,
@@ -133,7 +133,7 @@ export const Capture = Html.component({
     plan: Schema.NullOr(PlanSnapshot),
     context: Context,
     text: Schema.String,
-    /** The project folders lasso knows: where ⌘↵ starts an agent. */
+    /** The project folders throne knows: where ⌘↵ starts an agent. */
     projects: Schema.Array(Project),
     scheme: Schema.Literals(["light", "dark"]),
   }),
@@ -158,7 +158,7 @@ export const Capture = Html.component({
       const repo = repoFor(plan, text, $.props.context, $.props.projects)
       if (repo === null)
         return $.evolve({
-          said: "No repo for an agent here: give the area or project a repo lasso knows, or press ↵.",
+          said: "No repo for an agent here: give the area or project a repo throne knows, or press ↵.",
           error: true,
         })
       const title = parseCapture(text, plan.today).title

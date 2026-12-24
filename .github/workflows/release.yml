@@ -1,13 +1,13 @@
 name: release
 
 # A version tag (v9.0.0) publishes a GitHub Release: one archive per platform
-# holding the lasso binary (the UI and every command built into it),
-# lasso-ask and lasso-ask-wait (links to lasso, which runs as the command a
+# holding the throne binary (the UI and every command built into it),
+# throne-ask and throne-ask-wait (links to throne, which runs as the command a
 # link is named for) and the Claude Code mod, plus checksums.txt and
 # install.sh, which installs the newest archive.
 #
-# The archives are named lasso-<version>-<os>-<arch>.tar.gz. Lasso 8's
-# `lasso update` downloads a bare lasso-<os>-<arch> asset from the newest
+# The archives are named throne-<version>-<os>-<arch>.tar.gz. Throne 8's
+# `throne update` downloads a bare throne-<os>-<arch> asset from the newest
 # release; no such asset exists here, so an 8.x install refuses to update
 # instead of replacing itself with this different program.
 
@@ -47,14 +47,14 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           mkdir -p out
           for name in linux-x64 linux-arm64 darwin-arm64; do
-            stage="build/lasso-${version}-${name}"
+            stage="build/throne-${version}-${name}"
             mkdir -p "$stage"
-            bun scripts/compile-server.ts "$stage/lasso" --target="bun-${name}"
-            ln -s lasso "$stage/lasso-ask"
-            ln -s lasso "$stage/lasso-ask-wait"
+            bun scripts/compile-server.ts "$stage/throne" --target="bun-${name}"
+            ln -s throne "$stage/throne-ask"
+            ln -s throne "$stage/throne-ask-wait"
             cp -R mod "$stage/mod"
             rm -rf "$stage/mod/.claude-plugin/types"
-            tar -C build -czf "out/lasso-${version}-${name}.tar.gz" "lasso-${version}-${name}"
+            tar -C build -czf "out/throne-${version}-${name}.tar.gz" "throne-${version}-${name}"
           done
           (cd out && sha256sum *.tar.gz > checksums.txt)
           cp install.sh out/install.sh
@@ -68,7 +68,7 @@ jobs:
           # Not Latest yet: the README links to releases/latest/download/<name>,
           # and the desktop apps attach later. `mise run desktop:release` (infra/release.ts)
           # marks it once every one of them is there.
-          gh release create "$GITHUB_REF_NAME" out/* --title "lasso ${GITHUB_REF_NAME}" --latest=false "$@"
+          gh release create "$GITHUB_REF_NAME" out/* --title "throne ${GITHUB_REF_NAME}" --latest=false "$@"
 
   # The desktop app (desktop/) for Windows and Linux, attached to the same
   # release with their update signatures and a latest.json naming them. The
@@ -112,7 +112,7 @@ jobs:
           # still runs, with no update signatures.
           args: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY == '' && '--config src-tauri/tauri.no-updater.conf.json' || '' }}
           tagName: ${{ github.ref_name }}
-          releaseName: lasso ${{ github.ref_name }}
+          releaseName: throne ${{ github.ref_name }}
           # One job writes latest.json, after both are built (updater-json):
           # two jobs merging into it at once lose a platform.
           includeUpdaterJson: false
@@ -131,12 +131,14 @@ jobs:
           # no path matches its pattern.
           jq -r '.[]' <<<"$PATHS" | tr -d '\r' | while IFS= read -r path; do
             case "$path" in
-              *.AppImage) cp "$path" stable/Lasso-linux-x86_64.AppImage ;;
-              *.deb) cp "$path" stable/Lasso-linux-amd64.deb ;;
-              *-setup.exe) cp "$path" stable/Lasso-windows-x64-setup.exe ;;
-              *.msi) cp "$path" stable/Lasso-windows-x64.msi ;;
+              *.AppImage) cp "$path" stable/Throne-linux-x86_64.AppImage ;;
+              *.deb) cp "$path" stable/Throne-linux-amd64.deb ;;
+              *-setup.exe) cp "$path" stable/Throne-windows-x64-setup.exe ;;
+              *.msi) cp "$path" stable/Throne-windows-x64.msi ;;
             esac
           done
+          # Links to the former-name downloads still reach the newest.
+          for file in stable/Throne-*; do cp "$file" "stable/Lasso-${file#stable/Throne-}"; done # former-name
           gh release upload "$GITHUB_REF_NAME" stable/* --clobber
 
   # latest.json for the updater: Windows (the NSIS installer) and Linux (the

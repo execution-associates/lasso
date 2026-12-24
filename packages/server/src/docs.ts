@@ -1,5 +1,5 @@
-import type { Db } from "@lasso/chat-server/pg"
-import { validateBlocks, markdownOf, claimGuestClients } from "@lasso/docs"
+import type { Db } from "@throne/chat-server/pg"
+import { validateBlocks, markdownOf, claimGuestClients } from "@throne/docs"
 import { randomBytes } from "node:crypto"
 import * as Y from "yjs"
 import {
@@ -594,7 +594,7 @@ export class DocStore {
       if (authorizeGuest) {
         if (!(await authorizeGuest())) throw new DocError("Guest access changed", 403)
         // A guest writes only under client IDs it introduced. Every other ID
-        // in the state, and every ID a local editor holds, belongs to lasso.
+        // in the state, and every ID a local editor holds, belongs to throne.
         const local = reserved?.()
         try {
           fresh = claimGuestClients(
@@ -714,7 +714,7 @@ export class DocStore {
       if (authorizeGuest) {
         // A guest's change and the binding of its client IDs commit before any
         // local editor or new reader sees them. Otherwise a crash could leave an
-        // owner's browser holding guest items that lasso no longer binds, and
+        // owner's browser holding guest items that throne no longer binds, and
         // its next state-vector diff would bring them back unbound.
         try {
           await this.save(live, "binary")

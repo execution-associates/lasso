@@ -37,26 +37,26 @@ test("the ask tools, and the note naming them only where they are", () => {
   const noted = withAsksNote(withAsksNote(sections, true), true)
   expect(noted.filter((one) => one.id === ASKS_NOTE_ID).length).toBe(1)
   // The answer is typed into the session's terminal; the Monitor is only for a pull.
-  expect(ASKS_NOTE).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+  expect(ASKS_NOTE).toContain("[throne inbox] <ask_id> answered <choice> <text>")
   expect(ASKS_NOTE).toContain("You need no Monitor")
-  expect(ASKS_NOTE).toContain("lasso-ask-wait <ask_id>")
+  expect(ASKS_NOTE).toContain("throne-ask-wait <ask_id>")
 })
 
-test("after ask_user: nothing to arm when lasso types the answer, the Monitor when it does not", () => {
-  const pushed = askNext({ delivery: "push", wait_command: "lasso-ask-wait aask_1" })
-  expect(pushed).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+test("after ask_user: nothing to arm when throne types the answer, the Monitor when it does not", () => {
+  const pushed = askNext({ delivery: "push", wait_command: "throne-ask-wait aask_1" })
+  expect(pushed).toContain("[throne inbox] <ask_id> answered <choice> <text>")
   expect(pushed).toContain("No Monitor is needed")
   expect(pushed).not.toContain("Arm the Monitor")
-  // A pull, and a lasso from before it said which: the wait command, as it always was.
+  // A pull, and a throne from before it said which: the wait command, as it always was.
   for (const filed of [
-    { delivery: "pull", wait_command: "lasso-ask-wait aask_1" },
-    { wait_command: "lasso-ask-wait aask_1" },
+    { delivery: "pull", wait_command: "throne-ask-wait aask_1" },
+    { wait_command: "throne-ask-wait aask_1" },
   ]) {
-    expect(askNext(filed)).toContain("Arm the Monitor tool on: lasso-ask-wait aask_1")
+    expect(askNext(filed)).toContain("Arm the Monitor tool on: throne-ask-wait aask_1")
   }
 })
 
-test("a dialog's questions become asks, and lasso's answers its result", () => {
+test("a dialog's questions become asks, and throne's answers its result", () => {
   const questions = [
     {
       question: "Which db?",
@@ -70,7 +70,7 @@ test("a dialog's questions become asks, and lasso's answers its result", () => {
     { question: "Name?", header: "Name", options: [], multiSelect: false, kind: "text" },
   ]
   const asks = dialogAsks(questions, "dialog:k")!
-  // Two questions are one dialog: lasso shows one card and sends both answers at once.
+  // Two questions are one dialog: throne shows one card and sends both answers at once.
   expect(asks[0]).toEqual({
     question: "Which db?",
     why: "Postgres: the usual",
@@ -85,9 +85,9 @@ test("a dialog's questions become asks, and lasso's answers its result", () => {
   expect(asks[1]?.group).toEqual({ key: "dialog:k", index: 1, size: 2 })
   // One question stands alone.
   expect(dialogAsks([questions[0]], "dialog:k")![0]).not.toHaveProperty("group")
-  expect(dialogResult(questions, ["Postgres", "lasso-two"])).toEqual({
+  expect(dialogResult(questions, ["Postgres", "throne-two"])).toEqual({
     questions,
-    answers: { "Which db?": "Postgres", "Name?": "lasso-two" },
+    answers: { "Which db?": "Postgres", "Name?": "throne-two" },
   })
   // A multi-select or a number stays in the terminal alone.
   expect(dialogAsks([{ ...questions[0], multiSelect: true }], "k")).toBeNull()
@@ -104,7 +104,7 @@ test("ids, answers and permission prompts as the person reads them", () => {
   expect(permissionQuestion("WebFetch", {})).toBe("Allow WebFetch?")
 })
 
-test("a session outside lasso's terminals is called by its folder and machine; a connector's answer is its JSON", () => {
+test("a session outside throne's terminals is called by its folder and machine; a connector's answer is its JSON", () => {
   expect(sessionTitle("/home/t/src/site", "box.example.test\n")).toBe("Claude Code in site on box")
   expect(sessionTitle("/", "")).toBe("A Claude Code session")
   expect(sessionTitle("/srv/app", "bad!name")).toBe("Claude Code in app")
@@ -127,7 +127,7 @@ test("a blocked call's ask: the same call keeps one key, another call gets its o
 test("an inbox line's ask and choice, and what the agent is told", () => {
   expect(
     inboxAnswers(
-      "[lasso inbox] aask_Ab-1 answered allow Allow it\n[lasso inbox] aask_x2 dismissed",
+      "[throne inbox] aask_Ab-1 answered allow Allow it\n[throne inbox] aask_x2 dismissed",
     ),
   ).toEqual([
     { id: "aask_Ab-1", choice: "allow" },
@@ -164,7 +164,7 @@ test("a plan dialog's first option is read off its screen, wrapped lines joined;
   expect(planFirstOption("")).toBeNull()
 })
 
-test("a plan's ask offers the dialog's first option only where lasso can press it, and keeps lasso's length", () => {
+test("a plan's ask offers the dialog's first option only where throne can press it, and keeps throne's length", () => {
   const long = "x".repeat(9000)
   const pressable = planAsk(long, "Yes, auto mode")
   expect(pressable.options).toEqual([{ id: "approve", label: "Yes, auto mode" }])

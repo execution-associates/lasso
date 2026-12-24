@@ -1,5 +1,5 @@
-// Other Claude Code mods' panes, in an agent's Chat: what the lasso mod mirrors
-// to lasso (mod/hooks/panes.ts, the server's mod-panes.ts), drawn read only.
+// Other Claude Code mods' panes, in an agent's Chat: what the throne mod mirrors
+// to throne (mod/hooks/panes.ts, the server's mod-panes.ts), drawn read only.
 // A pane is a mod's render tree, plain data in Claude Code's element table
 // (Box, Text, Markdown, Code, Progress, Link, Button, Input, Select, …); every
 // string in it is the mod's data, drawn as text, never markup. Its controls are

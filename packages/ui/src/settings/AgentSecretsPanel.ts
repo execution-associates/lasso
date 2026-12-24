@@ -100,15 +100,15 @@ const Draft = Schema.Struct({
   template: Schema.String,
 })
 const emptyDraft = { name: "", value: "", note: "", host: "", header: "", template: "" }
-/** A variable's name, as `lasso secret exec` sets it (the server's rule, fnox.ts). */
+/** A variable's name, as `throne secret exec` sets it (the server's rule, fnox.ts). */
 const nameRule = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/** Where a secret's value lives: in lasso, or the 1Password reference as written. */
+/** Where a secret's value lives: in throne, or the 1Password reference as written. */
 const source = (secret: AgentSecret) =>
   secret.linked !== undefined
     ? `Linked: ${secret.linked.vault} › ${secret.linked.item}`
     : secret.onePassword === undefined
-      ? "In Lasso"
+      ? "In Throne"
       : `1Password ${secret.onePassword}`
 
 /** At most this many rows; a search narrows the rest. */
@@ -158,12 +158,12 @@ const uses = <M>(h: Html.H<M>, secret: AgentSecret) => {
 }
 
 /**
- * Settings › Connections › Secrets: every key lasso keeps, one kind. Each has a name (the
- * variable `lasso secret exec` sets), a note, a value typed into a masked
- * field (kept in lasso, or an op://vault/item/field reference read from
- * 1Password and cached for an hour), and optionally a host lasso's tap sends
+ * Settings › Connections › Secrets: every key throne keeps, one kind. Each has a name (the
+ * variable `throne secret exec` sets), a note, a value typed into a masked
+ * field (kept in throne, or an op://vault/item/field reference read from
+ * 1Password and cached for an hour), and optionally a host throne's tap sends
  * it to as a header. A value is never shown again, and is masked from every
- * session's model. They change only from this machine's own lasso: through
+ * session's model. They change only from this machine's own throne: through
  * Access the server refuses it.
  */
 export const AgentSecretsPanel = Html.component({
@@ -257,10 +257,10 @@ export const AgentSecretsPanel = Html.component({
       title: "Secrets",
       hook: "agent-secrets",
       description:
-        "Every key your agents, bots and jobs use, kept sealed. A command gets one with lasso secret exec NAME -- command, a job by naming it in its settings, an API by sending it to its host as a header. Every value is masked as ⟨secret NAME⟩ in what a session sends its model; an agent can reveal one (read_secret) or unmask it in its own session. A value is never shown here, and they change only from this machine's own lasso, never through Access.",
+        "Every key your agents, bots and jobs use, kept sealed. A command gets one with throne secret exec NAME -- command, a job by naming it in its settings, an API by sending it to its host as a header. Every value is masked as ⟨secret NAME⟩ in what a session sends its model; an agent can reveal one (read_secret) or unmask it in its own session. A value is never shown here, and they change only from this machine's own throne, never through Access.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
-    if (model.absent) return Panel(h, panel, Empty(h, "Not available on this lasso."))
+    if (model.absent) return Panel(h, panel, Empty(h, "Not available on this throne."))
     if (model.loaded === null)
       return Panel(h, panel, error, model.error === null && Loading(h, "Loading the secrets…"))
     const all = model.loaded.secrets
@@ -383,14 +383,14 @@ export const AgentSecretsPanel = Html.component({
           "name",
           "Name",
           { placeholder: "RUNPOD_API_KEY", readonly: editing !== null },
-          "The variable lasso secret exec sets: letters, digits and underscores.",
+          "The variable throne secret exec sets: letters, digits and underscores.",
         ),
         input(
           "value",
           "Value",
           { type: "password", placeholder: editing === null ? "" : "Leave empty to keep it" },
           editing === null
-            ? "The key itself, kept in lasso and never shown again, or op://vault/item/field to read it from 1Password."
+            ? "The key itself, kept in throne and never shown again, or op://vault/item/field to read it from 1Password."
             : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
         ),
         input("note", "Note", { placeholder: "What it is for" }, "Optional."),
@@ -398,7 +398,7 @@ export const AgentSecretsPanel = Html.component({
           "host",
           "Send to host",
           { placeholder: "api.example.com" },
-          "Optional: lasso's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
+          "Optional: throne's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
         ),
         draft.host.trim() !== "" &&
           input(

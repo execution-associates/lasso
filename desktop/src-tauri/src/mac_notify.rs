@@ -23,7 +23,7 @@ struct Ivars {
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "LassoNotificationDelegate"]
+    #[name = "ThroneNotificationDelegate"]
     #[ivars = Ivars]
     struct Delegate;
 
@@ -111,7 +111,7 @@ pub fn notify(title: &str, body: &str, url: Option<&str>, tag: Option<&str>) {
     }
     let id = match tag {
         Some(tag) if !tag.is_empty() => NSString::from_str(tag),
-        _ => NSString::from_str(&format!("lasso-{}", std::process::id() as u128 ^ now())),
+        _ => NSString::from_str(&format!("throne-{}", std::process::id() as u128 ^ now())),
     };
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
     UNUserNotificationCenter::currentNotificationCenter()

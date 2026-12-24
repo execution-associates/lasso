@@ -23,7 +23,7 @@ import { ModelPicker, ModelPickerEvents } from "../ui/ModelPicker.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 
 const projects = [
-  { name: "lasso", path: "/w/lasso" },
+  { name: "throne", path: "/w/throne" },
   { name: "api", path: "/w/api" },
 ]
 const props = {
@@ -53,12 +53,12 @@ const props = {
 }
 const defaults = {
   kind: "git" as const,
-  project: "/w/lasso",
+  project: "/w/throne",
   machine: "devbox",
   // A profile a stored default once held: the dialog ignores it and opens on None.
   profile: "cyber",
   projects: {
-    "/w/lasso": { base: "origin/main", prefix: "you" },
+    "/w/throne": { base: "origin/main", prefix: "you" },
     "/w/api": { prefix: "api" },
   },
 }
@@ -262,7 +262,7 @@ describe("the new-agent dialog", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open()
-        const local = { ...defaults, projects: { "/w/lasso": { prefix: "you" } } }
+        const local = { ...defaults, projects: { "/w/throne": { prefix: "you" } } }
         settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: local })), 2)
         // Said as soon as it is known, with the offer to bring it up to date.
         s.expect(HtmlLocator.role("button", { name: "Update main and create" })).toExist()
@@ -276,8 +276,8 @@ describe("the new-agent dialog", () => {
             kind: "git",
             title: "Say hi",
             prompt: "Say hi",
-            project: "lasso",
-            cwd: "/w/lasso",
+            project: "throne",
+            cwd: "/w/throne",
             branch: "you/say-hi-0001",
             base: "",
             worktree: true,
@@ -319,8 +319,8 @@ describe("the new-agent dialog", () => {
           kind: "git",
           title: "Say hi",
           prompt: "Say hi",
-          project: "lasso",
-          cwd: "/w/lasso",
+          project: "throne",
+          cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
@@ -357,8 +357,8 @@ describe("the new-agent dialog", () => {
           kind: "git",
           title: "Say bye",
           prompt: "Say bye",
-          project: "lasso",
-          cwd: "/w/lasso",
+          project: "throne",
+          cwd: "/w/throne",
           branch: "you/say-bye-0002",
           base: "origin/main",
           worktree: true,
@@ -397,7 +397,7 @@ describe("the new-agent dialog", () => {
       )
       s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("omp")
       s.childEmit(ModelPicker, "omp", ModelPickerEvents.Chose({ value: "@slow" }))
-      // The model and effort hold for this opening only: never kept as lasso's defaults.
+      // The model and effort hold for this opening only: never kept as throne's defaults.
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("high")
       // No model profile for omp: it brings its own providers.
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
@@ -413,8 +413,8 @@ describe("the new-agent dialog", () => {
           kind: "git",
           title: "Say hi",
           prompt: "Say hi",
-          project: "lasso",
-          cwd: "/w/lasso",
+          project: "throne",
+          cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
@@ -462,8 +462,8 @@ describe("the new-agent dialog", () => {
           kind: "git",
           title: "Say hi",
           prompt: "Say hi",
-          project: "lasso",
-          cwd: "/w/lasso",
+          project: "throne",
+          cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
@@ -507,8 +507,8 @@ describe("the new-agent dialog", () => {
           kind: "git",
           title: "Say hi",
           prompt: "Say hi",
-          project: "lasso",
-          cwd: "/w/lasso",
+          project: "throne",
+          cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
@@ -534,7 +534,7 @@ describe("the new-agent dialog", () => {
     }),
   )
 
-  it.effect("starts on lasso's default project, with that project's own base", () =>
+  it.effect("starts on throne's default project, with that project's own base", () =>
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
@@ -545,8 +545,8 @@ describe("the new-agent dialog", () => {
           kind: "git",
           title: "Fix login",
           prompt: "Fix login",
-          project: "lasso",
-          cwd: "/w/lasso",
+          project: "throne",
+          cwd: "/w/throne",
           branch: "you/fix-login-0001",
           base: "origin/main",
           worktree: true,
@@ -631,7 +631,7 @@ describe("the new-agent dialog", () => {
   )
 
   it.effect(
-    "Advanced as today's lasso: plan mode, auto-title, extra flags and attachments ride the Create",
+    "Advanced as today's throne: plan mode, auto-title, extra flags and attachments ride the Create",
     () =>
       Effect.gen(function* () {
         const s = yield* open()
@@ -657,8 +657,8 @@ describe("the new-agent dialog", () => {
             kind: "git",
             title: "Look",
             prompt: "Look",
-            project: "lasso",
-            cwd: "/w/lasso",
+            project: "throne",
+            cwd: "/w/throne",
             branch: "you/look-0001",
             base: "origin/main",
             worktree: true,
@@ -689,7 +689,7 @@ describe("the new-agent dialog", () => {
       const s = yield* open()
       const { profile: _, ...noProfile } = defaults
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: noProfile })))
-      // The profile is under Advanced, as today's lasso has it; the row holds the model and effort.
+      // The profile is under Advanced, as today's throne has it; the row holds the model and effort.
       s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toExist()
       s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
@@ -714,13 +714,13 @@ describe("the prompt's paste", () => {
       s.expect(HtmlLocator.role("button", { name: "Uploading…" })).toExist()
       s.mounted(PromptPaste, {
         state: "landed",
-        text: "/home/you/.lasso/uploads/dropped-files/clipboard-x.png",
+        text: "/home/you/.throne/uploads/dropped-files/clipboard-x.png",
         start: 8,
         end: 8,
       })
         .expect(HtmlLocator.role("textbox", { name: "Prompt (optional)" }))
         .toHaveValue(
-          "look at \n/home/you/.lasso/uploads/dropped-files/clipboard-x.png\nthis please",
+          "look at \n/home/you/.throne/uploads/dropped-files/clipboard-x.png\nthis please",
         )
       s.mounted(PromptPaste, { state: "failed", text: "file too large", start: 0, end: 0 })
         .expect(HtmlLocator.role("alert"))
@@ -730,7 +730,7 @@ describe("the prompt's paste", () => {
 })
 
 describe("the prompt's draft", () => {
-  it.effect("opens on the prompt lasso kept, and closing keeps what was typed since", () =>
+  it.effect("opens on the prompt throne kept, and closing keeps what was typed since", () =>
     Effect.gen(function* () {
       const s = yield* open()
       s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "Pick up here" }))
@@ -768,9 +768,9 @@ describe("the prompt's draft", () => {
 describe("a refused Create", () => {
   it.effect("says why beside the button", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(Creator, { ...props, refused: "lasso did not answer" })
+      const s = yield* HtmlScene.make(Creator, { ...props, refused: "throne did not answer" })
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      s.expect(Locator.text("Could not start it: lasso did not answer")).toExist()
+      s.expect(Locator.text("Could not start it: throne did not answer")).toExist()
     }),
   )
 
@@ -797,7 +797,7 @@ describe("a refused Create", () => {
     }),
   )
 
-  it.effect("closing before anything was changed keeps lasso's defaults as they are", () =>
+  it.effect("closing before anything was changed keeps throne's defaults as they are", () =>
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))

@@ -4,7 +4,7 @@ import { checkSpec, importsOf } from "../src/jobs/spec.ts"
 
 test("workflow text cannot make the build install packages", () => {
   expect(
-    importsOf(`import { job } from "lasso/jobs"
+    importsOf(`import { job } from "throne/jobs"
     import "side-effect"
     export {thing} from "@scope/package/subpath"
     export const workflow = [{id:"skip",description:"Keep the existing import",next:{}}]
@@ -16,7 +16,7 @@ test("workflow text cannot make the build install packages", () => {
 test("bundles must be JavaScript even without a diagram; ordinary jobs retain TypeScript", () => {
   for (const code of [
     "const x: number = 1",
-    "import type { Workflow } from 'lasso/jobs'",
+    "import type { Workflow } from 'throne/jobs'",
     "const x = [] satisfies string[]",
   ]) {
     expect(() => checkSpec({ code: `// @bun\n${code}` })).toThrow(/plain JavaScript/)
@@ -47,7 +47,7 @@ test("invalid diagram metadata cannot silently redirect a job's graph", () => {
 
 test("exported job and run bindings follow forwarded context without recursing forever", () => {
   expect(
-    shapeOf(`import { job } from "lasso/jobs"
+    shapeOf(`import { job } from "throne/jobs"
     function deliver(batch, { step }) {
       return step("send", {description:"Send notes"}, () => batch)
     }
@@ -69,7 +69,7 @@ test("exported job and run bindings follow forwarded context without recursing f
 
 test("a map over items draws the steps its function takes, and one of a job draws the job", () => {
   expect(
-    shapeOf(`import { job } from "lasso/jobs"
+    shapeOf(`import { job } from "throne/jobs"
     export default job({ async run({ step, map }) {
       const items = await step("list", () => fetchAll())
       await map(items, async (item) => { await step("save", () => item) }, { concurrency: 8 })
@@ -85,7 +85,7 @@ test("a map over items draws the steps its function takes, and one of a job draw
 test("only the exported job contributes nodes, not bundled helpers, SQL or text", () => {
   expect(
     shapeOf(`
-    import { job as define } from "lasso/jobs"
+    import { job as define } from "throne/jobs"
     const unused = define({ async run({ step }) { await step("other", () => 1) } })
     function poll() {
       return define({ async run({ step: save, run }) {
@@ -109,7 +109,7 @@ test("only the exported job contributes nodes, not bundled helpers, SQL or text"
 
 test("typed context calls keep the SDK names, even without a literal description", () => {
   expect(
-    shapeOf(`import job from "lasso/jobs"
+    shapeOf(`import job from "throne/jobs"
     export default job({ async run(ctx) {
       await ctx.step('old', () => 1)
       await ctx.sleep(500, {description: 'Pause briefly'})
@@ -135,7 +135,7 @@ test("typed context calls keep the SDK names, even without a literal description
 
 test("a push to a bound webhook is a step of the shape, by the name the script has for it", () => {
   const shape = (params: string, call: string) =>
-    shapeOf(`import { job } from "lasso/jobs"
+    shapeOf(`import { job } from "throne/jobs"
       export default job({ async run(${params}) { const list = []; list.push("no"); await ${call} } })`)
   const expected = [{ kind: "push", name: "ORDERS" }]
   expect(shape("{ hooks }", `hooks.ORDERS.push("2 tickets")`)).toEqual(expected)

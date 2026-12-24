@@ -1,9 +1,9 @@
-// What starts runs on its own: schedules and lasso's events (webhooks: hook.ts).
+// What starts runs on its own: schedules and throne's events (webhooks: hook.ts).
 //
-// The clock runs in the lasso that holds the runner lease, once a second.
-// A schedule fires when its time comes, once however many lassos look
+// The clock runs in the throne that holds the runner lease, once a second.
+// A schedule fires when its time comes, once however many thrones look
 // (`advance` moves it for one of them); one that comes more than ten minutes
-// late (lasso was down) is moved on without firing, as chat jobs are, except
+// late (throne was down) is moved on without firing, as chat jobs are, except
 // a one-off, which fires up to an hour late. An event (an agent going idle, a
 // run ending, a bot's message) is kept in `job_events` until the clock has
 // matched it against the event triggers and started their runs, so none is

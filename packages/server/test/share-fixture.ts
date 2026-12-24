@@ -181,8 +181,8 @@ export async function fixture(now = Date.now) {
     db,
     {},
     {
-      LASSO_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-      LASSO_CLOUDFLARE_API_TOKEN: "test-only",
+      THRONE_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+      THRONE_CLOUDFLARE_API_TOKEN: "test-only",
     },
   )
   return { db, accounts, route, calls, fake, upload }

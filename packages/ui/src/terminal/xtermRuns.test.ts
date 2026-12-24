@@ -8,12 +8,12 @@ import { isXtermModule, splitGlyphRuns } from "./xtermRuns"
 const path = createRequire(import.meta.url).resolve("@xterm/xterm/lib/xterm.mjs")
 
 describe("splitGlyphRuns", () => {
-  test("finds its places in the xterm lasso installs", () => {
+  test("finds its places in the xterm throne installs", () => {
     expect(isXtermModule(path)).toBe(true)
     const code = readFileSync(path, "utf8")
     const split = splitGlyphRuns(code)
     expect(split).not.toBe(code)
-    expect(split).toContain("else if(this._lassoWasFill===this._lassoIsFill&&")
+    expect(split).toContain("else if(this._throneWasFill===this._throneIsFill&&")
   })
 
   test.skipIf(typeof document === "undefined")("mixed-width spans stay on the grid", async () => {

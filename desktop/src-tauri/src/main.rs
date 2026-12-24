@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    lasso_desktop_lib::run()
+    throne_desktop_lib::run()
 }

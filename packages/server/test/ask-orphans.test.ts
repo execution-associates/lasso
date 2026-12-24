@@ -1,7 +1,7 @@
-// An agent that left without lasso closing it: its asks leave the Inbox.
+// An agent that left without throne closing it: its asks leave the Inbox.
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import type { Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Terminal } from "@throne/protocol"
 import { AgentAsks } from "../src/agent-asks.ts"
 import { AskOrphans } from "../src/ask-orphans.ts"
 import { memoryStore } from "../src/store.ts"
@@ -21,7 +21,7 @@ const terminal = (address: string): Terminal => ({
   status: { state: "idle", kind: null, msg: null },
   statusMs: null,
   turn: 1,
-  labels: { "lasso.kind": "agent" },
+  labels: { "throne.kind": "agent" },
   cols: 80,
   rows: 24,
   createdMs: 0,

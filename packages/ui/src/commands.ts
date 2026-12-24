@@ -2,7 +2,7 @@
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
 import { Command, Component } from "@effect/ui"
-import { Fleet } from "@lasso/protocol"
+import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import {
   pageUrl,
@@ -144,7 +144,7 @@ export const LoadUsage = Command.make("app/LoadUsage", {}, () =>
   }),
 )
 
-/** The next meeting on the calendar lasso is set up with (calendar.ts on the server). */
+/** The next meeting on the calendar throne is set up with (calendar.ts on the server). */
 export const LoadMeeting = Command.make("app/LoadMeeting", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadMeeting()
@@ -154,7 +154,7 @@ export const LoadMeeting = Command.make("app/LoadMeeting", {}, () =>
   }),
 )
 
-/** The asks chat holds open. A lasso with no chat answers 404: no asks, and nothing to say. */
+/** The asks chat holds open. A throne with no chat answers 404: no asks, and nothing to say. */
 export const LoadAsks = Command.make("app/LoadAsks", { args: { rev: Schema.Number } }, ({ rev }) =>
   Effect.promise(async () => {
     const read = await client.loadAsks()
@@ -197,7 +197,7 @@ export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
           const theme = fileTheme(raw)
           return theme ? [theme] : []
         }),
-        themesDir: read.themesDir ?? "~/.config/lasso/themes",
+        themesDir: read.themesDir ?? "~/.config/throne/themes",
         themeProblems: read.themeProblems ?? [],
       })
     } catch {
@@ -318,7 +318,7 @@ export const LoadOlderTranscript = Command.make(
 )
 
 // `chat` names the chat whose box the words came from, and `restore` is what
-// was in it: a send lasso refuses puts them back, so nothing typed is lost.
+// was in it: a send throne refuses puts them back, so nothing typed is lost.
 const ChatOrigin = { chat: Schema.NullOr(Schema.String), restore: Schema.String }
 
 const accepted = (chat: string | null) =>
@@ -536,7 +536,7 @@ export const NameTerminal = Command.make(
     }),
 )
 
-/** The same for a done agent, from the conversation lasso kept. */
+/** The same for a done agent, from the conversation throne kept. */
 export const NameParked = Command.make(
   "app/NameParked",
   { args: { id: Schema.Number } },
@@ -767,7 +767,7 @@ export const BotAction = Command.make(
       return message(
         action === "start"
           ? `Starting ${name}.`
-          : `Stopped ${name}. Lasso leaves it alone until you start it.`,
+          : `Stopped ${name}. Throne leaves it alone until you start it.`,
       )
     }),
 )
@@ -785,7 +785,7 @@ export const DismissBotAlert = Command.make(
     }),
 )
 
-/** The one dialog's Delete: lasso stops the bot if it runs, then forgets it. */
+/** The one dialog's Delete: throne stops the bot if it runs, then forgets it. */
 export const DeleteBot = Command.make(
   "app/DeleteBot",
   { args: { name: Schema.String } },
@@ -965,8 +965,8 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
   }),
 )
 
-/** Where this browser kept how the agents are listed, before lasso kept it: read once, to seed lasso's. */
-export const agentOrderKey = "lasso.agent-order"
+/** Where this browser kept how the agents are listed, before throne kept it: read once, to seed throne's. */
+export const agentOrderKey = "throne.agent-order"
 
 const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
@@ -979,7 +979,7 @@ const UiState = Schema.Struct({
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
 
-/** The UI's state lasso keeps: the folded sidebar sections and how the agents are listed. */
+/** The UI's state throne keeps: the folded sidebar sections and how the agents are listed. */
 export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
   Effect.promise(async () => {
     const answer = await request("GET", "/api/ui-state")
@@ -1255,7 +1255,7 @@ export const ExchangeDraft = Command.make(
     }),
 )
 
-/** One agent's Chat or Terminal, kept by lasso for every reload and device. */
+/** One agent's Chat or Terminal, kept by throne for every reload and device. */
 export const SaveAgentView = Command.make(
   "app/SaveAgentView",
   { args: { id: Schema.String, view: Schema.Literals(["chat", "terminal"]) } },
@@ -1266,7 +1266,7 @@ export const SaveAgentView = Command.make(
     }),
 )
 
-/** Saves what a Create picked as lasso's defaults, for every browser's next dialog. */
+/** Saves what a Create picked as throne's defaults, for every browser's next dialog. */
 export const SaveAgentDefaults = Command.make(
   "app/SaveAgentDefaults",
   { args: { change: client.AgentDefaultsChange } },
@@ -1501,7 +1501,7 @@ const channels = (css: string): [number, number, number, number] | undefined => 
 /**
  * The theme colour under a click in the editor's preview: the text's colour
  * where the click is on text, else the nearest ground behind it, matched to
- * the nearest of the theme's roles. A colour lasso mixes from two of them
+ * the nearest of the theme's roles. A colour throne mixes from two of them
  * finds the closer; one that is nowhere near any says so.
  */
 export const PickThemeColour = Command.make(

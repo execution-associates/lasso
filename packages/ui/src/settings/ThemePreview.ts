@@ -1,4 +1,4 @@
-// The theme editor's preview: lasso's own screens, made of its own parts
+// The theme editor's preview: throne's own screens, made of its own parts
 // (cards, buttons, badges, fields, the chat's blocks, the diff table), painted
 // by the theme being edited, on a desktop or a phone, alone or beside the theme
 // as it opened. The real views (the rail, Now) hold the page's focus refs, so
@@ -60,7 +60,7 @@ const Home = (h: H, phone: boolean) =>
             .children(
               h.span
                 .class("font-display text-16 font-bold tracking-label text-strong uppercase")
-                .children("Lasso"),
+                .children("Throne"),
               Badge(h, "2", "accent"),
             ),
           h.div.class("px-2").children(label(h, "Pinned")),
@@ -285,7 +285,7 @@ const Terminal = (h: H, theme: ThemeDef) => {
       lineHeight: String(t?.lineHeight ?? 1.4),
     })
     .children(
-      row(h, "1", ink(h, a.green, "~/lasso", true), ink(h, a.blue, " (main)"), " $ ls --color"),
+      row(h, "1", ink(h, a.green, "~/throne", true), ink(h, a.blue, " (main)"), " $ ls --color"),
       row(
         h,
         "2",
@@ -295,7 +295,7 @@ const Terminal = (h: H, theme: ThemeDef) => {
         "README.md  ",
         ink(h, a.magenta, "logo.png"),
       ),
-      row(h, "3", ink(h, a.green, "~/lasso", true), " $ bun test"),
+      row(h, "3", ink(h, a.green, "~/throne", true), " $ bun test"),
       row(
         h,
         "4",
@@ -305,7 +305,7 @@ const Terminal = (h: H, theme: ThemeDef) => {
       ),
       row(h, "5", ink(h, a.red, "✗"), " claude > maps roles ", ink(h, a.brightBlack, "[1ms]")),
       row(h, "6", ink(h, a.yellow, "  expected "), ink(h, a.brightYellow, '"#febe75"', true)),
-      row(h, "7", ink(h, a.brightBlack, "  ~/lasso/packages/ui/src/domain/themes.test.ts:42")),
+      row(h, "7", ink(h, a.brightBlack, "  ~/throne/packages/ui/src/domain/themes.test.ts:42")),
       row(
         h,
         "8",
@@ -316,7 +316,7 @@ const Terminal = (h: H, theme: ThemeDef) => {
       row(
         h,
         "9",
-        ink(h, a.green, "~/lasso", true),
+        ink(h, a.green, "~/throne", true),
         " $ ",
         h.span
           .style({ background: t?.selection ?? undefined })
@@ -371,7 +371,7 @@ const ClaudeCode = (h: H, theme: ThemeDef) => {
     })
     .children(
       row(h, "0", ink(h, c.claude, "✻ ", true), ink(h, c.text, "Welcome to Claude Code", true)),
-      row(h, "1", ink(h, c.subtle, "  /help for help · cwd: ~/lasso")),
+      row(h, "1", ink(h, c.subtle, "  /help for help · cwd: ~/throne")),
       row(h, "2", ink(h, c.text, "> "), "make the panels lighter"),
       row(h, "3", ink(h, c.success, "● "), "Read(packages/ui/src/app.css)"),
       row(h, "4", ink(h, c.subtle, "  ⎿  Read 1214 lines")),

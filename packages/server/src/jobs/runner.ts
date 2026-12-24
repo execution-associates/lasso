@@ -1,15 +1,15 @@
-// What a job's run does on lasso's machine. A run is its script, run in
-// parts: each part starts `bun .lasso-start.ts` in the revision's folder
+// What a job's run does on throne's machine. A run is its script, run in
+// parts: each part runs its starter file in the revision's folder
 // (build.ts) and ends when the script ends, fails, or stops to wait (exit
 // 75). A part replays the script from the top, and the SDK (sdk/jobs.ts)
-// asks lasso, at `/api/job-sdk/<op>` on the local listener with the part's
+// asks throne, at `/api/job-sdk/<op>` on the local listener with the part's
 // token, for what each step answered before; only steps not yet done run.
 //
 // A secret reaches the script only as an environment variable of a part,
-// and every value is cut out (••••) of what lasso keeps: the log, each
+// and every value is cut out (••••) of what throne keeps: the log, each
 // step's answer and error, the run's output.
 //
-// A job that fires a bot (spec.bot) runs no script: lasso fires it here
+// A job that fires a bot (spec.bot) runs no script: throne fires it here
 // (firePart), as the same workflow and the same recorded steps as
 // `ctx.botJob()`, so either picks up a run the other began.
 import type { Questions } from "../decisions/model.ts"
@@ -19,7 +19,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { bun, type Build, buildRevision, built, starterFile, refreshSdk } from "./build.ts"
+import { bun, type Build, buildRevision, built, refreshSdk } from "./build.ts"
 import { retryDelaySeconds, secretsOf, hooksOf } from "./spec.ts"
 import {
   JobError,
@@ -30,6 +30,8 @@ import {
   type StepStatus,
 } from "./store.ts"
 import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
+import { bothVariables } from "@throne/protocol"
+import { starterFile } from "./former-name.ts"
 
 /** Starts, cancels and wakes runs: DBOS's, once it is up (durable.ts). */
 export interface RunControl {
@@ -74,7 +76,7 @@ export interface RunnerDeps {
   /** After a run ends: events and alerts. */
   readonly ended?: (run: RunSummary) => Promise<void>
   /**
-   * True once lasso is shutting down (SIGTERM, SIGINT). A part whose script
+   * True once throne is shutting down (SIGTERM, SIGINT). A part whose script
    * dies then is not failed: it is left for DBOS to run again on the next start.
    */
   readonly stopping?: () => boolean
@@ -89,12 +91,12 @@ const answerCap = 1 << 20
 const suspendedExit = 75
 const mask = "••••"
 /**
- * How long a part whose script a signal ended waits for lasso's own signal
- * before it counts as failed: a restart signals the script and lasso at once
+ * How long a part whose script a signal ended waits for throne's own signal
+ * before it counts as failed: a restart signals the script and throne at once
  * (systemd's control-group kill), and the script's end can be seen first.
  */
 const signalGraceMs = 3000
-/** What a part answers when lasso is going away: nothing, so DBOS checkpoints nothing. */
+/** What a part answers when throne is going away: nothing, so DBOS checkpoints nothing. */
 const never = () => new Promise<never>(() => {})
 /** Where a run's own output goes: the log of its parts, each part a try. */
 export const runLog = "run"
@@ -225,7 +227,7 @@ export class JobRunner implements JobWorkService {
   // ---- starting runs -------------------------------------------------------
 
   /**
-   * Whether runs can start, waiting up to `ms` for DBOS to start: a lasso
+   * Whether runs can start, waiting up to `ms` for DBOS to start: a throne
    * just started takes webhooks before it is up.
    */
   async ready(ms: number): Promise<boolean> {
@@ -260,7 +262,7 @@ export class JobRunner implements JobWorkService {
       parent_id?: string
     },
   ): Promise<RunSummary> {
-    if (!this.control) throw new JobError("jobs are not running on this lasso (DBOS is down)", 503)
+    if (!this.control) throw new JobError("jobs are not running on this throne (DBOS is down)", 503)
     const job = await this.deps.store.must(ref)
     if (!job.enabled && how.trigger_kind !== "manual") {
       throw new JobError(`${job.name} is turned off`, 409)
@@ -305,7 +307,7 @@ export class JobRunner implements JobWorkService {
     input: unknown,
     trigger_id?: string,
   ) {
-    // A run's timeout is lasso's to keep (expire), not DBOS's: DBOS's would
+    // A run's timeout is throne's to keep (expire), not DBOS's: DBOS's would
     // stop the workflow without its end, and leave the run marked going.
     try {
       await this.control!.start(id, {
@@ -329,7 +331,7 @@ export class JobRunner implements JobWorkService {
    * replay goes on from there; without it, the whole script again.
    */
   async retry(runId: string, fromStep?: string): Promise<RunSummary> {
-    if (!this.control) throw new JobError("jobs are not running on this lasso (DBOS is down)", 503)
+    if (!this.control) throw new JobError("jobs are not running on this throne (DBOS is down)", 503)
     const run = await this.deps.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at === null) throw new JobError("that run is still going; cancel it first", 409)
@@ -447,7 +449,7 @@ export class JobRunner implements JobWorkService {
   /** Builds a revision's folder now (as it is saved), and keeps how that went. */
   async build(jobId: string, revision: number): Promise<Build> {
     const spec = await this.deps.store.specAt(jobId, revision)
-    // Lasso fires a bot's job itself: there is no script to make ready.
+    // Throne fires a bot's job itself: there is no script to make ready.
     if (spec.bot) return { ok: true, at: Date.now() }
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
@@ -475,7 +477,7 @@ export class JobRunner implements JobWorkService {
 
   begin: JobWorkService["begin"] = async (run, input) => {
     const job = await this.deps.store.must(input.job)
-    // A run lasso started has its row already; this makes it for a recovered one.
+    // A run throne started has its row already; this makes it for a recovered one.
     await this.deps.store.beginRun({
       id: run,
       job,
@@ -525,7 +527,7 @@ export class JobRunner implements JobWorkService {
         id,
         input: { job, revision: run.revision, trigger_kind: "retry", input },
       })
-      // Made already, by this step before lasso stopped: start that one (once
+      // Made already, by this step before throne stopped: start that one (once
       // started, DBOS takes its id again as the same run). Cancelled, nothing.
       const made = await store.run(id)
       if (made) {
@@ -582,11 +584,11 @@ export class JobRunner implements JobWorkService {
   /** One part of a run: its script from the top, until it ends or stops to wait. Never rejects. */
   part: JobWorkService["part"] = async (run, n) => {
     try {
-      // No new script while lasso shuts down: the part runs on the next start.
+      // No new script while throne shuts down: the part runs on the next start.
       if (this.stopping()) return await never()
       return await this.runPart(run, n)
     } catch (failure) {
-      // What failed may be lasso going away (its database closing): not the run's doing.
+      // What failed may be throne going away (its database closing): not the run's doing.
       if (this.stopping()) return await never()
       return { kind: "failed", error: failure instanceof Error ? failure.message : String(failure) }
     }
@@ -597,9 +599,9 @@ export class JobRunner implements JobWorkService {
   }
 
   /**
-   * Whether a part's script that did not end well was ended by lasso going
-   * away. A signal's end (systemd signals the script and lasso together)
-   * waits a little for lasso's own signal, which can come second.
+   * Whether a part's script that did not end well was ended by throne going
+   * away. A signal's end (systemd signals the script and throne together)
+   * waits a little for throne's own signal, which can come second.
    */
   private async cutOffByShutdown(proc: Bun.Subprocess): Promise<boolean> {
     if (this.stopping()) return true
@@ -653,26 +655,26 @@ export class JobRunner implements JobWorkService {
     await store.markRun(runId, "running")
     const runner = bun()
     const line = [...runner.command, starterFile].map(shellQuote).join(" ")
-    const proc = Bun.spawn(["/bin/sh", "-c", supervise, "lasso", line], {
+    const proc = Bun.spawn(["/bin/sh", "-c", supervise, "throne", line], {
       cwd: dir,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
       detached: true,
-      env: {
+      env: bothVariables({
         HOME: homedir(),
         PATH: process.env.PATH ?? "/usr/bin:/bin",
         LANG: process.env.LANG ?? "C.UTF-8",
         ...runner.env,
-        LASSO_URL: await this.deps.localUrl(),
-        LASSO_JOB_TOKEN: token,
-        LASSO_RUN_ID: runId,
-        LASSO_RUN_N: String(run.n),
-        LASSO_JOB: job.name,
-        LASSO_JOB_INPUT: JSON.stringify((await store.runInput(runId)) ?? null),
-        LASSO_JOB_SECRETS: names.join(","),
+        THRONE_URL: await this.deps.localUrl(),
+        THRONE_JOB_TOKEN: token,
+        THRONE_RUN_ID: runId,
+        THRONE_RUN_N: String(run.n),
+        THRONE_JOB: job.name,
+        THRONE_JOB_INPUT: JSON.stringify((await store.runInput(runId)) ?? null),
+        THRONE_JOB_SECRETS: names.join(","),
         ...env,
-      },
+      }),
     })
     this.groups.set(runId, proc.pid)
     // Cancelled while its packages installed or its secrets were read.
@@ -725,8 +727,8 @@ export class JobRunner implements JobWorkService {
     if (code === 0) {
       return { kind: "done", ...(part.output === undefined ? {} : { output: part.output }) }
     }
-    // Lasso is shutting down: whatever ended the script (a signal to its
-    // group, an SDK call lasso no longer answers), the part is left unanswered,
+    // Throne is shutting down: whatever ended the script (a signal to its
+    // group, an SDK call throne no longer answers), the part is left unanswered,
     // so DBOS checkpoints nothing and runs it again on recovery, finished
     // steps answered from job_run_steps. Failing it here would end the run.
     if (code !== 0 && code !== suspendedExit && (await this.cutOffByShutdown(proc))) {
@@ -774,7 +776,7 @@ export class JobRunner implements JobWorkService {
         await this.sdkCall(part, "step/end", { key, attempt, ok: true, output })
         return output
       } catch (failure) {
-        // Lasso going away is not the step's failure: it runs again on the next start.
+        // Throne going away is not the step's failure: it runs again on the next start.
         if (this.stopping()) return await never()
         const error = failure instanceof Error ? failure.message : String(failure)
         await this.sdkCall(part, "step/end", { key, attempt, ok: false, error, final: true })
@@ -839,7 +841,7 @@ export class JobRunner implements JobWorkService {
   // ---- the SDK's calls -------------------------------------------------------
 
   /**
-   * `POST /api/job-sdk/<op>`: what a part's script asks of lasso. Only on
+   * `POST /api/job-sdk/<op>`: what a part's script asks of throne. Only on
    * the local listener (main.ts), only with a part's token, only about its run.
    */
   async serveSdk(request: Request, op: string): Promise<Response> {
@@ -1006,7 +1008,7 @@ export class JobRunner implements JobWorkService {
             throw failure
           }
         }
-        // Not only for one just started: lasso may have stopped right after it was.
+        // Not only for one just started: throne may have stopped right after it was.
         if (kept?.status !== "waiting") await started(1, "child", "waiting")
         return { suspend: true }
       }

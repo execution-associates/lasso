@@ -1,9 +1,10 @@
 {
-  "name": "@lasso/protocol",
+  "name": "@throne/protocol",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./former-name": "./src/former-name.ts"
   },
   "scripts": {
     "check": "tsc -p ."

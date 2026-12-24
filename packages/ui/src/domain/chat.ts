@@ -1,7 +1,7 @@
-// Chat's people API as the UI reads it: the few wire shapes lasso shows,
+// Chat's people API as the UI reads it: the few wire shapes throne shows,
 // decoded at the boundary, and the rules over them. Chat is reached only
-// through lasso's own door, `/api/chat`, as the bots' owner.
-import { safeAskUrl } from "@lasso/protocol"
+// through throne's own door, `/api/chat`, as the bots' owner.
+import { safeAskUrl } from "@throne/protocol"
 import { Schema } from "effect"
 
 export const AskOption = Schema.Struct({
@@ -65,7 +65,7 @@ export const Ask = Schema.Struct({
   ),
   created_at: Schema.String,
   /**
-   * An agent's ask (lasso's own, not chat's): the terminal that asked, its
+   * An agent's ask (throne's own, not chat's): the terminal that asked, its
    * title then, its page, and what filed it (`tool`: ask_user; `hook`: the
    * mod's mirror of a dialog). `bot` is empty on one.
    */
@@ -75,7 +75,7 @@ export const Ask = Schema.Struct({
       title: Schema.String,
       page: Schema.optionalKey(Schema.String),
       source: Schema.Literals(["tool", "hook"]),
-      /** Answered in the agent's terminal only: lasso shows it. */
+      /** Answered in the agent's terminal only: throne shows it. */
       terminal_only: Schema.optionalKey(Schema.Boolean),
     }),
   ),
@@ -108,7 +108,7 @@ export type Ask = typeof Ask.Type
 /** Who asked: the bot, or the agent by its title. */
 export const askerOf = (ask: Ask): string => ask.agent?.title ?? ask.bot
 
-/** An agent's ask is lasso's own; a bot's is chat's. */
+/** An agent's ask is throne's own; a bot's is chat's. */
 export const isAgentAsk = (ask: { readonly id: string }): boolean => ask.id.startsWith("aask_")
 
 /** Where an ask is answered, dropped and reopened. */
@@ -146,7 +146,7 @@ export const JobsAnswer = Schema.Struct({ jobs: Schema.Array(Job) })
 export const JobAnswer = Schema.Struct({ job: Job })
 export const PreviewAnswer = Schema.Struct({ times: Schema.Array(Schema.String) })
 
-/** What `GET /api/chat/stream` says, one member per event name lasso reads. */
+/** What `GET /api/chat/stream` says, one member per event name throne reads. */
 export const StreamEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("hello") }),
   Schema.Struct({ type: Schema.Literal("ask"), ask: Ask }),
@@ -162,8 +162,8 @@ export type StreamEvent = typeof StreamEvent.Type
 const decodeEvent = Schema.decodeUnknownOption(StreamEvent)
 
 /**
- * One event of the stream as lasso reads it, from its name and its data, or
- * undefined for a name lasso has no use for or data that makes no sense.
+ * One event of the stream as throne reads it, from its name and its data, or
+ * undefined for a name throne has no use for or data that makes no sense.
  */
 export const streamEventOf = (name: string, data: string): StreamEvent | undefined => {
   let body: unknown
@@ -202,11 +202,11 @@ export const pressing = (ask: Ask): boolean =>
 export const undoable = (ask: Ask, now: number): boolean =>
   ask.state === "dropped" && ask.reopen_until !== undefined && ms(ask.reopen_until) > now
 
-/** Whether lasso still holds an ask: one that waits, or one whose drop can be undone. */
+/** Whether throne still holds an ask: one that waits, or one whose drop can be undone. */
 export const held = (ask: Ask, now: number): boolean => ask.state === "open" || undoable(ask, now)
 
 /**
- * The asks lasso holds once it learns of `ask`: it takes the place of an
+ * The asks throne holds once it learns of `ask`: it takes the place of an
  * older revision of itself, and leaves when it is settled for good.
  */
 export const withAsk = (asks: ReadonlyArray<Ask>, ask: Ask, now: number): ReadonlyArray<Ask> => {
@@ -217,7 +217,7 @@ export const withAsk = (asks: ReadonlyArray<Ask>, ask: Ask, now: number): Readon
 }
 
 /**
- * The asks lasso holds once chat has listed the open ones: those, and any
+ * The asks throne holds once chat has listed the open ones: those, and any
  * dropped here whose undo still runs, which the list of open asks leaves out.
  */
 export const withOpenAsks = (
@@ -310,7 +310,7 @@ export const closedWords = (ask: Ask): string => {
 export const doneAsk = (ask: Ask): boolean =>
   ask.state !== "open" && ask.category !== "permission" && ask.agent?.source !== "hook"
 
-/** The settled asks lasso holds once it learns of `ask`: it joins them when it closes, and leaves when it opens again. */
+/** The settled asks throne holds once it learns of `ask`: it joins them when it closes, and leaves when it opens again. */
 export const withClosedAsk = (closed: ReadonlyArray<Ask>, ask: Ask): ReadonlyArray<Ask> => {
   const known = closed.find((one) => one.id === ask.id)
   if (known && known.revision > ask.revision) return closed

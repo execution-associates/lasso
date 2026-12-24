@@ -1,4 +1,4 @@
-# The UI tests for Lasso for iPhone (scripts/simulator.ts test). They drive the
+# The UI tests for Throne for iPhone (scripts/simulator.ts test). They drive the
 # installed app by bundle ID, so the app's own project stays as Capacitor made
 # it. Runner exists only because a UI-test bundle needs a host.
 name: UITests
@@ -14,10 +14,10 @@ targets:
     settings:
       GENERATE_INFOPLIST_FILE: YES
       CODE_SIGN_IDENTITY: "-"
-  LassoUITests:
+  ThroneUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [LassoUITests]
+    sources: [ThroneUITests]
     dependencies:
       - target: Runner
     settings:
@@ -25,9 +25,9 @@ targets:
       TEST_TARGET_NAME: Runner
       CODE_SIGN_IDENTITY: "-"
 schemes:
-  LassoUITests:
+  ThroneUITests:
     build:
       targets:
-        LassoUITests: [test]
+        ThroneUITests: [test]
     test:
-      targets: [LassoUITests]
+      targets: [ThroneUITests]

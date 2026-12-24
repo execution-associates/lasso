@@ -1,4 +1,4 @@
-// Lasso's log as its API answers it (packages/server/src/log): entries, found
+// Throne's log as its API answers it (packages/server/src/log): entries, found
 // by words and filters; one entry whole; and what is kept.
 import { Schema } from "effect"
 import { send } from "../settings/client.ts"

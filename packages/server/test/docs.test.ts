@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
-import { blocksOf } from "@lasso/docs"
+import { blocksOf } from "@throne/docs"
 import * as Y from "yjs"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
 import { checkedReplica, DocStore, docLimit, docStateLimit, snapshotEvery } from "../src/docs.ts"
 

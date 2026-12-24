@@ -47,7 +47,7 @@ export const ExportPlanDocs = Command.make("settings/ExportPlanDocs", {}, () =>
     try {
       return M.SucceededExport({ exported: Schema.decodeUnknownSync(Exported)(answer.body) })
     } catch {
-      return M.Failed({ reason: "lasso's answer made no sense" })
+      return M.Failed({ reason: "throne's answer made no sense" })
     }
   }),
 )
@@ -67,9 +67,9 @@ export const countsLine = (counts: Counts): string =>
 /** What Duet's coordinator is told: where the export is, and how to import it. */
 export const duetMessage = (exported: Exported): string =>
   [
-    `Lasso's Plan and Library export is ready on lasso's machine at ${exported.dir} (manifest.json lists every file with its sha256).`,
+    `Throne's Plan and Library export is ready on throne's machine at ${exported.dir} (manifest.json lists every file with its sha256).`,
     `It holds ${countsLine(exported.counts)}.`,
-    "Every task, area, project, rhythm and doc carries its lasso id (lassoId): import only the ids Duet does not already hold, plus the docs, then reply with how many of each kind Duet holds, so Stephan can confirm before lasso removes anything. Nothing in lasso has been changed or marked.",
+    "Every task, area, project, rhythm and doc carries its throne id (throneId): import only the ids Duet does not already hold, plus the docs, then reply with how many of each kind Duet holds, so Stephan can confirm before throne removes anything. Nothing in throne has been changed or marked.",
   ].join(" ")
 
 export const SendExportToDuet = Command.make(
@@ -79,7 +79,7 @@ export const SendExportToDuet = Command.make(
     Effect.promise(async () => {
       const answer = await request("POST", "/api/duet/send", {
         message,
-        from: "Stephan, from lasso's Settings",
+        from: "Stephan, from throne's Settings",
       })
       return answer.ok ? M.SucceededSend() : M.Failed({ reason: answer.reason })
     }),
@@ -96,7 +96,7 @@ const Model = Schema.Struct({
 /**
  * Settings › Server › Export Plan and the Library: writes everything both hold
  * to a folder on this machine (export_plan_docs) and hands Duet's coordinator
- * its path. Only reads: nothing in lasso is changed.
+ * its path. Only reads: nothing in throne is changed.
  */
 export const MoveToDuetPanel = Html.component({
   name: "MoveToDuetPanel",
@@ -142,7 +142,7 @@ export const MoveToDuetPanel = Html.component({
       },
       Intro(
         h,
-        "Writes everything Plan and the Library hold to a folder on this machine: every task with its lasso id and history, areas, projects, milestones, updates, rhythms, and each doc as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. It only reads: nothing in lasso is changed.",
+        "Writes everything Plan and the Library hold to a folder on this machine: every task with its throne id and history, areas, projects, milestones, updates, rhythms, and each doc as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. It only reads: nothing in throne is changed.",
       ),
       model.error !== null && ErrorLine(h, model.error),
       model.exported !== null &&

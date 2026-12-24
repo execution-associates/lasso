@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { setupTargets } from "./event-targets.ts"
 import { wireJourney } from "./event-wire.ts"
 import type { System } from "./system.ts"
-import { mcpHeaders } from "@lasso/protocol"
+import { mcpHeaders } from "@throne/protocol"
 import { modernParams } from "../src/gateway/protocol.ts"
 
 interface Subscription {
@@ -59,7 +59,7 @@ export async function run(s: System) {
   assert.equal(frames[1].params._meta["io.modelcontextprotocol/subscriptionId"], "push-test")
   assert.equal(frames[3].result.resultType, "complete")
   // The external peer simulates the reverse proxy, posting the signed bytes
-  // directly to the real listener. No test exceptions in Lasso's DNS policy.
+  // directly to the real listener. No test exceptions in Throne's DNS policy.
   const callbacks = async () =>
     Bun.file(join(s.home, "callbacks"))
       .text()
@@ -199,10 +199,10 @@ export async function run(s: System) {
   const { terminals } = await s.api<{
     terminals: Array<{ address: string; live: boolean; labels: Record<string, string> }>
   }>("fleet")
-  const at = terminals.find((one) => one.live && one.labels["lasso.bot"] === bot)!.address
+  const at = terminals.find((one) => one.live && one.labels["throne.bot"] === bot)!.address
   const seenFrom = async (terminal: string) => {
     const got = await fetch(`${s.base}/api/log?query=UNTRUSTED_PAYLOAD`, {
-      headers: { "x-lasso-terminal": terminal },
+      headers: { "x-throne-terminal": terminal },
     })
     return ((await got.json()) as { entries: { to: string }[] }).entries.map((one) => one.to)
   }
@@ -221,7 +221,7 @@ export async function run(s: System) {
   assert.deepEqual(await seenFrom(helper.address), [`bot:${bot}`])
   assert.equal((await seenFrom(address)).length, 2)
   const asAgent = (n: number) =>
-    fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-lasso-terminal": address } })
+    fetch(`${s.base}/api/mcp-events/items/${n}`, { headers: { "x-throne-terminal": address } })
   assert.equal((await asAgent(seq(agent))).status, 200)
   assert.equal((await asAgent(seq(botSub))).status, 404)
   assert.deepEqual((await list()).find((r) => r.id === self.id)?.pendingSeqs, [])

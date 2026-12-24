@@ -1,6 +1,6 @@
 // A job webhook's signature checks (jobs/hook.ts), against the vectors the
 // Standard Webhooks spec and GitHub's docs publish, its limit, and how long it
-// waits for a lasso still starting. The journeys (e2e/jobs.ts, e2e/bot.ts)
+// waits for a throne still starting. The journeys (e2e/jobs.ts, e2e/bot.ts)
 // cover the requests themselves, one sent right after a restart among them.
 import { expect, test } from "bun:test"
 import {
@@ -58,7 +58,7 @@ test("a Standard Webhooks signature matches the spec's vector, among several, wi
   // The timestamp is signed: moving it breaks the signature.
   expect(refused(standardHeaders(standard.signature, standard.timestamp + 1)).ok).toBe(false)
   expect(refused(new Headers({ "webhook-signature": standard.signature })).ok).toBe(false)
-  // What lasso's test send signs, it takes.
+  // What throne's test send signs, it takes.
   const now = Date.now()
   const made = new Headers(signedHeaders("standard", standard.secret, body, "msg_x", now))
   expect(verifyStandard(standard.secret, made, body, now)).toEqual({ ok: true, delivery: "msg_x" })
@@ -91,7 +91,7 @@ test("a trigger's limit lets its burst through, then one a second, each trigger 
   expect(limiter.take("a")).toBe(1)
 })
 
-test("a webhook on a lasso still starting waits for its runs to start, and past its bound answers 503", async () => {
+test("a webhook on a throne still starting waits for its runs to start, and past its bound answers 503", async () => {
   const runner = new JobRunner({} as never)
   // Started while it waits: it goes on at once.
   const waited = runner.ready(5_000)
@@ -110,12 +110,12 @@ test("a webhook on a lasso still starting waits for its runs to start, and past 
     readyMs: 50,
   } as unknown as HookDeps
   const answer = await serveBotJobHook(
-    new Request("http://lasso/hooks/bots/echo/tide", {
+    new Request("http://throne/hooks/bots/echo/tide", {
       method: "POST",
       headers: { authorization: "Bearer k" },
       body: "{}",
     }),
-    new URL("http://lasso/hooks/bots/echo/tide"),
+    new URL("http://throne/hooks/bots/echo/tide"),
     deps,
   )
   expect(answer?.status).toBe(503)
@@ -140,7 +140,7 @@ test("requests that prove nothing are limited apart from the webhook's senders",
   const call = async (key?: string) =>
     (
       await serveJobHook(
-        new Request("http://lasso/hooks/jobs/trg_x", {
+        new Request("http://throne/hooks/jobs/trg_x", {
           method: "POST",
           headers: key ? { authorization: `Bearer ${key}` } : {},
           body: "{}",

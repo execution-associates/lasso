@@ -195,7 +195,7 @@ export const Palette = Html.component({
     items: Schema.Array(PaletteItem),
     /** The fleet has not answered yet: "Nothing is running" would not be true yet. */
     loading: Schema.optionalKey(Schema.Boolean),
-    /** Lasso has Plan: what is typed can be filed as a new task, the last row. */
+    /** Throne has Plan: what is typed can be filed as a new task, the last row. */
     newTask: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({ query: Schema.String, index: Schema.Number, done: Schema.Boolean }),

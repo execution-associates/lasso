@@ -2,7 +2,7 @@
 // after <words>`), for the chips under the field as it is typed. The
 // server's reading is the truth; this is a preview of it, and where it
 // cannot be sure it says less, never a guess.
-import type { AreaView, PlanSnapshot, ProjectView, TaskView } from "@lasso/protocol"
+import type { AreaView, PlanSnapshot, ProjectView, TaskView } from "@throne/protocol"
 import { addDays, weekdayOf } from "./days.ts"
 import { isOpen, projectName } from "./lens.ts"
 

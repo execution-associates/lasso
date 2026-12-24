@@ -3,7 +3,7 @@
 // ("the hello agent"), as a voice assistant passes them on. And the one row
 // every agent tool answers with, so list_agents, get_agent and whoami agree.
 import { hostname } from "node:os"
-import { botParentOf, pageOf, parentOf, terminalKind, type Terminal } from "@lasso/protocol"
+import { botParentOf, pageOf, parentOf, terminalKind, type Terminal } from "@throne/protocol"
 import { ActionError } from "./actions.ts"
 import { publicHostname } from "./cloudflare.ts"
 import { channelsFromLabels } from "./dev-channels.ts"
@@ -26,7 +26,7 @@ export const machineArg = (machine: string | null | undefined): string | null =>
 
 /**
  * The link that opens a terminal's page (a bot's its bot page), at the public
- * hostname in lasso's Cloudflare Access settings; no `url` when it has none.
+ * hostname in throne's Cloudflare Access settings; no `url` when it has none.
  */
 export const linkTo = (terminal: Pick<Terminal, "address" | "name" | "labels">) => {
   const host = publicHostname(process.env)
@@ -39,13 +39,13 @@ export const linkToNew = (address: string | null) =>
 
 /** One agent as every agent tool answers it. */
 /** A fork's labels: the session it was forked from, the terminal that ran it, and (Claude Code) its own session's id. */
-export const forkOfLabel = "lasso.forkOf"
-export const forkFromLabel = "lasso.forkFrom"
-export const forkSessionLabel = "lasso.forkSession"
+export const forkOfLabel = "throne.forkOf"
+export const forkFromLabel = "throne.forkFrom"
+export const forkSessionLabel = "throne.forkSession"
 
 /** What a fork is told before its prompt, in its first turn. */
 export const forkNote = (source: Terminal, task = true): string =>
-  `[lasso] You are a fork. Lasso started you as a new agent in a terminal of your own from a copy of ${source.title ? `"${source.title}" (${source.address})` : source.address}'s session: the conversation above is that agent's, up to the moment it forked you, and it goes on separately. Any tool call left unfinished above was its own. ${task ? "Your task follows." : "Do nothing yet: say in one line that you are a fork and wait for your task."}`
+  `[throne] You are a fork. Throne started you as a new agent in a terminal of your own from a copy of ${source.title ? `"${source.title}" (${source.address})` : source.address}'s session: the conversation above is that agent's, up to the moment it forked you, and it goes on separately. Any tool call left unfinished above was its own. ${task ? "Your task follows." : "Do nothing yet: say in one line that you are a fork and wait for your task."}`
 
 /** Where an agent was forked from, when it was. */
 const forkOf = (terminal: Terminal) => {
@@ -67,16 +67,16 @@ export function agentEntry(terminal: Terminal) {
     machine: machineOfAddress(terminal.address) ?? hostname().split(".")[0],
     title: terminal.title || terminal.name || terminal.program || terminal.address,
     name: terminal.name,
-    project: terminal.project ?? terminal.labels["lasso.project"] ?? null,
-    bot: terminal.labels["lasso.bot"] ?? null,
-    branch: terminal.labels["lasso.branch"] ?? null,
+    project: terminal.project ?? terminal.labels["throne.project"] ?? null,
+    bot: terminal.labels["throne.bot"] ?? null,
+    branch: terminal.labels["throne.branch"] ?? null,
     cwd: terminal.cwd,
     program: terminal.program,
     live: terminal.live,
     status: terminal.status?.state ?? null,
     waiting_on: terminal.status?.kind ?? null,
     summary: terminal.status?.msg ?? null,
-    started_by_lasso: "lasso.kind" in terminal.labels,
+    started_by_throne: "throne.kind" in terminal.labels,
     /** What it nests under in the sidebar: a terminal's address, or `bot:<name>` for a bot. */
     parent: parentOf(terminal) ?? null,
     /** The bot it works for, by name, when it nests under one. */
@@ -119,9 +119,9 @@ const haystack = (terminal: Terminal): string =>
     [
       terminal.title,
       terminal.name ?? "",
-      terminal.labels["lasso.bot"] ?? "",
+      terminal.labels["throne.bot"] ?? "",
       terminal.project ?? "",
-      terminal.labels["lasso.branch"] ?? "",
+      terminal.labels["throne.branch"] ?? "",
       terminal.cwd?.split("/").pop() ?? "",
     ].join(" "),
   ).join(" ")
@@ -155,7 +155,7 @@ export function findAgent(
   const named = pool.filter(
     (one) =>
       one.name?.toLowerCase() === lower ||
-      one.labels["lasso.bot"]?.toLowerCase() === lower ||
+      one.labels["throne.bot"]?.toLowerCase() === lower ||
       one.title.toLowerCase() === lower,
   )
   const pick = (found: ReadonlyArray<Terminal>): Terminal | undefined => {

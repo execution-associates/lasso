@@ -1,8 +1,8 @@
-// Which agents' asks the person has on screen in lasso: an agent's page with
+// Which agents' asks the person has on screen in throne: an agent's page with
 // its side area showing the Asks tab, in a browser tab that is visible. Each
 // page that shows them says so (`POST /api/agent-asks/viewed`) every
 // `VIEW_BEAT_MS` and when it stops; a word lasts `VIEW_TTL_MS`, so a page that
-// goes without a word (a closed laptop) stops counting. The lasso mod reads it
+// goes without a word (a closed laptop) stops counting. The throne mod reads it
 // for its own terminal (`GET /api/agent-asks/mine/viewed`, a long poll) and
 // keeps its ask band to one line while the asks are on screen here.
 // Held in memory: it is about now, and a restart forgets it within a beat.

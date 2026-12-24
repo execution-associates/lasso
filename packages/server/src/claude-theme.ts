@@ -1,21 +1,21 @@
-// Claude Code's theme, following lasso's. Claude Code has no theme that reads
-// the terminal's ground, so lasso picks one: an ANSI theme, which paints with
-// the terminal's own colours (the lasso theme's), on the scheme lasso shows.
+// Claude Code's theme, following throne's. Claude Code has no theme that reads
+// the terminal's ground, so throne picks one: an ANSI theme, which paints with
+// the terminal's own colours (the throne theme's), on the scheme throne shows.
 //
 // Two ways, chosen in Settings › Appearance (`appearance.claude`):
 // Claude Code's own colours (its prompt, permission and plan-mode marks,
-// success, error) come from the lasso theme in use on that scheme: its roles,
-// mapped by @lasso/protocol's claudeColoursOf, then the theme's own overrides.
+// success, error) come from the throne theme in use on that scheme: its roles,
+// mapped by @throne/protocol's claudeColoursOf, then the theme's own overrides.
 //
-// - follow (the default): lasso keeps one theme file, ~/.claude/themes/lasso.json,
+// - follow (the default): throne keeps one theme file, ~/.claude/themes/throne.json,
 //   on light-ansi or dark-ansi as the scheme on screen changes, and sets the
 //   person's global theme to it. Claude Code repaints a running session when
 //   that file changes, so every session follows, however it was started. One
 //   scheme for every screen: the last one a screen reported.
 // - launch: each session gets its theme as it starts (--settings), agents as
-//   lasso starts them and `claude` typed in a terminal lasso started (a bash
+//   throne starts them and `claude` typed in a terminal throne started (a bash
 //   function handed in its environment). The global setting is left as it was.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import {
   chmodSync,
   existsSync,
@@ -27,40 +27,40 @@ import {
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
-import { builtInThemeFiles, claudeColoursOf, type ThemeFile } from "@lasso/protocol"
+import { builtInThemeFiles, claudeColoursOf, formerName, type ThemeFile } from "@throne/protocol"
 import { promptBorders } from "./harness.ts"
 import type { OmpTheme } from "./omp-theme.ts"
 
 export type Scheme = "light" | "dark"
 export type ClaudeThemeChoice = "follow" | "launch"
 
-export const lassoThemeName = "lasso"
-/** Claude Code's name for lasso's theme file in ~/.claude/themes. */
-export const lassoThemeSetting = `custom:${lassoThemeName}`
+export const throneThemeName = "throne"
+/** Claude Code's name for throne's theme file in ~/.claude/themes. */
+export const throneThemeSetting = `custom:${throneThemeName}`
 
 /**
- * Lasso's theme on one scheme: the ANSI base, then Claude Code's colours from
- * the lasso theme in use on that scheme (protocol's claudeColoursOf: its roles,
+ * Throne's theme on one scheme: the ANSI base, then Claude Code's colours from
+ * the throne theme in use on that scheme (protocol's claudeColoursOf: its roles,
  * then its own overrides). A theme that leaves Claude Code to the ANSI colours,
- * or none at all, gets lasso's prompt border alone.
+ * or none at all, gets throne's prompt border alone.
  */
-export const lassoTheme = (scheme: Scheme, theme?: ThemeFile): string => {
+export const throneTheme = (scheme: Scheme, theme?: ThemeFile): string => {
   const colours = theme ? claudeColoursOf(theme) : {}
   return JSON.stringify({
-    name: "Lasso",
+    name: "Throne",
     base: `${scheme}-ansi`,
     overrides: Object.keys(colours).length > 0 ? colours : { ...promptBorders[scheme] },
   })
 }
 
-/** The --settings a session started in follow mode gets: lasso's theme, whatever the global one. */
+/** The --settings a session started in follow mode gets: throne's theme, whatever the global one. */
 export const followArgs: ReadonlyArray<string> = [
   "--settings",
-  JSON.stringify({ theme: lassoThemeSetting }),
+  JSON.stringify({ theme: throneThemeSetting }),
 ]
 
 const schemeKey = "claude_scheme"
-/** The global theme before lasso set its own, restored when the person picks launch. */
+/** The global theme before throne set its own, restored when the person picks launch. */
 const beforeKey = "claude_theme_before"
 /** No theme was set: a value no Claude Code theme takes (Postgres text holds no NUL). */
 const absent = "lasso:absent"
@@ -69,7 +69,7 @@ export interface ClaudeThemeDeps {
   readonly store: Db
   /** ~/.claude on this machine: settings.json and themes/ live there. */
   readonly home: string
-  /** Writes lasso's theme file on another machine; rejects when it cannot. */
+  /** Writes throne's theme file on another machine; rejects when it cannot. */
   readonly writeOn: (machine: string, body: string) => Promise<void>
   /** The person's own themes by id (themes.ts); the built-ins need none. */
   readonly themes?: { readonly get: (id: string) => ThemeFile | undefined }
@@ -83,7 +83,7 @@ export interface ClaudeThemeDeps {
 const shellQuote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 export class ClaudeTheme {
-  /** Machines lasso wrote its theme on, rewritten when the scheme changes. */
+  /** Machines throne wrote its theme on, rewritten when the scheme changes. */
   private readonly machines = new Set<string>()
 
   constructor(private readonly deps: ClaudeThemeDeps) {}
@@ -214,7 +214,7 @@ export class ClaudeTheme {
   }
 
   /**
-   * In follow mode, the arguments that put a session on lasso's theme, with
+   * In follow mode, the arguments that put a session on throne's theme, with
    * the file written on its machine; undefined in launch mode, or when the
    * file could not be written there (the caller falls back to launch's).
    */
@@ -233,7 +233,7 @@ export class ClaudeTheme {
   }
 
   /**
-   * In launch mode, the environment of a shell lasso starts: a `claude`
+   * In launch mode, the environment of a shell throne starts: a `claude`
    * function that starts every session typed there on these arguments
    * (bash reads exported functions from its environment, ahead of PATH and
    * of the login profile's PATH). Empty in follow mode, which needs none.
@@ -245,7 +245,7 @@ export class ClaudeTheme {
     }
   }
 
-  /** The lasso theme in use on a scheme, as Settings › Appearance picked it. */
+  /** The throne theme in use on a scheme, as Settings › Appearance picked it. */
   private async themeOn(scheme: Scheme): Promise<ThemeFile | undefined> {
     const picked = (await this.appearance())[scheme]
     const id =
@@ -259,30 +259,36 @@ export class ClaudeTheme {
     }
   }
 
-  /** Lasso's theme file as it stands: the scheme's, coloured by the lasso theme on it. */
+  /** Throne's theme file as it stands: the scheme's, coloured by the throne theme on it. */
   async body(): Promise<string> {
     const scheme = await this.scheme()
-    return lassoTheme(scheme, await this.themeOn(scheme))
+    return throneTheme(scheme, await this.themeOn(scheme))
   }
 
   private async writeLocal(): Promise<void> {
     const dir = join(this.deps.home, "themes")
     mkdirSync(dir, { recursive: true })
-    const file = join(dir, `${lassoThemeName}.json`)
     const body = await this.body()
+    this.writeTheme(join(dir, `${throneThemeName}.json`), body)
+    // Sessions started before throne had its name follow the file by the former one.
+    const former = join(dir, `${formerName(throneThemeName)}.json`)
+    if (existsSync(former)) this.writeTheme(former, body)
+  }
+
+  private writeTheme(file: string, body: string): void {
     if (existsSync(file) && readFileSync(file, "utf8") === body) return
     // Whole or not at all: a running session rereads it as it changes.
     writeFileSync(`${file}.${process.pid}`, body)
     renameSync(`${file}.${process.pid}`, file)
   }
 
-  /** Points the person's global theme at lasso's (on), or back to what it was (off). */
+  /** Points the person's global theme at throne's (on), or back to what it was (off). */
   private async setGlobal(on: boolean): Promise<void> {
     const path = join(this.deps.home, "settings.json")
     if (!existsSync(path)) {
       if (!on) return
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, `${JSON.stringify({ theme: lassoThemeSetting }, null, 2)}\n`)
+      writeFileSync(path, `${JSON.stringify({ theme: throneThemeSetting }, null, 2)}\n`)
       await this.setKv(beforeKey, absent)
       return
     }
@@ -292,18 +298,20 @@ export class ClaudeTheme {
     if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return
     const current = settings.theme
     if (on) {
-      if (current === lassoThemeSetting) return
-      await this.setKv(beforeKey, typeof current === "string" ? current : absent)
-      settings.theme = lassoThemeSetting
+      if (current === throneThemeSetting) return
+      // Its own under the former name is not what the person had: that is kept already.
+      if (current !== formerName(throneThemeSetting))
+        await this.setKv(beforeKey, typeof current === "string" ? current : absent)
+      settings.theme = throneThemeSetting
     } else {
-      if (current !== lassoThemeSetting) return
+      if (current !== throneThemeSetting && current !== formerName(throneThemeSetting)) return
       const before = await this.kv(beforeKey)
       if (before === undefined || before === absent) delete settings.theme
       else settings.theme = before
       await this.setKv(beforeKey, undefined)
     }
-    writeFileSync(`${real}.lasso`, `${JSON.stringify(settings, null, 2)}\n`)
-    chmodSync(`${real}.lasso`, statSync(real).mode & 0o7777)
-    renameSync(`${real}.lasso`, real)
+    writeFileSync(`${real}.throne`, `${JSON.stringify(settings, null, 2)}\n`)
+    chmodSync(`${real}.throne`, statSync(real).mode & 0o7777)
+    renameSync(`${real}.throne`, real)
   }
 }

@@ -1,8 +1,8 @@
 // Rhythms as Plan draws them: rates to keep (Duolingo daily, LinkedIn
 // 3/week), not tasks. The server works out each one's mark, streak and strip;
 // here they become words and cells, and a hit logged on this page shows at
-// once, before lasso answers. docs/design/plan-rhythms.md.
-import type { Cadence, PlanSnapshot, RhythmView } from "@lasso/protocol"
+// once, before throne answers. docs/design/plan-rhythms.md.
+import type { Cadence, PlanSnapshot, RhythmView } from "@throne/protocol"
 import { addDays, daysBetween, shortDate, weekdayOf } from "./days.ts"
 
 /** Weekdays as a cadence numbers them: 0 Monday to 6 Sunday. */
@@ -256,7 +256,7 @@ export const glanceLayoutOf = (
 /**
  * The rhythm with today's hit logged (or taken back), as the server will say
  * it: done today, today's cell kept, the week and the streak one more. The
- * page draws it at once; the next snapshot says what lasso worked out.
+ * page draws it at once; the next snapshot says what throne worked out.
  */
 export const withHit = (rhythm: RhythmView, today: string, on: boolean): RhythmView => {
   if (rhythm.doneToday === on) return rhythm
@@ -282,7 +282,7 @@ export const withHit = (rhythm: RhythmView, today: string, on: boolean): RhythmV
   }
 }
 
-/** What lasso says back on a hit, when its answer carries no words: "Duolingo: 13-day streak." */
+/** What throne says back on a hit, when its answer carries no words: "Duolingo: 13-day streak." */
 export const hitWords = (rhythm: RhythmView, undone: boolean): string => {
   if (undone) return `Took back today's ${rhythm.name}.`
   const said = chipWords(rhythm)
@@ -291,9 +291,9 @@ export const hitWords = (rhythm: RhythmView, undone: boolean): string => {
 
 /**
  * The rhythm with a hit logged (or taken back) on any day up to today, as
- * the page draws it before lasso answers: today as withHit says; a past
+ * the page draws it before throne answers: today as withHit says; a past
  * day's cell kept or missed, and its week one more or one less. The streak
- * and the mark wait for lasso's next snapshot.
+ * and the mark wait for throne's next snapshot.
  */
 export const withHitOn = (
   rhythm: RhythmView,

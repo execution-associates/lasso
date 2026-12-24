@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
 import { opendir, lstat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -34,7 +34,7 @@ const keyOf = (page: string, id: string) => `${page}/${id}`
 const secretName = "page_assets_hmac"
 
 // A restart preserves the frame URL. Only a shell that has polled this process
-// makes a URL live, even when the same database serves more than one lasso.
+// makes a URL live, even when the same database serves more than one throne.
 export class PageTokens {
   readonly #secret: Buffer
   private readonly live = new Map<string, { token: Buffer; until: number; nonce: string }>()

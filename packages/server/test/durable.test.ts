@@ -2,6 +2,7 @@
 // with a real DBOS in the test's Postgres database. DBOS is one per process,
 // so the file launches it once.
 import { afterEach, afterAll, beforeAll, expect, test } from "bun:test"
+import { sdkFolder, sdkPackage } from "../src/jobs/former-name.ts"
 import { existsSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { type Harness, harness, world } from "../../chat/server/test/helpers.ts"
@@ -13,7 +14,7 @@ import { HookLimiter, type HookDeps, serveBotJobHook } from "../src/jobs/hook.ts
 import { JobClock } from "../src/jobs/clock.ts"
 import { JobRunner } from "../src/jobs/runner.ts"
 import { JobStore } from "../src/jobs/store.ts"
-import { migrateLasso } from "../src/schema.ts"
+import { migrateThrone } from "../src/schema.ts"
 
 const OFFLINE = 60_000
 let h: Harness
@@ -34,14 +35,14 @@ const watchResults: Array<{ exit_code: number; timed_out: boolean; output: strin
   []
 /** Holds a watch's command until it resolves, while set. */
 let watchGate: ReturnType<typeof Promise.withResolvers<void>> | undefined
-/** A secret's value as lasso would serve it to a job's step. */
+/** A secret's value as throne would serve it to a job's step. */
 const secretValue = "s3cr3t-value-9f2"
 
 beforeAll(async () => {
   h = await harness({ jobOfflineMs: OFFLINE })
   w = await world(h)
   const updates = { passAt: async () => false } as unknown as ClaudeUpdates
-  await migrateLasso(h.store.db)
+  await migrateThrone(h.store.db)
   jobs = new JobStore(h.store.db)
   // The local listener's one route a job's script calls (main.ts).
   sdk = Bun.serve({
@@ -178,7 +179,7 @@ test("a bot's job made with its own tool fires as runs, coalesced into one event
     last_status: "dropped_offline",
     last_run_id: away.run.id,
   })
-  // Lasso fired it itself: no script was built or run for it.
+  // Throne fired it itself: no script was built or run for it.
   expect(existsSync(join(h.dir, "jobs", id))).toBe(false)
   expect((await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: "brief" })).status).toBe(
     200,
@@ -263,7 +264,7 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
   const mirror = await jobs.create({
     name: "jess.nightly",
     spec: {
-      code: 'import { job } from "lasso/jobs"\nexport default job({ run: (ctx) => ctx.botJob("j_nightly") })\n',
+      code: 'import { job } from "throne/jobs"\nexport default job({ run: (ctx) => ctx.botJob("j_nightly") })\n',
     },
     owner_kind: "bot",
     owner: "jess",
@@ -302,7 +303,7 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
     row("j_spent", "spent", { cron: "", once_at: Date.now() - 86400_000, next_run: null }),
     row("j_watch", "watch", { command: "df -h", timeout_seconds: 45, created_by: "bot" }),
     row("j_legacy", "legacy", {
-      webhook_key_hash: hash("lasso8-legacy-key"),
+      webhook_key_hash: hash("throne8-legacy-key"),
       legacy_hook: "jess/legacy",
     }),
     row("j_hooked", "hooked", { webhook_key_hash: hash("pwh_hooked_key") }),
@@ -373,7 +374,7 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
   expect(by("legacy")).toMatchObject({ webhook: true, legacy_path: "/hooks/bots/jess/legacy" })
   expect(by("hooked")).toMatchObject({ webhook: true, legacy_path: "/hooks/jobs/j_hooked" })
   // Their old addresses answer their old keys, and nothing else.
-  expect((await jobs.botWebhook("/hooks/bots/jess/legacy", "lasso8-legacy-key"))?.job_id).toBe(
+  expect((await jobs.botWebhook("/hooks/bots/jess/legacy", "throne8-legacy-key"))?.job_id).toBe(
     by("legacy").id,
   )
   expect((await jobs.botWebhook("/hooks/jobs/j_hooked", "pwh_hooked_key"))?.job_id).toBe(
@@ -425,7 +426,7 @@ const keyHash = (key: string) => new Bun.CryptoHasher("sha256").update(key).dige
 
 /** What the release before the move does to a chat job's Job (its bot-jobs.ts). */
 const mirrorCode = (id: string) =>
-  `import { job } from "lasso/jobs"\n\nexport default job({ run: (ctx) => ctx.botJob("${id}") })\n`
+  `import { job } from "throne/jobs"\n\nexport default job({ run: (ctx) => ctx.botJob("${id}") })\n`
 const mirrorOf = async (id: string, name: string, enabled: boolean) => {
   const job = await jobs.create({
     name: `jess.${name}`,
@@ -440,7 +441,7 @@ const mirrorOf = async (id: string, name: string, enabled: boolean) => {
 
 const hookDeps = (): HookDeps => ({ store: jobs, runner, limiter: new HookLimiter() })
 const post = async (path: string, key: string, body: string) => {
-  const url = new URL(`http://lasso${path}`)
+  const url = new URL(`http://throne${path}`)
   const answer = await serveBotJobHook(
     new Request(url, { method: "POST", headers: { authorization: `Bearer ${key}` }, body }),
     url,
@@ -806,7 +807,7 @@ const ended = async (id: string) => {
   return (await jobs.run(id))!
 }
 
-const script = (body: string) => `import { job } from "lasso/jobs"
+const script = (body: string) => `import { job } from "throne/jobs"
 import { appendFileSync, existsSync } from "node:fs"
 export default job({
   async run(ctx) {
@@ -828,7 +829,7 @@ const times = (file: string) => {
   }
 }
 
-test("a script's steps run, side by side when awaited together, a secret cut out of what lasso keeps", async () => {
+test("a script's steps run, side by side when awaited together, a secret cut out of what throne keeps", async () => {
   await make(
     "deploy",
     `    const built = await step("build", () => ({ artifact: input.branch + ".tgz", key: secrets.DEPLOY_KEY }))
@@ -1088,7 +1089,7 @@ test("a branch's own work between steps, quicker on a replay, does not mix it up
   expect(await jobs.readLog(again.id, "run")).not.toContain("did not ask in time")
 }, 60_000)
 
-test("a run begun before lasso kept its calls' order and places goes on after", async () => {
+test("a run begun before throne kept its calls' order and places goes on after", async () => {
   const marker = `${h.dir}/upgraded`
   await make(
     "upgraded",
@@ -1302,11 +1303,13 @@ test("a branch cut off before a step does not take another branch's answer for i
   }
 }, 60_000)
 
-test("a job built by an older lasso runs on this one's SDK", async () => {
+test("a job built by an older throne runs on this one's SDK", async () => {
   const job = await make("older", `    return await step("one", () => 1)`)
   expect((await runner.build(job.id, job.revision)).ok).toBe(true)
   const folder = join(h.dir, "jobs", job.id, `r${job.revision}`)
-  const files = [".lasso-sdk/jobs.ts", "node_modules/lasso/jobs.ts"].map((at) => join(folder, at))
+  const files = [`${sdkFolder}/jobs.ts`, `node_modules/${sdkPackage}/jobs.ts`].map((at) =>
+    join(folder, at),
+  )
   for (const file of files) {
     rmSync(file)
     await Bun.write(

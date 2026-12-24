@@ -1,5 +1,5 @@
-// The model gateway for a session that cannot reach lasso's loopback: a Claude
-// Code session in the cloud, whose lasso mod reaches lasso only through the
+// The model gateway for a session that cannot reach throne's loopback: a Claude
+// Code session in the cloud, whose throne mod reaches throne only through the
 // connector (`/mcp` behind Access). The mod sends each of a subagent's model
 // requests as a call of `model_gateway`, and takes the answer whole.
 //
@@ -50,11 +50,11 @@ export function gatewayRelay(
     flight.settled = (async () => {
       try {
         const response = await serve(
-          new Request(`http://lasso/llm${path}`, {
+          new Request(`http://throne/llm${path}`, {
             method: body === undefined ? "GET" : "POST",
             headers: {
               ...(body === undefined ? {} : { "content-type": "application/json" }),
-              ...(handOff ? { "x-lasso-can-hand-off": "1" } : {}),
+              ...(handOff ? { "x-throne-can-hand-off": "1" } : {}),
             },
             ...(body === undefined ? {} : { body }),
             signal: stop.signal,
@@ -74,7 +74,7 @@ export function gatewayRelay(
             type: "error",
             error: {
               type: "api_error",
-              message: `lasso's model gateway failed: ${(error as Error).message}`,
+              message: `throne's model gateway failed: ${(error as Error).message}`,
             },
           }),
         }
@@ -112,7 +112,7 @@ export function gatewayRelay(
   return {
     name: "model_gateway",
     description:
-      "The lasso mod's own, not for a model to call: carries one request of a Claude Code session's subagent to lasso's model gateway (a model from the pool that is not Anthropic's) and answers with the gateway's response. `path` and `body` start a request; while the answer says `done: false`, call again with its `id`.",
+      "The throne mod's own, not for a model to call: carries one request of a Claude Code session's subagent to throne's model gateway (a model from the pool that is not Anthropic's) and answers with the gateway's response. `path` and `body` start a request; while the answer says `done: false`, call again with its `id`.",
     inputSchema: {
       type: "object",
       properties: {

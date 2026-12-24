@@ -15,9 +15,9 @@ export const root = realpathSync(resolve(import.meta.dir, "../.."))
  * whichever checkout ran `isb up` last, and the other then builds, tests or
  * deploys a tree that is not its own).
  *
- * `lasso-<the path's last four characters>-<six of its sha256>`, each byte
+ * `throne-<the path's last four characters>-<six of its sha256>`, each byte
  * outside a-z0-9 written as x. isb.yaml labels the sandbox with the path
- * (lasso.checkout), so `isb prune -l lasso.checkout --missing-path` finds the
+ * (throne.checkout), so `isb prune -l throne.checkout --missing-path` finds the
  * sandboxes of checkouts that are gone.
  */
 export const sandboxName = (checkout: string): string => {
@@ -27,13 +27,13 @@ export const sandboxName = (checkout: string): string => {
     .subarray(-4)
     .toString()
   const hash = createHash("sha256").update(checkout).digest("hex").slice(0, 6)
-  return `lasso-${tail}-${hash}`
+  return `throne-${tail}-${hash}`
 }
 
 /** What isb.yaml takes from the environment: the checkout and its sandbox's name. */
 export const sandboxEnv = (checkout = root) => ({
-  LASSO_CHECKOUT: checkout,
-  LASSO_SANDBOX: sandboxName(checkout),
+  THRONE_CHECKOUT: checkout,
+  THRONE_SANDBOX: sandboxName(checkout),
 })
 
 export interface RunOptions {
@@ -153,7 +153,7 @@ export const tree = (checkout = root): string | undefined => {
  * tree does not run them a second time.
  */
 export const stampPath = (checkout = root): string =>
-  `${attempt(["git", "rev-parse", "--absolute-git-dir"], { cwd: checkout })}/lasso-verified`
+  `${attempt(["git", "rev-parse", "--absolute-git-dir"], { cwd: checkout })}/throne-verified`
 
 /** Whether the stamp names the tree this checkout is on. */
 export const verified = async (checkout = root): Promise<boolean> => {

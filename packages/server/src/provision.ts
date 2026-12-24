@@ -1,32 +1,33 @@
-// Connecting a bot: its inbox in chat (lasso's own, in-process), its token
-// for lasso's tools (`bot-tools.ts`), and the two entries in its folder's
+// Connecting a bot: its inbox in chat (throne's own, in-process), its token
+// for throne's tools (`bot-tools.ts`), and the two entries in its folder's
 // `.mcp.json` that make its session use them, both MCP over HTTP with the
-// token as a bearer. A token is given once, at creation; lasso writes it into
+// token as a bearer. A token is given once, at creation; throne writes it into
 // the bot's own `.mcp.json` (mode 600) and keeps no copy. When the entry is
 // missing the token is replaced, since the old one cannot be read back.
 //
-// A bot on another machine reaches lasso at 127.0.0.1:<the bots listener's
+// A bot on another machine reaches throne at 127.0.0.1:<the bots listener's
 // port> on that machine: its ssh connection carries that port back here (a
-// RemoteForward in the Host's ~/.ssh/config block). Lasso opens no port for it.
-import type { BotSpec } from "@lasso/protocol"
+// RemoteForward in the Host's ~/.ssh/config block). Throne opens no port for it.
+import type { BotSpec } from "@throne/protocol"
 import { ActionError } from "./actions.ts"
 import type { Gateway } from "./gateway/catalog.ts"
 import { entries, gatewayPath, handoff, skillsPath } from "./gateway-handoff.ts"
 import { mcpFilesOf } from "./channel-push.ts"
 import type { BotFolder } from "./folder.ts"
+import { FORMER_NAME, formerName, presentName } from "@throne/protocol"
 
 export interface ProvisionSettings {
   readonly chat?:
     | {
         /**
-         * Makes the bot's inbox, owned by lasso's administrator, and answers
+         * Makes the bot's inbox, owned by throne's administrator, and answers
          * the token its session presents: `keep` while it is still the bot's.
          */
         readonly inbox: (name: string, keep?: string) => Promise<string>
-        /** Where a bot on this machine reaches lasso's bot API, such as `http://127.0.0.1:8390`. */
+        /** Where a bot on this machine reaches throne's bot API, such as `http://127.0.0.1:8390`. */
         readonly url: string
         /**
-         * Where a bot on another machine reaches it, on that machine: lasso's
+         * Where a bot on another machine reaches it, on that machine: throne's
          * bots-only listener, which its ssh connection forwards back here.
          * Absent when there is none.
          */
@@ -35,7 +36,7 @@ export interface ProvisionSettings {
     | undefined
   readonly tools?:
     | {
-        /** The bot's token for lasso's tools: `keep` while it is still the bot's. */
+        /** The bot's token for throne's tools: `keep` while it is still the bot's. */
         readonly token: (name: string, keep?: string) => Promise<string>
         /** Where a bot on this machine reaches them, such as `http://127.0.0.1:8390/bot-mcp`. */
         readonly url: string
@@ -49,13 +50,13 @@ export class ProvisionError extends Error {}
 
 export interface McpFile {
   mcpServers?: Record<string, Record<string, unknown>>
-  lassoGateway?: string[]
+  throneGateway?: string[]
   [key: string]: unknown
 }
 
 /** A user who replaces one of our entries owns it again, even if the old marker remains. */
 export function gatewayEntry(file: McpFile, name: string) {
-  if (!Array.isArray(file.lassoGateway) || !file.lassoGateway.includes(name)) return false
+  if (!Array.isArray(file.throneGateway) || !file.throneGateway.includes(name)) return false
   const entry = file.mcpServers?.[name]
   const url = typeof entry?.url === "string" ? URL.parse(entry.url) : null
   const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
@@ -63,7 +64,7 @@ export function gatewayEntry(file: McpFile, name: string) {
     entry?.type === "http" &&
     url?.hostname === "127.0.0.1" &&
     (url.pathname === gatewayPath(name) ||
-      (/^(lasso-)*skills$/.test(name) && url.pathname === skillsPath)) &&
+      (/^(?:[a-z]+-)*skills$/.test(name) && url.pathname === skillsPath)) &&
     typeof auth === "string" &&
     auth.startsWith("Bearer lbt_")
   )
@@ -87,7 +88,7 @@ export async function readMcpFile(
           typeof value.mcpServers === "object" &&
           !Array.isArray(value.mcpServers))
       )
-        return value
+        return presentEntries(value)
       repaired = { ...value, mcpServers: {} }
     }
   } catch {}
@@ -106,37 +107,65 @@ export async function writeMcpFile(folder: BotFolder, file: McpFile): Promise<vo
 }
 
 /** The MCP server a bot's chat is in its `.mcp.json`, and the channel its session loads. */
-export const chatServer = "lasso-chat"
+export const chatServer = "throne-chat"
 /**
- * The name the same server had before it was lasso-chat. An entry of that
- * name that lasso wrote (its relay, its token) is moved over on the next
+ * The name the same server had before it was throne-chat. An entry of that
+ * name that throne wrote (its relay, its token) is moved over on the next
  * connect, keeping its token; anything else of that name is the bot's own.
  */
 const formerChatServer = "parley"
 const formerTokenVar = "PARLEY_BOT_TOKEN"
+const CHAT_RELAY = new RegExp(`(parley|throne-chat|${FORMER_NAME}-chat)-relay$`)
 
 /**
- * The chat token a `lasso-chat` entry holds: its bearer, or the relay's
- * environment an entry lasso wrote before bots spoke MCP over HTTP.
+ * The chat token a `throne-chat` entry holds: its bearer, or the relay's
+ * environment an entry throne wrote before bots spoke MCP over HTTP.
  */
 export function heldChatToken(entry: Record<string, unknown> | undefined): string | undefined {
   const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
   if (typeof auth === "string" && /^Bearer\s+pb_/i.test(auth))
     return auth.replace(/^Bearer\s+/i, "")
   const env = entry?.env as Record<string, unknown> | undefined
-  const token = env?.LASSO_CHAT_TOKEN ?? env?.[formerTokenVar]
+  const token =
+    env?.THRONE_CHAT_TOKEN ?? env?.[formerName("THRONE_CHAT_TOKEN")] ?? env?.[formerTokenVar]
   return typeof token === "string" ? token : undefined
 }
 
-/** Whether an entry is one lasso wrote for chat: its token, or its relay as the command. */
+/** Whether an entry is one throne wrote for chat: its token, or its relay as the command. */
 const isChatEntry = (entry: Record<string, unknown> | undefined): boolean =>
   heldChatToken(entry) !== undefined ||
-  (typeof entry?.command === "string" && /(parley|lasso-chat)-relay$/.test(entry.command))
+  (typeof entry?.command === "string" && CHAT_RELAY.test(entry.command))
 
 /**
- * The lasso-chat entry of `servers` written as this lasso serves it, keeping
+ * A bot's MCP file as throne reads it: the entries throne wrote under its
+ * former name are its own, by their tokens, and take their present names. An
+ * entry of such a name that is not throne's stays the bot's.
+ */
+export function presentEntries(file: McpFile): McpFile {
+  const next: McpFile = { ...file }
+  const marker = formerName("throneGateway")
+  if (Array.isArray(next[marker])) {
+    next.throneGateway ??= next[marker] as string[]
+    delete next[marker]
+  }
+  if (!file.mcpServers) return next
+  next.mcpServers = Object.fromEntries(
+    Object.entries(file.mcpServers).map(([name, entry]) => {
+      const now = presentName(name)
+      const ours =
+        now === chatServer
+          ? isChatEntry(entry)
+          : (now === "throne" || now === "throne-tools") && isToolsEntry(entry)
+      return [now !== name && ours && !Object.hasOwn(file.mcpServers!, now) ? now : name, entry]
+    }),
+  )
+  return next
+}
+
+/**
+ * The throne-chat entry of `servers` written as this throne serves it, keeping
  * its token while that is still the bot's. An entry of the former name that is
- * lasso's moves over.
+ * throne's moves over.
  */
 async function writeChat(
   servers: NonNullable<McpFile["mcpServers"]>,
@@ -146,14 +175,13 @@ async function writeChat(
   const url = bot.machine === null ? chat.url : chat.remoteUrl
   if (!url) {
     throw new ProvisionError(
-      "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
+      "a bot on another machine reaches throne through its bots listener: set THRONE_LISTEN_BOTS",
     )
   }
   // An entry already there keeps its token while that is still the bot's,
-  // and is pointed at this lasso: connecting again is how a bot moves.
+  // and is pointed at this throne: connecting again is how a bot moves.
   const former = servers[formerChatServer] as Record<string, unknown> | undefined
-  const formerIsOurs =
-    typeof former?.command === "string" && /(parley|lasso-chat)-relay$/.test(former.command)
+  const formerIsOurs = typeof former?.command === "string" && CHAT_RELAY.test(former.command)
   const held =
     heldChatToken(servers[chatServer]) ?? heldChatToken(formerIsOurs ? former : undefined)
   if (formerIsOurs) delete servers[formerChatServer]
@@ -166,8 +194,8 @@ async function writeChat(
 }
 
 /**
- * Before a bot starts: each MCP file its harness reads that holds lasso's chat
- * entry (a relay's included) gets the one that reaches lasso over HTTP, with
+ * Before a bot starts: each MCP file its harness reads that holds throne's chat
+ * entry (a relay's included) gets the one that reaches throne over HTTP, with
  * the same token. A bot never connected is left alone. Answers whether the
  * entry the session is to read is that one.
  */
@@ -193,13 +221,14 @@ export async function refreshChat(
       }
       continue
     }
-    const servers = { ...file.mcpServers }
+    const present = presentEntries(file)
+    const servers = { ...present.mcpServers }
     const ours =
       isChatEntry(servers[chatServer]) ||
-      /(parley|lasso-chat)-relay$/.test(String(servers[formerChatServer]?.command ?? ""))
+      CHAT_RELAY.test(String(servers[formerChatServer]?.command ?? ""))
     if (ours) {
       await writeChat(servers, bot, chat)
-      const next = { ...file, mcpServers: servers }
+      const next = { ...present, mcpServers: servers }
       if (!Bun.deepEquals(file, next)) {
         await folder.write(path, `${JSON.stringify(next, null, 2)}\n`, 0o600)
       }
@@ -210,10 +239,10 @@ export async function refreshChat(
   return reads ?? false
 }
 
-/** The path lasso's tools are served at, which marks an entry as lasso's. */
+/** The path throne's tools are served at, which marks an entry as throne's. */
 export const toolsPath = "/bot-mcp"
 
-/** Whether an entry of a bot's `.mcp.json` is lasso's tools, which lasso wrote. */
+/** Whether an entry of a bot's `.mcp.json` is throne's tools, which throne wrote. */
 export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolean => {
   const url = typeof entry?.url === "string" ? URL.parse(entry.url) : null
   const auth = (entry?.headers as Record<string, unknown> | undefined)?.Authorization
@@ -226,9 +255,9 @@ export const isToolsEntry = (entry: Record<string, unknown> | undefined): boolea
   )
 }
 
-/** The entry's name: `lasso`, unless the bot has a `lasso` of its own. */
+/** The entry's name: `throne`, unless the bot has a `throne` of its own. */
 export const toolsServerName = (servers: Record<string, Record<string, unknown>>): string =>
-  servers.lasso === undefined || isToolsEntry(servers.lasso) ? "lasso" : "lasso-tools"
+  servers.throne === undefined || isToolsEntry(servers.throne) ? "throne" : "throne-tools"
 
 export interface Connected {
   readonly backup?: string
@@ -237,10 +266,10 @@ export interface Connected {
 }
 
 /**
- * Connects a bot to chat and to lasso's tools, whichever are configured. Each
+ * Connects a bot to chat and to throne's tools, whichever are configured. Each
  * entry is written again with the token it holds, while that token is still
  * the bot's, so connecting twice replaces no token and points it at this
- * lasso. Only recognized managed entries change. Other servers are the bot's own.
+ * throne. Only recognized managed entries change. Other servers are the bot's own.
  */
 export async function connectBot(
   bot: BotSpec,
@@ -263,7 +292,7 @@ export async function connectBot(
     !isToolsEntry(servers[slot]) &&
     !gatewayEntry(file, slot)
   )
-    throw new ProvisionError("Both lasso and lasso-tools are in use")
+    throw new ProvisionError("Both throne and throne-tools are in use")
   if (settings.chat) await writeChat(servers, bot, settings.chat)
 
   // The managed gate URL distinguishes it from an upstream named gate.
@@ -275,7 +304,7 @@ export async function connectBot(
     const url = remote ? door.remoteUrl : door.url
     if (!url) {
       throw new ProvisionError(
-        "a bot on another machine reaches lasso through its bots listener: set LASSO_LISTEN_BOTS",
+        "a bot on another machine reaches throne through its bots listener: set THRONE_LISTEN_BOTS",
       )
     }
     tools = await writeTools(
@@ -320,8 +349,8 @@ async function writeTools(
       servers[id] = entry
       names.push(id)
     }
-    if (names.length) file.lassoGateway = names
-    else delete file.lassoGateway
+    if (names.length) file.throneGateway = names
+    else delete file.throneGateway
   }
   return tools
 }
@@ -342,15 +371,15 @@ export async function startBotGateway(
     // Only an explicit connect can replace the fallback tools slot.
     const slot = toolsServerName(servers)
     if (servers[slot] && !isToolsEntry(servers[slot]) && !gatewayEntry(file, slot))
-      throw new ProvisionError("Both lasso and lasso-tools are in use")
+      throw new ProvisionError("Both throne and throne-tools are in use")
     const url = bot.machine === null ? door.url : door.remoteUrl
     if (!url) throw new ProvisionError("Remote gateway servers require the bots listener")
     await writeTools(file, servers, bot.name, door, url, granted)
-  } else if (Array.isArray(file.lassoGateway)) {
-    for (const key of file.lassoGateway) if (gatewayEntry(file, key)) delete servers[key]
-    delete file.lassoGateway
+  } else if (Array.isArray(file.throneGateway)) {
+    for (const key of file.throneGateway) if (gatewayEntry(file, key)) delete servers[key]
+    delete file.throneGateway
   } else return []
   file.mcpServers = servers
   if (!Bun.deepEquals(file, before)) await writeMcpFile(folder, file)
-  return file.lassoGateway ?? []
+  return file.throneGateway ?? []
 }

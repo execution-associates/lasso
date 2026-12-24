@@ -69,12 +69,12 @@ describe("where it listens", () => {
   test("the environment wins over the setting", () => {
     expect(
       accessListenerWant(
-        { LASSO_LISTEN_ACCESS: "127.0.0.1:9000", LASSO_ACCESS_PORT: "8096" },
+        { THRONE_LISTEN_ACCESS: "127.0.0.1:9000", THRONE_ACCESS_PORT: "8096" },
         true,
         true,
       ),
     ).toEqual({ at: at(9000), from: "environment", configured: true })
-    expect(accessListenerWant({ LASSO_ACCESS_PORT: "8096" }, true, true)).toEqual({
+    expect(accessListenerWant({ THRONE_ACCESS_PORT: "8096" }, true, true)).toEqual({
       at: at(8096),
       from: "settings",
       configured: true,
@@ -82,11 +82,11 @@ describe("where it listens", () => {
   })
 
   test("a dev server never opens one from the shared settings", () => {
-    expect(accessListenerWant({ LASSO_ACCESS_PORT: "8096" }, true, false).at).toBeUndefined()
+    expect(accessListenerWant({ THRONE_ACCESS_PORT: "8096" }, true, false).at).toBeUndefined()
   })
 
   test("loopback only", () => {
-    expect(() => accessListenerWant({ LASSO_LISTEN_ACCESS: "0.0.0.0:8096" }, true, true)).toThrow(
+    expect(() => accessListenerWant({ THRONE_LISTEN_ACCESS: "0.0.0.0:8096" }, true, true)).toThrow(
       "loopback only",
     )
   })

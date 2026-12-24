@@ -1,13 +1,13 @@
 [package]
-name = "lasso-desktop"
-# Not the app's version: tauri.conf.json takes lasso's, from package.json.
+name = "throne-desktop"
+# Not the app's version: tauri.conf.json takes throne's, from package.json.
 version = "0.0.0"
-description = "Lasso, the desktop app: a window on a lasso server"
+description = "Throne, the desktop app: a window on a throne server"
 edition = "2021"
 publish = false
 
 [lib]
-name = "lasso_desktop_lib"
+name = "throne_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

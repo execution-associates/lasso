@@ -222,7 +222,7 @@ export const JobsIndex = Html.component({
             h.p
               .class("max-w-prose text-13 text-muted")
               .children(
-                "No jobs yet. A job is a Bun script lasso runs by hand, on a schedule, from a webhook or when something happens: its steps are kept, so a run picks up where it left off.",
+                "No jobs yet. A job is a Bun script throne runs by hand, on a schedule, from a webhook or when something happens: its steps are kept, so a run picks up where it left off.",
               ),
           filtered &&
             shown.length === 0 &&

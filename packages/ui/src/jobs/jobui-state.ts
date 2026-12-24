@@ -1,7 +1,7 @@
 // A job's UI tab, what does not draw: its state (the spec's own, under
-// lasso's: the job, its runs, its last output), JSON pointers into it, and the
+// throne's: the job, its runs, its last output), JSON pointers into it, and the
 // actions an element's `on` binds, carried out in order. JobUi.ts draws.
-import { jobUiOwnPaths, type JobUiSpec } from "@lasso/protocol"
+import { jobUiOwnPaths, type JobUiSpec } from "@throne/protocol"
 import { resolveActionParam } from "@json-render/core"
 
 export type State = Record<string, unknown>
@@ -60,17 +60,17 @@ export const setAt = (state: unknown, path: string, value: unknown): unknown => 
   return { ...base, [head]: setAt(child, tail, value) }
 }
 
-/** Whether a path is lasso's (its job, runs, output…), which only lasso writes. */
-export const lassos = (path: string): boolean => jobUiOwnPaths.includes(segments(path)[0] ?? "")
+/** Whether a path is throne's (its job, runs, output…), which only throne writes. */
+export const thrones = (path: string): boolean => jobUiOwnPaths.includes(segments(path)[0] ?? "")
 
 /** The spec's own state as it starts. */
 export const seedOf = (spec: JobUiSpec): State =>
   isRecord(spec.state) ? (structuredClone(spec.state) as State) : {}
 
-/** The own state with the ops done in order, lasso's paths left alone. */
+/** The own state with the ops done in order, throne's paths left alone. */
 export const applyOps = (own: State, ops: ReadonlyArray<Op>): State =>
   ops.reduce<State>(
-    (state, op) => (lassos(op.path) ? state : (setAt(state, op.path, op.value) as State)),
+    (state, op) => (thrones(op.path) ? state : (setAt(state, op.path, op.value) as State)),
     own,
   )
 
@@ -90,7 +90,7 @@ export interface Outcome {
   readonly started?: unknown
   readonly error: string | null
   readonly refresh: boolean
-  /** A lasso path or an https address to open. */
+  /** A throne path or an https address to open. */
   readonly open?: string
 }
 
@@ -126,7 +126,7 @@ export const bindingsFor = (
         }),
   }))
 
-/** The run of this job an event goes to: the one named, if lasso's /runs has it, else the newest waiting. */
+/** The run of this job an event goes to: the one named, if throne's /runs has it, else the newest waiting. */
 const wakes = (state: State, named: unknown): string => {
   const runs = (Array.isArray(state.runs) ? state.runs : []).filter(isRecord)
   if (typeof named === "string") {
@@ -143,7 +143,7 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 
 /**
  * Carries out bindings in order against a copy of the state: the state's
- * own actions as ops, lasso's through `effects`; a step's onSuccess or
+ * own actions as ops, throne's through `effects`; a step's onSuccess or
  * onError after it. The first failure stops the rest.
  */
 export async function perform(
@@ -157,7 +157,7 @@ export async function perform(
   let refresh = false
   let open: string | undefined
   const set = (path: string, value: unknown) => {
-    if (typeof path !== "string" || lassos(path)) return
+    if (typeof path !== "string" || thrones(path)) return
     ops.push({ path, value })
     state = setAt(state, path, value) as State
   }
@@ -266,7 +266,7 @@ export async function perform(
 class Cancelled extends Error {}
 
 /**
- * An address an `open` or a link may go to: a lasso path, or https. A path
+ * An address an `open` or a link may go to: a throne path, or https. A path
  * with a backslash, a space or a control character is neither: a browser
  * reads "/\\host" as another site.
  */

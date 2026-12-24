@@ -1,4 +1,4 @@
-// What lasso notifies the person of, and in which words: the server's Web
+// What throne notifies the person of, and in which words: the server's Web
 // Push (push.ts) and the desktop app (the UI's desktop.ts) both send these, so
 // a phone and a desk say the same thing about the same Inbox item, under the
 // same tag, and close it when it leaves the Inbox.
@@ -9,7 +9,7 @@ import {
   type InboxBot,
   type InboxItem,
   inboxTag,
-  lassoAnswersTrust,
+  throneAnswersTrust,
   trustMessage,
 } from "./inbox.ts"
 
@@ -38,7 +38,7 @@ export const defaultKinds: Kinds = {
   agent_notify: true,
 }
 
-/** What lasso's service worker shows: a title, a body, and where a tap opens. */
+/** What throne's service worker shows: a title, a body, and where a tap opens. */
 export interface Notice {
   readonly title: string
   readonly body: string
@@ -47,7 +47,7 @@ export interface Notice {
 }
 /** Bot terminals have a bot page, not an agent page. */
 export const pageOf = (terminal: Terminal): string => {
-  const bot = terminal.labels["lasso.bot"]
+  const bot = terminal.labels["throne.bot"]
   return bot
     ? `/bot/${encodeURIComponent(bot)}`
     : `/agent/${encodeURIComponent(terminal.name ?? terminal.address.replaceAll("/", "~"))}`
@@ -67,16 +67,16 @@ const wrappers: ReadonlySet<string> = new Set([
 
 /** Who a notification is from: the bot or agent by its name, never the program that runs it. */
 export const titleOf = (terminal: Terminal): string =>
-  terminal.labels["lasso.bot"] ||
+  terminal.labels["throne.bot"] ||
   terminal.title ||
-  terminal.labels["lasso.title"] ||
+  terminal.labels["throne.title"] ||
   terminal.name ||
   (terminal.program && !wrappers.has(terminal.program) ? terminal.program : "") ||
   "An agent"
 
 /**
  * What a terminal's status is worth a notification as, if anything: a
- * question or a permission request. A trust dialog lasso answers itself is
+ * question or a permission request. A trust dialog throne answers itself is
  * not one, nor a finished turn (it is not in the Inbox).
  */
 export function agentNotice(terminal: Terminal): { kind: PushKind; notice: Notice } | undefined {
@@ -98,7 +98,7 @@ export function agentNotice(terminal: Terminal): { kind: PushKind; notice: Notic
     }
   }
   if (status.state === "blocked" && status.kind === "permission") {
-    if (lassoAnswersTrust(terminal)) return undefined
+    if (throneAnswersTrust(terminal)) return undefined
     if (status.msg === trustMessage) {
       return {
         kind: "agent_permission",
@@ -157,7 +157,7 @@ export interface NoticeBot extends InboxBot {
 
 /**
  * What an Inbox item is worth as a notification, in the server's words: an
- * agent's dialog as `agentNotice` says, an agent's ask as lasso files it, a
+ * agent's dialog as `agentNotice` says, an agent's ask as throne files it, a
  * bot's ask as chat sends it, a bot that is down as its alert says.
  */
 export function inboxNotice(

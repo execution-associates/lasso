@@ -126,11 +126,11 @@ const standing = <M>(h: Html.H<M>, link: SecretLink) =>
       : State(h, null, "Not synced yet")
 
 /**
- * Settings › Connections › Linked vaults: a vault outside lasso (1Password's)
- * that lasso serves from and keeps in step with both ways. Synced every few
+ * Settings › Connections › Linked vaults: a vault outside throne (1Password's)
+ * that throne serves from and keeps in step with both ways. Synced every few
  * minutes, reading only items that changed; a linked secret changed or
- * removed in lasso is changed or removed in the vault. Linking is optional:
- * lasso keeps its own secrets without one.
+ * removed in throne is changed or removed in the vault. Linking is optional:
+ * throne keeps its own secrets without one.
  */
 export const LinkedVaultsPanel = Html.component({
   name: "LinkedVaultsPanel",
@@ -218,10 +218,10 @@ export const LinkedVaultsPanel = Html.component({
       title: "Linked vaults",
       hook: "linked-vaults",
       description:
-        "Optional: a 1Password vault lasso serves from and keeps in step with, so a key lives in one place. Keys: every field of the vault (or of one item) is a secret named for its label. Logins: every login is one agents read with read_login, its one-time codes computed by lasso. Lasso lists each vault every few minutes and reads only items that changed. A linked secret changed or removed here is changed or removed in the vault; a new secret is kept in lasso.",
+        "Optional: a 1Password vault throne serves from and keeps in step with, so a key lives in one place. Keys: every field of the vault (or of one item) is a secret named for its label. Logins: every login is one agents read with read_login, its one-time codes computed by throne. Throne lists each vault every few minutes and reads only items that changed. A linked secret changed or removed here is changed or removed in the vault; a new secret is kept in throne.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
-    if (model.absent) return Setting(h, panel, Empty(h, "Not available on this lasso."))
+    if (model.absent) return Setting(h, panel, Empty(h, "Not available on this throne."))
     if (model.loaded === null)
       return Setting(
         h,
@@ -230,7 +230,7 @@ export const LinkedVaultsPanel = Html.component({
         model.error === null && Loading(h, "Loading the linked vaults…"),
       )
     const { links, providers } = model.loaded
-    if (providers.length === 0) return Setting(h, panel, Empty(h, "This lasso can link no vault."))
+    if (providers.length === 0) return Setting(h, panel, Empty(h, "This throne can link no vault."))
     const input = (field: Field, label: string, placeholder: string, hint: string) =>
       FormRow(
         h,

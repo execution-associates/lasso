@@ -6,7 +6,7 @@ import {
   GatewayInput,
   GatewayTarget,
   type BotMcpServer,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Schema as S } from "effect"
 import { action, ActionError } from "../actions.ts"
 import { checkClientMetadata } from "./metadata.ts"
@@ -35,7 +35,7 @@ export function managed(g: GatewayGrant): BotMcpServer {
   }
 }
 // The administrator's own access to an upstream, for a session that has only
-// lasso's admin tools: the same checks and credentials as /gw/s/<id>/mcp.
+// throne's admin tools: the same checks and credentials as /gw/s/<id>/mcp.
 function adminCaller() {
   admin()
   return gatewayContext.getStore()!
@@ -70,10 +70,10 @@ export function gatewayInstructions(gateway: Gateway): string {
         ? ""
         : s.auth === "oauth"
           ? " [needs sign-in: connect_gateway_server]"
-          : " [needs its credential in lasso's Settings]"
+          : " [needs its credential in throne's Settings]"
     return `- ${s.id}${about ? ` (${about})` : ""}${signIn}`
   })
-  return `\n\nMCP servers connected through lasso's gateway, usable here directly: when the person names one, or asks for what it does, call list_gateway_tools with its id for its tools and their input schemas, then call_gateway_tool with id, tool and arguments (read_gateway_resource and get_gateway_prompt for resources and prompts). Never start an agent just to reach one.\n${lines.join("\n")}`
+  return `\n\nMCP servers connected through throne's gateway, usable here directly: when the person names one, or asks for what it does, call list_gateway_tools with its id for its tools and their input schemas, then call_gateway_tool with id, tool and arguments (read_gateway_resource and get_gateway_prompt for resources and prompts). Never start an agent just to reach one.\n${lines.join("\n")}`
 }
 
 const Arguments = S.optionalKey(S.Record(S.String, S.Unknown))

@@ -1,4 +1,4 @@
-import { shareErrors, shareErrorText } from "@lasso/protocol"
+import { shareErrors, shareErrorText } from "@throne/protocol"
 
 // Provider responses and exception messages can contain credentials. Log only
 // the failure category and the location in our code, never the request or stack.

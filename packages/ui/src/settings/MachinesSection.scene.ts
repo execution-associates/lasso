@@ -1,4 +1,4 @@
-import type { Machine } from "@lasso/protocol"
+import type { Machine } from "@throne/protocol"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -22,7 +22,7 @@ const machine = (name: string, fields: Partial<Machine> = {}): Machine => ({
 
 const props = {
   core: "devbox",
-  runs: { devbox: ["Rotate the tunnel"], "lasso-bot-stub": ["bot stub"] },
+  runs: { devbox: ["Rotate the tunnel"], "throne-bot-stub": ["bot stub"] },
 }
 
 const button = (name: string) => HtmlLocator.role("button", { name })
@@ -44,19 +44,22 @@ describe("MachinesSection", () => {
           listed([
             machine("server"),
             machine("laptop", { state: "ssh: connection refused", target: "you@laptop" }),
-            machine("lasso-bot-stub", { via: true, target: "isb exec -i lasso-bot-stub -- sh -c" }),
+            machine("throne-bot-stub", {
+              via: true,
+              target: "isb exec -i throne-bot-stub -- sh -c",
+            }),
           ]),
         )
           .expect(table)
           .toHaveText(
-            /devbox.*This machine.*Rotate the tunnel.*server.*Connected.*ssh.*Nothing.*laptop.*you@laptop.*ssh: connection refused.*lasso-bot-stub.*through a command.*ssh.*bot stub/s,
+            /devbox.*This machine.*Rotate the tunnel.*server.*Connected.*ssh.*Nothing.*laptop.*you@laptop.*ssh: connection refused.*throne-bot-stub.*through a command.*ssh.*bot stub/s,
           )
           .expect(button("Remove server"))
           .toExist()
           // This machine, and one that runs something, cannot be removed.
           .expect(button("Remove devbox"))
           .toBeAbsent()
-          .expect(button("Remove lasso-bot-stub"))
+          .expect(button("Remove throne-bot-stub"))
           .toBeAbsent()
       }),
   )

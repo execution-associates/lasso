@@ -1,4 +1,4 @@
-// Jobs' alerts (jobs/alerts.ts) through lasso's own alert channels: a real
+// Jobs' alerts (jobs/alerts.ts) through throne's own alert channels: a real
 // webhook channel, sealed as any other, receiving what a rule sends.
 import { afterAll, expect, test } from "bun:test"
 import { mkdtempSync } from "node:fs"
@@ -34,7 +34,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
     now,
     retryDelays: [0],
   })
-  await alerts.updateSettings({ link_base: "https://lasso.example" })
+  await alerts.updateSettings({ link_base: "https://throne.example" })
   const channel = await alerts.createChannel({
     kind: "webhook",
     name: "ops",
@@ -46,7 +46,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
     name: "backup",
     owner_kind: "person",
     owner: "you",
-    spec: { code: 'import { job } from "lasso/jobs"\nexport default job({ async run() {} })\n' },
+    spec: { code: 'import { job } from "throne/jobs"\nexport default job({ async run() {} })\n' },
   })
   const failed = await rules.add({ rule: { when: "failed" }, channel_ids: [channel.id] })
   await rules.add({
@@ -76,7 +76,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
     ["job_failed", "backup", "r1"],
   ])
   expect(received[0]!.reason).toBe("Run 1 failed at dump: exited 1")
-  expect(received[0]!.url).toBe("https://lasso.example/runs/r1")
+  expect(received[0]!.url).toBe("https://throne.example/runs/r1")
 
   // Two slow runs: each told once, however many minutes go by.
   await run("r2")
@@ -101,7 +101,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
   await rules.tick()
   await alerts.settle()
   expect(received.map((one) => one.type)).toEqual(["job_late"])
-  expect(received[0]!.url).toBe("https://lasso.example/jobs/backup")
+  expect(received[0]!.url).toBe("https://throne.example/jobs/backup")
 
   // Each delivery is recorded with its job and run.
   const deliveries = await db.all<{ job: string; run: string | null; event: string }>(

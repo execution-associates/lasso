@@ -2,14 +2,14 @@
 // save that never clobbers a newer copy, and `open_file`, by which an agent
 // shows the person a file. Everything goes through herdr-core (`machine.exec`,
 // `file.read`, `file.write`) with `on`, so an agent on another machine is read
-// on that machine, exactly as one here. Like today's lasso, it reads and
-// writes as the person lasso runs as, behind the same door as the rest of
+// on that machine, exactly as one here. Like today's throne, it reads and
+// writes as the person throne runs as, behind the same door as the rest of
 // `/api` and `/mcp`; a save never goes through a symlink.
 import { stat } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { dirname, isAbsolute, normalize, posix } from "node:path"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { mediaOf, type MediaKind, openBytes } from "./file-media.ts"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
@@ -47,7 +47,7 @@ export interface OpenRequest {
   readonly path: string
   readonly host: string | null
   readonly line: number | null
-  /** The terminal it came from, when lasso knows it: its page's pane shows it. */
+  /** The terminal it came from, when throne knows it: its page's pane shows it. */
   readonly terminal: string | null
   /** An opened page (open_page), shown in its own tab, in place of the Files: a file, or an address (url). */
   readonly page?: {
@@ -88,7 +88,7 @@ const linkScript = [
   'd=$(dirname -- "$1"); mkdir -p -- "$d" 2>/dev/null; (cd -- "$d" 2>/dev/null && pwd -P)',
 ].join("\n")
 
-// A typed path: ~ is the home folder of the person lasso runs as on that
+// A typed path: ~ is the home folder of the person throne runs as on that
 // machine; the answer says whether it names a folder, a file or nothing.
 const findScript = [
   'p="$1"',
@@ -222,7 +222,7 @@ export class Files {
     const now = await this.read(host, file)
     const current = now.kind === "text" ? now.version : ""
     if (now.kind === "binary" || now.kind === "media")
-      throw new ActionError("lasso edits text files only")
+      throw new ActionError("throne edits text files only")
     if (current !== base) {
       throw new ActionError(
         now.kind === "missing"
@@ -233,11 +233,11 @@ export class Files {
     }
     const links = await this.exec(host, ["sh", "-c", linkScript, "sh", file])
     const lines = links.stdout.split("\n").filter((one) => one !== "")
-    if (lines.includes("LINK")) throw new ActionError("lasso does not save through a link")
+    if (lines.includes("LINK")) throw new ActionError("throne does not save through a link")
     const real = lines.at(-1)
     if (real === undefined || posix.normalize(real) !== posix.normalize(dirname(file))) {
       throw new ActionError(
-        "the file's folder is reached through a link; lasso does not save there",
+        "the file's folder is reached through a link; throne does not save there",
       )
     }
     await this.call("file.write", {
@@ -269,7 +269,7 @@ export interface FileActionDeps {
   readonly files: Files
   /**
    * The terminal running a Claude Code session, its machine and folder: how an
-   * agent's open_file (sent by lasso's mod with its session id) finds where it is.
+   * agent's open_file (sent by throne's mod with its session id) finds where it is.
    */
   readonly sessionTerminal: (
     session: string,
@@ -280,7 +280,7 @@ export interface FileActionDeps {
   ) => { address: string; machine: string | null; cwd: string | null } | undefined
 }
 
-export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
+export function fileActions(deps: FileActionDeps): ReadonlyArray<ThroneAction> {
   const hostOf = (host: string | null | undefined) =>
     host === undefined || host === null || host === "" || host === "local" ? null : host
   return [
@@ -332,14 +332,14 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "open_file",
       description:
-        "Show the person a file in lasso's Files tab, opened (at a line, when given), beside your agent on its page (call it from an agent lasso runs, or give its terminal). Use it when the person should look at something you wrote or found: a report, a diff's file, a screenshot. A relative path is from the agent's folder. It never replaces edits the person has not saved: they are asked first. Answers how many open lasso pages took it (0: nobody is looking; tell them the path instead).",
+        "Show the person a file in throne's Files tab, opened (at a line, when given), beside your agent on its page (call it from an agent throne runs, or give its terminal). Use it when the person should look at something you wrote or found: a report, a diff's file, a screenshot. A relative path is from the agent's folder. It never replaces edits the person has not saved: they are asked first. Answers how many open throne pages took it (0: nobody is looking; tell them the path instead).",
       method: "POST",
       path: "open-file",
       input: Schema.Struct({
         path: Schema.String,
         line: Schema.optionalKey(Schema.NullOr(Schema.Number)),
         host: Host,
-        /** Sent by lasso's mod: the Claude Code session asking, and its terminal. */
+        /** Sent by throne's mod: the Claude Code session asking, and its terminal. */
         session: Schema.optionalKey(Schema.String),
         terminal: Schema.optionalKey(Schema.String),
       }),

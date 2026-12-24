@@ -1,14 +1,14 @@
-// lasso: Claude Code's dialogs in lasso's Inbox, and a lasso agent's own tools.
+// throne: Claude Code's dialogs in throne's Inbox, and a throne agent's own tools.
 //
-// Lasso hands Claude Code its bundled mod unless the person has the plugin
-// enabled. The mod finds lasso on its own:
+// Throne hands Claude Code its bundled mod unless the person has the plugin
+// enabled. The mod finds throne on its own:
 //
-// - A lasso on this machine: the address lasso gave the session it started
-//   (LASSO_URL), else lasso's loopback, asked once at session start. Such a
+// - A throne on this machine: the address throne gave the session it started
+//   (THRONE_URL), else throne's loopback, asked once at session start. Such a
 //   session has the asks' tools, /asks, archive_self, delete_self, open_file, open_page, Docs and the pane mirror.
-// - Anywhere else: the person's lasso connector (`claude.ai lasso`), called with
+// - Anywhere else: the person's throne connector (`claude.ai throne`), called with
 //   the engine's own connection when a dialog comes up, and never before. Such
-//   a session's dialogs are asks in lasso's Inbox; its tools are the connector's.
+//   a session's dialogs are asks in throne's Inbox; its tools are the connector's.
 //
 // With neither, the mod sends nothing and changes nothing.
 import {
@@ -66,30 +66,31 @@ import { API_TOOLS, apiRequest } from "./api-tools"
 import { DOC_TOOLS, docRequest } from "./docs"
 import { draftBridge } from "./draft"
 import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
+import { FORMER_CONNECTORS, INBOX_MARK, NAMES } from "./former-name.ts"
 
 const workers = subagents()
 const gatewayHere = () =>
   local && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(local) ? local : null
 
-/** Lasso's own loopback, where it answers on the machine it runs on. */
+/** Throne's own loopback, where it answers on the machine it runs on. */
 const LOOPBACK = "http://127.0.0.1:8390"
 
 // ---- what the module holds between hooks (a reload starts these over, and
 // session.start brings them back)
 
-/** A lasso this session reaches over HTTP: its address, or null when there is none. */
+/** A throne this session reaches over HTTP: its address, or null when there is none. */
 let local: string | null = null
 /**
- * The model gateway in its own process (`lasso llm`) on this machine, as lasso
- * gave it (LASSO_LLM_URL), or null: a subagent's model is asked there, so a
- * lasso restart does not cut it off.
+ * The model gateway in its own process (`throne llm`) on this machine, as throne
+ * gave it (THRONE_LLM_URL), or null: a subagent's model is asked there, so a
+ * throne restart does not cut it off.
  */
 let llm: string | null = null
 /** When the connector last did not answer; it is not tried again for a while. */
 let connectorDownAt = 0
-/** The name the lasso connector answered by, once found. */
+/** The name the throne connector answered by, once found. */
 let connectorName: string | null = null
-/** Whether this is a cloud session, which reaches lasso through its connector alone. */
+/** Whether this is a cloud session, which reaches throne through its connector alone. */
 let cloud = false
 /** The main conversation's turns so far. */
 let turns = 0
@@ -104,14 +105,14 @@ const note = (text: string) => {
   if (trace.length < 200) trace.push(`${Date.now() - traceFrom}ms ${text}`)
 }
 /** Where a cloud session leaves that trace. */
-const TRACE_FILE = "/tmp/lasso-mod-start.log"
+const TRACE_FILE = "/tmp/throne-mod-start.log"
 const traced = async ($: EngineInterface) => {
   if (cloud) await $.fs.write(TRACE_FILE, `${trace.join("\n")}\n`).catch(() => undefined)
 }
 /** Why the connector last was not connected, when it is listed at all. */
 let connectorRefusal = ""
-/** When a server named `lasso` last turned out not to be the connector. */
-let notLassoAt = 0
+/** When a server named `throne` last turned out not to be the connector. */
+let notThroneAt = 0
 /** When the subagent types were last read through the connector; 0 when never. */
 let relayReadAt = 0
 /** The asks this session's hooks filed through the connector that may still be open. */
@@ -122,7 +123,7 @@ let hookedOpen = false
 const filing = new Set<Promise<unknown>>()
 /** What an ask filed through the connector calls this session. */
 let title = ""
-/** Whether this session has lasso's chat channel (a bot): what it asks its person goes there. */
+/** Whether this session has throne's chat channel (a bot): what it asks its person goes there. */
 let chat = false
 
 const message = (e: unknown) => (e as Error)?.message ?? String(e)
@@ -132,6 +133,15 @@ const trimmed = (read: Promise<string | undefined>): Promise<string> =>
     (value) => (value || "").trim(),
     () => "",
   )
+
+/** A variable, or what is set under its former name. Claude Code wants each name written out where it is read. */
+const either = async (
+  now: Promise<string | undefined>,
+  former: Promise<string | undefined>,
+): Promise<string> => {
+  const [value, was] = await Promise.all([trimmed(now), trimmed(former)])
+  return value || was
+}
 
 /** The address of the terminal this session runs in, from herdr-core's environment. */
 async function ownTerminal($: EngineInterface): Promise<string | null> {
@@ -143,10 +153,10 @@ async function ownTerminal($: EngineInterface): Promise<string | null> {
 async function askHeaders($: EngineInterface): Promise<Record<string, string>> {
   const headers: Record<string, string> = { "content-type": "application/json" }
   const terminal = await ownTerminal($)
-  if (terminal) headers["x-lasso-terminal"] = terminal
+  if (terminal) headers["x-throne-terminal"] = terminal
   const session = await $.session.id().catch(() => "")
-  if (session) headers["x-lasso-session"] = session
-  if (!terminal) headers["x-lasso-title"] = await ownTitle($)
+  if (session) headers["x-throne-session"] = session
+  if (!terminal) headers["x-throne-title"] = await ownTitle($)
   return headers
 }
 
@@ -163,11 +173,11 @@ async function ownTitle($: EngineInterface): Promise<string> {
 }
 
 /**
- * The lasso on this machine, or null: the address lasso gave the session, else
- * its loopback when lasso answers there. One request at most, at session start.
+ * The throne on this machine, or null: the address throne gave the session, else
+ * its loopback when throne answers there. One request at most, at session start.
  */
-async function localLasso($: EngineInterface): Promise<string | null> {
-  const own = (await trimmed($.env.get("LASSO_URL"))).replace(/\/+$/, "")
+async function localThrone($: EngineInterface): Promise<string | null> {
+  const own = (await either($.env.get("THRONE_URL"), $.env.get("LASSO_URL"))).replace(/\/+$/, "")
   if (/^https?:\/\/[^/\s]+$/.test(own)) return own
   try {
     const r = await $.http.fetch(`${LOOPBACK}/api/agent-asks/mine`, {
@@ -180,18 +190,22 @@ async function localLasso($: EngineInterface): Promise<string | null> {
   }
 }
 
-/** `lasso llm` on this machine, as lasso gave it: only lasso knows it reads lasso's own database. */
+/** `throne llm` on this machine, as throne gave it: only throne knows it reads throne's own database. */
 async function givenLlm($: EngineInterface): Promise<string | null> {
-  const given = (await trimmed($.env.get("LASSO_LLM_URL"))).replace(/\/+$/, "")
+  const given = (await either($.env.get("THRONE_LLM_URL"), $.env.get("LASSO_LLM_URL"))).replace(
+    /\/+$/,
+    "",
+  )
   return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(given) ? given : null
 }
 
-// ---- asks (asks.ts), over a lasso on this machine
+// ---- asks (asks.ts), over a throne on this machine
 
 type Answered = { status: number; text: string; json: any }
 
-/** LASSO_ASKS_QUIET=1: every ask this session files goes without a push (tests, a session the person watches). */
-const quiet = async ($: EngineInterface) => (await trimmed($.env.get("LASSO_ASKS_QUIET"))) === "1"
+/** THRONE_ASKS_QUIET=1: every ask this session files goes without a push (tests, a session the person watches). */
+const quiet = async ($: EngineInterface) =>
+  (await either($.env.get("THRONE_ASKS_QUIET"), $.env.get("LASSO_ASKS_QUIET"))) === "1"
 
 async function askCall(
   $: EngineInterface,
@@ -220,7 +234,7 @@ async function askCall(
 }
 
 const refusal = (r: Answered) =>
-  `lasso refused: ${r.json?.error ?? (r.text || `status ${r.status}`)}`
+  `throne refused: ${r.json?.error ?? (r.text || `status ${r.status}`)}`
 
 const ASK_FIELDS = [
   "task",
@@ -235,7 +249,7 @@ const ASK_FIELDS = [
 ] as const
 
 async function onAskTool($: EngineInterface, e: any) {
-  if (!local) return { deny: "no lasso answers on this machine" }
+  if (!local) return { deny: "no throne answers on this machine" }
   const tool = String(e.tool ?? "")
   try {
     if (tool === "ask_user") {
@@ -262,7 +276,7 @@ async function onAskTool($: EngineInterface, e: any) {
     if (tool === "withdraw_ask") void reloadAsks($)
     return r.status === 200 ? { result: JSON.stringify(r.json, null, 2) } : { deny: refusal(r) }
   } catch (err) {
-    return { deny: `lasso did not answer: ${message(err)}` }
+    return { deny: `throne did not answer: ${message(err)}` }
   }
 }
 
@@ -275,9 +289,9 @@ let asksError = ""
 let wordsFor: string | null = null
 /** Whether the pane is open: the band then leaves the asks to it. */
 let asksShown = false
-/** Whether a page of lasso shows this session's asks in its Asks tab: the band is then one line. */
+/** Whether a page of throne shows this session's asks in its Asks tab: the band is then one line. */
 let asksViewed = false
-/** One watch while asks are open. A lasso without the view route still has the listing. */
+/** One watch while asks are open. A throne without the view route still has the listing. */
 let viewWatch = false
 let viewRoute = true
 const ASK_REFRESH_SECONDS = 3
@@ -293,7 +307,7 @@ let lastListing = ""
 
 /**
  * Lists this session's open asks again and redraws the pane. A quiet look (a
- * turn's or the watch's) only takes a list lasso gave: what went wrong with
+ * turn's or the watch's) only takes a list throne gave: what went wrong with
  * it is not shown, and an error already shown stays.
  */
 async function reloadAsks($: EngineInterface, quiet = false): Promise<void> {
@@ -313,11 +327,11 @@ async function reloadAsks($: EngineInterface, quiet = false): Promise<void> {
     } else {
       if (quiet) return
       asksError =
-        r.status === 404 ? "This lasso is older than /asks: update lasso to use it." : refusal(r)
+        r.status === 404 ? "This throne is older than /asks: update throne to use it." : refusal(r)
     }
   } catch (err) {
     if (look !== asksLook || quiet) return
-    asksError = `lasso did not answer: ${message(err)}`
+    asksError = `throne did not answer: ${message(err)}`
   } finally {
     if (look === asksLook) listingAsks = false
   }
@@ -349,7 +363,7 @@ async function watchViewed($: EngineInterface): Promise<void> {
       if (poll?.status === 404 || poll?.status === 405) viewRoute = false
       if (poll?.status !== 200) await $.clock.sleep(ASK_REFRESH_SECONDS * 1000)
       if (look === asksLook) await followAsks($)
-      // A lasso that answers at once is still asked at most once a second.
+      // A throne that answers at once is still asked at most once a second.
       const rest = 1000 - (Date.now() - asked)
       if (rest > 0 && shownAsks.length > 0) await $.clock.sleep(rest)
     }
@@ -380,10 +394,10 @@ async function settleAsk(
         const json = JSON.parse(r.text)
         said = String(json?.error?.message ?? json?.error ?? "")
       } catch {}
-      failed = `lasso refused: ${said || r.text || `status ${r.status}`}`
+      failed = `throne refused: ${said || r.text || `status ${r.status}`}`
     }
   } catch (err) {
-    failed = `lasso did not answer: ${message(err)}`
+    failed = `throne did not answer: ${message(err)}`
   }
   await reloadAsks($)
   if (failed) {
@@ -399,7 +413,8 @@ async function settleAsk(
 }
 
 async function onAsksCommand($: EngineInterface) {
-  if (!local) return { text: "No lasso answers on this machine.", isTextDisplayOnly: true as const }
+  if (!local)
+    return { text: "No throne answers on this machine.", isTextDisplayOnly: true as const }
   await reloadAsks($)
   if (asksError) return { text: asksError, isTextDisplayOnly: true as const }
   if (shownAsks.length === 0) return { text: asksLine(0, false), isTextDisplayOnly: true as const }
@@ -465,7 +480,7 @@ async function onWordsPane($: EngineInterface, e: any) {
 
 /** An ask settled elsewhere reaches the session as a typed line: the band follows it. */
 async function onPromptSubmit($: EngineInterface, e: any, next: any) {
-  if (local && typeof e.text === "string" && e.text.includes("[lasso inbox]")) {
+  if (local && typeof e.text === "string" && INBOX_MARK.test(e.text)) {
     void reloadAsks($)
     // An answer to a block's ask names the call it allows, so the agent knows
     // which, and auto mode reads the person's go-ahead beside it.
@@ -484,7 +499,7 @@ async function onPromptSubmit($: EngineInterface, e: any, next: any) {
 const blocked = new Map<string, string>()
 
 /**
- * Auto mode blocked a call (classic.PermissionDenied): in one of lasso's
+ * Auto mode blocked a call (classic.PermissionDenied): in one of throne's
  * terminals, an ask goes to the Inbox, and the answer is typed back in as for
  * any ask, with the call it allows beside it (onPromptSubmit). The same call
  * blocked again while its ask is open files nothing new (its dedupe key). The
@@ -545,13 +560,13 @@ async function onAsksPane($: EngineInterface, e: any) {
   ) as any
 }
 
-// ---- Claude Code's dialogs as asks: one door, a lasso here or the connector
+// ---- Claude Code's dialogs as asks: one door, a throne here or the connector
 
-/** How a hook's asks reach lasso. */
+/** How a hook's asks reach throne. */
 interface Door {
-  /** Files one ask; its id. Throws when lasso refuses or does not answer. */
+  /** Files one ask; its id. Throws when throne refuses or does not answer. */
   file(ask: Record<string, unknown>, dialog: "question" | "permission"): Promise<string>
-  /** The ask's answer once the person gave one in lasso, null once it is settled any other way, undefined while it is open. */
+  /** The ask's answer once the person gave one in throne, null once it is settled any other way, undefined while it is open. */
   settled(id: string): Promise<string | null | undefined>
   /** Takes back every ask this session's hooks filed. */
   withdraw(): Promise<void>
@@ -581,9 +596,9 @@ const here = ($: EngineInterface): Door => ({
 })
 
 /**
- * The person's lasso connector as this session has it, or null: `claude.ai
- * lasso` in Claude Code, `lasso` in a cloud session. The mod's own tools are a
- * server named `lasso` too, so that name counts only once it answers as lasso.
+ * The person's throne connector as this session has it, or null: `claude.ai
+ * throne` in Claude Code, `throne` in a cloud session. The mod's own tools are a
+ * server named `throne` too, so that name counts only once it answers as throne.
  */
 async function findConnector($: EngineInterface, dial = false): Promise<string | null> {
   const names = connectorName
@@ -605,12 +620,12 @@ async function findConnector($: EngineInterface, dial = false): Promise<string |
       return connectorName
     }
     note(`${name}: connected`)
-    if (name !== CONNECTOR && name !== connectorName) {
+    if (name !== CONNECTOR && name !== FORMER_CONNECTORS[0] && name !== connectorName) {
       // The mod's own server is asked once a minute at most.
-      if (Date.now() - notLassoAt < 60_000) continue
+      if (Date.now() - notThroneAt < 60_000) continue
       const got = await $.mcp.call(found.server, "list_subagents", {}).catch(() => null)
       if (!got || got.isError || !Array.isArray(resultJson(got)?.subagents)) {
-        notLassoAt = Date.now()
+        notThroneAt = Date.now()
         continue
       }
     }
@@ -632,7 +647,7 @@ async function connectorCall(
   const json = resultJson(got)
   if (got.isError || json === null) {
     const said = got.content.find((one) => typeof one.text === "string")?.text
-    throw new Error(`lasso refused: ${said ?? "no answer"}`)
+    throw new Error(`throne refused: ${said ?? "no answer"}`)
   }
   return json
 }
@@ -648,7 +663,7 @@ const connector = ($: EngineInterface): Door => ({
         })
       ).ask_id,
     )
-    if (!id) throw new Error("lasso gave no ask id")
+    if (!id) throw new Error("throne gave no ask id")
     hooked.add(id)
     return id
   },
@@ -668,9 +683,9 @@ const connector = ($: EngineInterface): Door => ({
 })
 
 /**
- * The door a hook's asks take, or null when there is none: a lasso here, else
- * the person's lasso connector where the session has it. A session in one of
- * lasso's terminals on another machine has neither: lasso shows that terminal's
+ * The door a hook's asks take, or null when there is none: a throne here, else
+ * the person's throne connector where the session has it. A session in one of
+ * throne's terminals on another machine has neither: throne shows that terminal's
  * dialogs itself. A connector that did not answer is left alone for five minutes.
  */
 async function door($: EngineInterface): Promise<Door | null> {
@@ -685,14 +700,14 @@ async function door($: EngineInterface): Promise<Door | null> {
 /** Withdraws the asks hooks filed for this session (their dialog is answered, or gone). */
 async function withdrawHooked($: EngineInterface) {
   hookedOpen = false
-  // A prompt can be settled before its ask has reached lasso.
+  // A prompt can be settled before its ask has reached throne.
   await Promise.allSettled(Array.from(filing))
   const through = local ? here($) : connector($)
   await through.withdraw().catch(() => undefined)
 }
 
-/** Waits until every ask is answered in lasso (their texts), or one is settled otherwise (null). */
-async function answeredInLasso(
+/** Waits until every ask is answered in throne (their texts), or one is settled otherwise (null). */
+async function answeredInThrone(
   $: EngineInterface,
   through: Door,
   ids: ReadonlyArray<string>,
@@ -721,8 +736,8 @@ async function answeredInLasso(
 }
 
 /**
- * AskUserQuestion: each question an ask in lasso while the dialog is up. The
- * first to answer wins: lasso's answers close the dialog and are the tool's
+ * AskUserQuestion: each question an ask in throne while the dialog is up. The
+ * first to answer wins: throne's answers close the dialog and are the tool's
  * result; the terminal's withdraw the asks.
  */
 async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
@@ -739,7 +754,7 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
   try {
     for (const one of asks) ids.push(await through.file(one, "question"))
   } catch (err) {
-    $.ui.log(`lasso asks: ${message(err)}`)
+    $.ui.log(`throne asks: ${message(err)}`)
     void withdrawHooked($)
     return next(e)
   }
@@ -748,15 +763,15 @@ async function onAskUserQuestion($: EngineInterface, e: any, next: any) {
     (value) => ({ kind: "dialog" as const, value }),
     (error) => ({ kind: "error" as const, error }),
   )
-  const lasso = answeredInLasso($, through, ids, () => done).then((texts) => ({
-    kind: "lasso" as const,
+  const throne = answeredInThrone($, through, ids, () => done).then((texts) => ({
+    kind: "throne" as const,
     texts,
   }))
-  let first: Awaited<typeof dialog> | Awaited<typeof lasso> = await Promise.race([dialog, lasso])
-  // Dismissed or gone in lasso: the terminal's dialog is still the way to answer.
-  if (first.kind === "lasso" && first.texts === null) first = await dialog
+  let first: Awaited<typeof dialog> | Awaited<typeof throne> = await Promise.race([dialog, throne])
+  // Dismissed or gone in throne: the terminal's dialog is still the way to answer.
+  if (first.kind === "throne" && first.texts === null) first = await dialog
   done = true
-  if (first.kind === "lasso" && first.texts !== null) {
+  if (first.kind === "throne" && first.texts !== null) {
     hookedOpen = false
     return { result: dialogResult(e.questions as DialogQuestion[], first.texts) }
   }
@@ -784,14 +799,14 @@ async function planText($: EngineInterface, input: any): Promise<string> {
   return typeof read === "string" ? read : ""
 }
 
-/** The plan dialog as lasso sees it in this session's terminal: its status message and first option. */
+/** The plan dialog as throne sees it in this session's terminal: its status message and first option. */
 interface PlanDialog {
   readonly agent: string
   readonly summary: string
   readonly first: string
 }
 
-/** lasso's terminal routes on this machine, as the person's local listener. */
+/** throne's terminal routes on this machine, as the person's local listener. */
 const terminalPost = ($: EngineInterface, path: string, body: unknown) =>
   $.http.fetch(`${local}${path}`, {
     method: "POST",
@@ -800,8 +815,8 @@ const terminalPost = ($: EngineInterface, path: string, body: unknown) =>
   })
 
 /**
- * The plan dialog this session shows, read off its screen through lasso, once
- * lasso sees it blocked on it; null where lasso cannot press its keys (no lasso
+ * The plan dialog this session shows, read off its screen through throne, once
+ * throne sees it blocked on it; null where throne cannot press its keys (no throne
  * here, not one of its terminals) or it does not come up in a few seconds.
  */
 async function planDialog($: EngineInterface, gone: () => boolean): Promise<PlanDialog | null> {
@@ -824,8 +839,8 @@ async function planDialog($: EngineInterface, gone: () => boolean): Promise<Plan
 }
 
 /**
- * Presses the plan dialog's first option, once, through lasso: only the
- * dialog leaves plan mode. lasso presses only while the terminal is still
+ * Presses the plan dialog's first option, once, through throne: only the
+ * dialog leaves plan mode. throne presses only while the terminal is still
  * blocked on the very dialog read before (its status message), so a prompt
  * that came after it is never answered. Whether it was pressed.
  */
@@ -843,11 +858,11 @@ async function approvePlan($: EngineInterface, seen: PlanDialog): Promise<boolea
 }
 
 /**
- * ExitPlanMode: the plan's approval an ask in lasso while the dialog is up,
+ * ExitPlanMode: the plan's approval an ask in throne while the dialog is up,
  * shown in the agent's Asks and the Inbox, so the plan comes back to the person
- * each time Claude puts one. Answered in lasso with their own words, the plan
+ * each time Claude puts one. Answered in throne with their own words, the plan
  * goes back to Claude to change (the dialog's "Tell Claude what to change");
- * with the dialog's first option, named as the screen shows it, lasso presses
+ * with the dialog's first option, named as the screen shows it, throne presses
  * it, which leaves plan mode. The terminal's own answer withdraws the ask.
  */
 async function onExitPlanMode($: EngineInterface, e: any, next: any) {
@@ -868,35 +883,35 @@ async function onExitPlanMode($: EngineInterface, e: any, next: any) {
   )
   const plan = await planText($, e).catch(() => "")
   const seen = await planDialog($, () => answered)
-  let first: Awaited<typeof dialog> | { kind: "lasso"; text: string | null } | null = null
+  let first: Awaited<typeof dialog> | { kind: "throne"; text: string | null } | null = null
   if (!answered) {
     hookedOpen = true
     let id: string | null = null
     try {
       id = await through.file(planAsk(plan, seen?.first ?? null), "question")
     } catch (err) {
-      $.ui.log(`lasso asks: ${message(err)}`)
+      $.ui.log(`throne asks: ${message(err)}`)
       void withdrawHooked($)
     }
     if (id !== null) {
-      const lasso = answeredInLasso($, through, [id], () => done).then((texts) => ({
-        kind: "lasso" as const,
+      const throne = answeredInThrone($, through, [id], () => done).then((texts) => ({
+        kind: "throne" as const,
         text: texts?.[0] ?? null,
       }))
-      first = await Promise.race([dialog, lasso])
+      first = await Promise.race([dialog, throne])
     }
   }
-  if (first?.kind === "lasso" && first.text !== null && !answered) {
+  if (first?.kind === "throne" && first.text !== null && !answered) {
     if (seen === null || first.text !== seen.first) {
       done = true
       hookedOpen = false
       return { deny: planFeedback(first.text) }
     }
     if (!(await approvePlan($, seen))) {
-      $.ui.toast("lasso could not approve the plan here: answer it in the terminal.")
+      $.ui.toast("throne could not approve the plan here: answer it in the terminal.")
     }
   }
-  // Answered in the terminal, approved through it, or dismissed in lasso: the dialog's answer is the tool's.
+  // Answered in the terminal, approved through it, or dismissed in throne: the dialog's answer is the tool's.
   const settled = await dialog
   done = true
   void withdrawHooked($)
@@ -905,10 +920,10 @@ async function onExitPlanMode($: EngineInterface, e: any, next: any) {
 }
 
 /**
- * A permission prompt, in a session outside lasso's terminals: an ask lasso
- * shows and the terminal answers (lasso cannot type there). In one of lasso's
+ * A permission prompt, in a session outside throne's terminals: an ask throne
+ * shows and the terminal answers (throne cannot type there). In one of throne's
  * terminals the server files the prompt's ask from the terminal's status
- * (permission-asks.ts), answerable in lasso. The
+ * (permission-asks.ts), answerable in throne. The
  * verdict is the engine's and is never changed.
  */
 /**
@@ -956,14 +971,14 @@ const relayed = ($: EngineInterface) =>
   throughConnector(async (tool, args) => {
     const got = await $.mcp.call(connectorName ?? CONNECTOR, tool, args)
     const json = resultJson(got)
-    if (got.isError || json === null) throw new Error("lasso refused")
+    if (got.isError || json === null) throw new Error("throne refused")
     return json
   }, threads)
 
 let refreshing: Promise<void> | undefined
 /**
- * The subagent types, from the lasso on this machine, else through the person's
- * lasso connector where the session has it (a session in the cloud). Through
+ * The subagent types, from the throne on this machine, else through the person's
+ * throne connector where the session has it (a session in the cloud). Through
  * the connector they are read once a minute at most, and a connector that is
  * slow to answer does not hold the turn.
  */
@@ -1017,12 +1032,12 @@ async function* onTurnStep($: EngineInterface, e: any, next: any): AsyncGenerato
 }
 
 /**
- * What the person queued in lasso's chat while this agent worked, taken as
+ * What the person queued in throne's chat while this agent worked, taken as
  * a step begins and entered into the running turn as their own words, at the
  * step after. Until then the person can still edit it or take it back in
- * lasso. The take never holds the step up, and whatever it brings back is
- * submitted, however late: lasso has already let it go. With no lasso
- * answering, the queue waits for lasso to type it in once the agent is idle
+ * throne. The take never holds the step up, and whatever it brings back is
+ * submitted, however late: throne has already let it go. With no throne
+ * answering, the queue waits for throne to type it in once the agent is idle
  * (the server's chat-queue.ts).
  */
 async function takeQueued($: EngineInterface): Promise<void> {
@@ -1033,13 +1048,13 @@ async function takeQueued($: EngineInterface): Promise<void> {
     if (typeof text !== "string" || text.trim() === "") return
     await $.prompt.submit({ text, asUser: true, wait: false })
   } catch {
-    // Lasso keeps an untaken queue and types it in once the agent is idle.
+    // Throne keeps an untaken queue and types it in once the agent is idle.
   }
 }
 
 /**
- * Tells lasso this session's own turn ended or began. A turn that ends with
- * a subagent still running leaves herdr-core saying working, and lasso types
+ * Tells throne this session's own turn ended or began. A turn that ends with
+ * a subagent still running leaves herdr-core saying working, and throne types
  * the chat's queue in only once the agent is between turns (the server's
  * chat-queue.ts).
  */
@@ -1054,7 +1069,7 @@ async function tellTurn($: EngineInterface, over: boolean): Promise<void> {
 
 // ---- the person's unsent prompt follows the view
 
-/** The long poll this session runs, while lasso asks for its terminal's draft. */
+/** The long poll this session runs, while throne asks for its terminal's draft. */
 let drafts: { stop(): void } | null = null
 /** Bumped at every stop, so a bridge still being set up does not outlive it. */
 let draftRun = 0
@@ -1067,7 +1082,7 @@ function stopDrafts() {
 }
 
 /**
- * Starts the bridge for a lasso here, an interactive terminal lasso started,
+ * Starts the bridge for a throne here, an interactive terminal throne started,
  * and a Claude Code that has the prompt box's read and write. A version
  * without them is never polled.
  */
@@ -1103,12 +1118,12 @@ async function onSessionEnd($: EngineInterface, e: any, next: any) {
 // ---- a turn that ends leaving something with the person
 
 /**
- * A lasso agent's turn ends (classic.Stop). When its last message leaves a
+ * A throne agent's turn ends (classic.Stop). When its last message leaves a
  * decision or a go-ahead with the person and it has no open ask, it is sent
  * back once to file one: the person hears of what waits on them through the
  * Inbox. One small model call judges the message. A bot (its person is in the
- * chat), a session outside lasso's terminals (its person is at it) and
- * LASSO_ASKS_GUARD=0 are left alone, and any failure lets the turn end.
+ * chat), a session outside throne's terminals (its person is at it) and
+ * THRONE_ASKS_GUARD=0 are left alone, and any failure lets the turn end.
  */
 async function onStop($: EngineInterface, e: any, next: any) {
   const result = await next(e)
@@ -1117,7 +1132,8 @@ async function onStop($: EngineInterface, e: any, next: any) {
       return result
     }
     if (!(await ownTerminal($))) return result
-    if ((await trimmed($.env.get("LASSO_ASKS_GUARD"))) === "0") return result
+    if ((await either($.env.get("THRONE_ASKS_GUARD"), $.env.get("LASSO_ASKS_GUARD"))) === "0")
+      return result
     const said = String(e.last_assistant_message ?? "").trim()
     if (!said) return result
     const open = await askCall($, "GET", "/api/agent-asks/mine?state=open")
@@ -1139,24 +1155,24 @@ async function onStop($: EngineInterface, e: any, next: any) {
   }
 }
 
-// ---- a lasso agent's own tools (a lasso on this machine)
+// ---- a throne agent's own tools (a throne on this machine)
 
-// archive_self and delete_self: the agent ends itself. archive_self is lasso's Archive
+// archive_self and delete_self: the agent ends itself. archive_self is throne's Archive
 // (archive_agent): the agent goes to the top of Done, to be resumed. delete_self is
 // delete_agent: it is removed for good. They are added to the session's own
-// tools (tool.list), not as mcp__lasso__*: a person's MCP server named lasso
-// hides a plugin's mcp__lasso__ tools.
+// tools (tool.list), not as mcp__throne__*: a person's MCP server named throne
+// hides a plugin's mcp__throne__ tools.
 const ARCHIVE_SELF = {
   name: "archive_self",
   description:
-    "Archive yourself: lasso ends your terminal and puts you at the top of Done in its sidebar, where the person can resume this conversation; your folder and worktree are kept. Use it whenever the person says you are done or tells you to finish, stop, close, end or archive yourself, in whatever words, and when your instructions say to archive yourself. Write your last reply first: nothing after this call runs.",
+    "Archive yourself: throne ends your terminal and puts you at the top of Done in its sidebar, where the person can resume this conversation; your folder and worktree are kept. Use it whenever the person says you are done or tells you to finish, stop, close, end or archive yourself, in whatever words, and when your instructions say to archive yourself. Write your last reply first: nothing after this call runs.",
   inputSchema: { type: "object", properties: {} },
 }
 
 const DELETE_SELF = {
   name: "delete_self",
   description:
-    'Delete yourself for good: lasso ends your session and removes your terminal, as delete_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for delete_self by name; for anything else that means you are done, use archive_self. Nothing after this call runs. Without lasso, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
+    'Delete yourself for good: throne ends your session and removes your terminal, as delete_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for delete_self by name; for anything else that means you are done, use archive_self. Nothing after this call runs. Without throne, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
   inputSchema: { type: "object", properties: {} },
 }
 
@@ -1179,7 +1195,7 @@ async function onDeleteSelf($: EngineInterface) {
   if (!terminal) {
     return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
   }
-  if (!local) return { deny: `no lasso answers on this machine. ${BY_HAND}` }
+  if (!local) return { deny: `no throne answers on this machine. ${BY_HAND}` }
   try {
     const r = await $.http.fetch(`${local}/api/terminals/close`, {
       method: "POST",
@@ -1188,12 +1204,12 @@ async function onDeleteSelf($: EngineInterface) {
     })
     if (r.status < 200 || r.status > 299) {
       return {
-        deny: `lasso did not delete ${terminal}: ${r.text || `status ${r.status}`}. ${BY_HAND}`,
+        deny: `throne did not delete ${terminal}: ${r.text || `status ${r.status}`}. ${BY_HAND}`,
       }
     }
     return { result: r.text || `Deleted ${terminal}.` }
   } catch (err) {
-    return { deny: `lasso did not answer (${message(err)}). ${BY_HAND}` }
+    return { deny: `throne did not answer (${message(err)}). ${BY_HAND}` }
   }
 }
 
@@ -1202,7 +1218,7 @@ async function onArchiveSelf($: EngineInterface) {
   if (!terminal) {
     return { deny: "no $HC_TERMINAL_ID here: this session is not in a herdr-core terminal" }
   }
-  if (!local) return { deny: `no lasso answers on this machine. ${BY_HAND}` }
+  if (!local) return { deny: `no throne answers on this machine. ${BY_HAND}` }
   try {
     const r = await $.http.fetch(`${local}/api/terminals/park`, {
       method: "POST",
@@ -1210,26 +1226,26 @@ async function onArchiveSelf($: EngineInterface) {
       body: JSON.stringify({ agent: terminal, self: true }),
     })
     if (r.status < 200 || r.status > 299) {
-      return { deny: `lasso did not archive ${terminal}: ${r.text || `status ${r.status}`}` }
+      return { deny: `throne did not archive ${terminal}: ${r.text || `status ${r.status}`}` }
     }
     return { result: `Archived ${terminal}.` }
   } catch (err) {
-    return { deny: `lasso did not answer (${message(err)})` }
+    return { deny: `throne did not answer (${message(err)})` }
   }
 }
 
-/** lasso's create_agent, through the person's connector or a lasso server of the session's own. */
-const CREATE_AGENT = /^mcp__(?:[a-z0-9_-]+_)?lasso__create_agent$/
+/** throne's create_agent, through the person's connector or a throne server of the session's own. */
+const CREATE_AGENT = new RegExp(`^mcp__(?:[a-z0-9_-]+_)?${NAMES}__create_agent$`)
 
 /**
- * An agent in one of lasso's terminals that starts another is its parent: the
+ * An agent in one of throne's terminals that starts another is its parent: the
  * call carries the agent's own terminal as caller, `<hostname>/<terminal>`, which
- * lasso takes for parent when none is named (parent: null starts one at the
- * top). The hostname keeps a lasso on another machine from reading the id as a
+ * throne takes for parent when none is named (parent: null starts one at the
+ * top). The hostname keeps a throne on another machine from reading the id as a
  * terminal of its own, and one that knows no machine by it nests nothing.
- * Only in a herdr-core terminal. It goes from any session, one with lasso's
+ * Only in a herdr-core terminal. It goes from any session, one with throne's
  * chat tools too: an agent working for a bot (a fork of it, in its folder)
- * has them, and lasso, which knows a bot's terminal from its agents', starts
+ * has them, and throne, which knows a bot's terminal from its agents', starts
  * a bot's own agents at the top level and nests a bot's fork under the bot.
  * A fork (fork: true) is of the caller's own session, so it carries the caller
  * with parent: null too (a fork that nests nowhere).
@@ -1248,11 +1264,11 @@ async function onCreateAgent($: EngineInterface, e: any, next: any) {
   return next({ ...e, caller: host ? `${host}/${terminal}` : terminal })
 }
 
-// open_file: show the person a file in lasso's Files tab, as lasso's own tool does.
+// open_file: show the person a file in throne's Files tab, as throne's own tool does.
 const OPEN_FILE = {
   name: "open_file",
   description:
-    "Show the person a file in lasso's Files tab (beside your agent on its page in lasso's web UI), opened at a line when you give one. Use it when they should look at something: a report or plan you wrote, a file you changed, a screenshot or picture. A relative path is from your working folder. It never replaces edits they have not saved (they are asked first). It answers how many lasso pages took it; 0 means nobody is looking, so give them the path in your reply instead.",
+    "Show the person a file in throne's Files tab (beside your agent on its page in throne's web UI), opened at a line when you give one. Use it when they should look at something: a report or plan you wrote, a file you changed, a screenshot or picture. A relative path is from your working folder. It never replaces edits they have not saved (they are asked first). It answers how many throne pages took it; 0 means nobody is looking, so give them the path in your reply instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1267,8 +1283,8 @@ const OPEN_FILE = {
 }
 
 async function onOpenFile($: EngineInterface, e: any) {
-  if (!local) return { deny: "no lasso answers on this machine" }
-  // Both: lasso finds the agent by its session, and by its terminal when that misses.
+  if (!local) return { deny: "no throne answers on this machine" }
+  // Both: throne finds the agent by its session, and by its terminal when that misses.
   const session = await $.session.id().catch(() => "")
   const terminal = await ownTerminal($)
   const body = JSON.stringify({
@@ -1288,18 +1304,18 @@ async function onOpenFile($: EngineInterface, e: any) {
     status = r.status
     text = r.text
   } catch (err) {
-    return { deny: `lasso did not answer: ${message(err)}` }
+    return { deny: `throne did not answer: ${message(err)}` }
   }
   if (status < 200 || status > 299) {
-    return { deny: `lasso did not open it: ${text || `status ${status}`}` }
+    return { deny: `throne did not open it: ${text || `status ${status}`}` }
   }
   try {
     const got = JSON.parse(text) as { path: string; shown: number }
     return {
       result:
         got.shown > 0
-          ? `Opened ${got.path} in lasso's Files tab.`
-          : `Nobody has lasso open right now, so nothing was shown. Give them the path: ${got.path}`,
+          ? `Opened ${got.path} in throne's Files tab.`
+          : `Nobody has throne open right now, so nothing was shown. Give them the path: ${got.path}`,
     }
   } catch {
     return { result: text }
@@ -1307,23 +1323,23 @@ async function onOpenFile($: EngineInterface, e: any) {
 }
 
 async function onDocTool($: EngineInterface, e: any) {
-  const spec = DOC_TOOLS.find((tool) => e.tool === "mcp__lasso__" + tool.name)
+  const spec = DOC_TOOLS.find((tool) => e.tool === "mcp__throne__" + tool.name)
   return spec
-    ? onLassoRequest($, (terminal) => docRequest(spec, e, terminal))
+    ? onThroneRequest($, (terminal) => docRequest(spec, e, terminal))
     : { deny: "unknown Docs tool" }
 }
 
 async function onApiTool($: EngineInterface, e: any) {
-  const spec = API_TOOLS.find((tool) => e.tool === "mcp__lasso__" + tool.name)
-  return spec ? onLassoRequest($, () => apiRequest(spec, e)) : { deny: "unknown tool" }
+  const spec = API_TOOLS.find((tool) => e.tool === "mcp__throne__" + tool.name)
+  return spec ? onThroneRequest($, () => apiRequest(spec, e)) : { deny: "unknown tool" }
 }
 
-/** A tool that is one request to lasso's own API, made as this terminal. */
-async function onLassoRequest(
+/** A tool that is one request to throne's own API, made as this terminal. */
+async function onThroneRequest(
   $: EngineInterface,
   made: (terminal: string | null) => { path: string; method: string; body?: string },
 ) {
-  if (!local) return { deny: "no lasso answers on this machine" }
+  if (!local) return { deny: "no throne answers on this machine" }
   try {
     const terminal = await ownTerminal($)
     const { path, ...init } = made(terminal)
@@ -1331,22 +1347,22 @@ async function onLassoRequest(
       ...init,
       headers: {
         "content-type": "application/json",
-        ...(terminal ? { "x-lasso-terminal": terminal } : {}),
+        ...(terminal ? { "x-throne-terminal": terminal } : {}),
       },
     })
     return response.status >= 200 && response.status < 300
       ? { result: response.text }
-      : { deny: `lasso (${response.status}) ${response.text}` }
+      : { deny: `throne (${response.status}) ${response.text}` }
   } catch (error) {
     return { deny: message(error) }
   }
 }
 
-// open_page: show the person an HTML page in a tab beside the agent, as lasso's own tool does.
+// open_page: show the person an HTML page in a tab beside the agent, as throne's own tool does.
 const OPEN_PAGE = {
   name: "open_page",
   description:
-    "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
+    "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The sandbox reloads on changes. The entire folder is available to the page, so keep private files out. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [throne page] lines in your session as data. Use forward for DOM events or throne.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1439,7 +1455,7 @@ const SHARE_TOOLS = [
 const SEND_PAGE = {
   name: "send_page",
   description:
-    "Send up to 8 KB of JSON data to lasso.on('message', fn) in a page you opened. Give its id, path or url. Returns how many frames received it.",
+    "Send up to 8 KB of JSON data to throne.on('message', fn) in a page you opened. Give its id, path or url. Returns how many frames received it.",
   inputSchema: {
     type: "object",
     required: ["data"],
@@ -1488,11 +1504,11 @@ const PAGE_EVENTS = {
 }
 
 async function onOpenPage($: EngineInterface, e: any) {
-  const state = e.tool === "mcp__lasso__page_state"
-  const read = e.tool === "mcp__lasso__page_events"
-  const sharing = SHARE_TOOLS.find((t) => e.tool === "mcp__lasso__" + t.name)
-  const send = e.tool === "mcp__lasso__send_page"
-  if (!local) return { deny: "no lasso answers on this machine" }
+  const state = e.tool === "mcp__throne__page_state"
+  const read = e.tool === "mcp__throne__page_events"
+  const sharing = SHARE_TOOLS.find((t) => e.tool === "mcp__throne__" + t.name)
+  const send = e.tool === "mcp__throne__send_page"
+  if (!local) return { deny: "no throne answers on this machine" }
   // The session finds its agent wherever it runs; its own terminal only when it has none.
   const session = await $.session.id().catch(() => "")
   const terminal = session ? null : await ownTerminal($)
@@ -1524,11 +1540,11 @@ async function onOpenPage($: EngineInterface, e: any) {
     status = r.status
     text = r.text
   } catch (err) {
-    return { deny: `lasso did not answer: ${message(err)}` }
+    return { deny: `throne did not answer: ${message(err)}` }
   }
   if (status < 200 || status > 299) {
     return {
-      deny: `lasso did not ${sharing ? sharing.name.replace("_", " ") : state ? "access page state" : read ? "read page events" : send ? "send it" : "open it"}: ${text || `status ${status}`}`,
+      deny: `throne did not ${sharing ? sharing.name.replace("_", " ") : state ? "access page state" : read ? "read page events" : send ? "send it" : "open it"}: ${text || `status ${status}`}`,
     }
   }
   try {
@@ -1543,16 +1559,16 @@ async function onOpenPage($: EngineInterface, e: any) {
     const what = got.url ?? got.path
     const said =
       got.shown > 0 && !got.warning
-        ? `Opened ${what} (${got.tab}) in a tab beside you in lasso.`
+        ? `Opened ${what} (${got.tab}) in a tab beside you in throne.`
         : `Kept ${what} (${got.tab}) in a tab beside you` +
-          (got.shown > 0 ? "." : "; nobody has lasso open right now, so it shows when they do.")
+          (got.shown > 0 ? "." : "; nobody has throne open right now, so it shows when they do.")
     return { result: got.warning ? `${said} Warning: ${got.warning}.` : said }
   } catch {
     return { result: text }
   }
 }
 
-// ---- one set of lasso's tools: the connector's copies of the mod's own
+// ---- one set of throne's tools: the connector's copies of the mod's own
 
 /** The page tools: onOpenPage answers them all. */
 const PAGE_TOOLS = [OPEN_PAGE, ...SHARE_TOOLS, SEND_PAGE, PAGE_EVENTS, PAGE_STATE]
@@ -1561,12 +1577,12 @@ const OWN_NAMES = [OPEN_FILE, ...DOC_TOOLS, ...API_TOOLS, ...PAGE_TOOLS]
   .join("|")
 const ASK_NAMES = ASK_TOOLS.map((tool) => tool.name).join("|")
 /**
- * A tool of the person's lasso connector that the mod has too. The asks' tools
- * also match on a plain `lasso` server (the connector in a cloud session); the
- * others do not, for there `mcp__lasso__*` is the mod's own.
+ * A tool of the person's throne connector that the mod has too. The asks' tools
+ * also match on a plain `throne` server (the connector in a cloud session); the
+ * others do not, for there `mcp__throne__*` is the mod's own.
  */
 const CONNECTOR_COPY = new RegExp(
-  `^mcp__(?:claude_ai_lasso__(${OWN_NAMES}|${ASK_NAMES})|lasso__(${ASK_NAMES}))$`,
+  `^mcp__(?:claude_ai_${NAMES}__(${OWN_NAMES}|${ASK_NAMES})|${NAMES}__(${ASK_NAMES}))$`,
 )
 const copied = (tool: unknown): string => {
   const found = CONNECTOR_COPY.exec(String(tool))
@@ -1574,9 +1590,9 @@ const copied = (tool: unknown): string => {
 }
 
 /**
- * With no lasso on this machine (a terminal on another machine, the cloud) the
+ * With no throne on this machine (a terminal on another machine, the cloud) the
  * connector's ask tools are the only ones. A new ask then names this session,
- * and lasso finds the terminal running it. An ask is read and taken back by
+ * and throne finds the terminal running it. An ask is read and taken back by
  * its id there, whoever filed it, so those calls go as they are.
  */
 async function onConnectorAsk($: EngineInterface, e: any, next: any) {
@@ -1594,7 +1610,7 @@ const ENVELOPE = ["tool", "tool_use_id", "agentId", "requestMeta", "consent"]
  * The model picked the connector's copy of a tool the mod has. The connector
  * carries no terminal: an ask would be claude.ai's, in no agent's Asks tab and
  * its answer typed nowhere, and a page would have no agent to open beside. So
- * with a lasso here the mod's own tool answers in its place. This is at
+ * with a throne here the mod's own tool answers in its place. This is at
  * tool.run, after the permission check: answered at tool.call, a delete_doc
  * would run with nobody asked. A call aimed at another agent or machine is
  * still the connector's.
@@ -1611,15 +1627,15 @@ async function onConnectorCopy($: EngineInterface, e: any, next: any) {
   }
   const doc = DOC_TOOLS.find((tool) => tool.name === name)
   if (doc) {
-    // lasso takes other names for some of a Doc tool's arguments; the mod would drop them.
+    // throne takes other names for some of a Doc tool's arguments; the mod would drop them.
     const known = [...ENVELOPE, ...Object.keys(doc.inputSchema.properties)]
     if (Object.keys(own).some((key) => !known.includes(key))) return next(e)
   }
-  const call = { ...own, tool: `mcp__lasso__${name}` }
+  const call = { ...own, tool: `mcp__throne__${name}` }
   if (doc) {
     const answered = await onDocTool($, call)
-    // No such Doc here: the connector may reach another lasso that has it.
-    return answered.deny?.startsWith("lasso (404)") ? next(e) : answered
+    // No such Doc here: the connector may reach another throne that has it.
+    return answered.deny?.startsWith("throne (404)") ? next(e) : answered
   }
   if (API_TOOLS.some((tool) => tool.name === name)) return onApiTool($, call)
   if (name === OPEN_FILE.name) return onOpenFile($, call)
@@ -1627,7 +1643,7 @@ async function onConnectorCopy($: EngineInterface, e: any, next: any) {
   const asked = { ...own, tool: name }
   const answered = await onAskTool($, asked)
   if (name === "ask_user" || name === "list_my_asks") return answered
-  // Not this session's here: another caller's ask, or another lasso's.
+  // Not this session's here: another caller's ask, or another throne's.
   if ("deny" in answered) return next(e)
   const id = askId(e.ask_id)
   const wait = Math.min(Math.trunc(Number(e.wait_seconds) || 0), 50)
@@ -1637,9 +1653,9 @@ async function onConnectorCopy($: EngineInterface, e: any, next: any) {
   return onAskTool($, asked)
 }
 
-const CHAT_TOOLS = "mcp__lasso-chat__"
+const CHAT_TOOLS = "mcp__throne-chat__"
 
-/** A deferred channel tool is not called: lasso's (`mcp__lasso-chat__*`) stay in the prompt's own list. */
+/** A deferred channel tool is not called: throne's (`mcp__throne-chat__*`) stay in the prompt's own list. */
 async function onToolDescribe(_$: EngineInterface, e: any, next: any) {
   const described = await next(e)
   if (typeof e.tool === "string" && e.tool.startsWith(CHAT_TOOLS)) chat = true
@@ -1655,7 +1671,7 @@ async function onPromptCompose(_$: EngineInterface, e: any, next: any) {
   return { ...composed, sections: withAsksNote(composed.sections, true) }
 }
 
-// ---- other mods' panes, mirrored to lasso's Chat (panes.ts)
+// ---- other mods' panes, mirrored to throne's Chat (panes.ts)
 
 const paneSends = paneQueue()
 /** The plugin each open pane belongs to, by its id: `ui.close` names the id alone. */
@@ -1674,10 +1690,10 @@ async function sendPaneLater($: EngineInterface, pane: PaneMirror) {
   await post($, key, { path: "mod-panes", body })
 }
 
-/** Whether a Chat shows this session, as lasso last said: an animation's frames go only then. */
+/** Whether a Chat shows this session, as throne last said: an animation's frames go only then. */
 let mirrorWatched = false
 /**
- * The run of lasso that was told what this session draws: another one has none
+ * The run of throne that was told what this session draws: another one has none
  * of it. Undefined before the first word from any, null once a word was lost.
  */
 let mirrorRun: string | null | undefined
@@ -1685,9 +1701,9 @@ let mirrorSession: string | null = null
 /** Where each site's drawings are mirrored: `plugin` NUL the site's `requestId`. */
 const drawnAt = new Map<string, string>()
 /**
- * What is on its way to lasso, by what it says: a pane, a picture in one (its
+ * What is on its way to throne, by what it says: a pane, a picture in one (its
  * pane's key, NUL, its own) or the commands. One line, so nothing lands out of
- * order, and only the newest of each, so a slow lasso gets fewer, never late ones.
+ * order, and only the newest of each, so a slow throne gets fewer, never late ones.
  */
 const outbox = new Map<string, { readonly path: string; readonly body: string }>()
 let posting = false
@@ -1717,7 +1733,7 @@ async function post(
         })
         .catch(() => null)
       if (answer && answer.status >= 200 && answer.status < 300) heardMirror($, answer.text)
-      // Lasso did not answer (it is restarting): not told, so the next look tells it all.
+      // Throne did not answer (it is restarting): not told, so the next look tells it all.
       else if (!answer || answer.status >= 500) mirrorRun = null
     }
   } finally {
@@ -1725,7 +1741,7 @@ async function post(
   }
 }
 
-/** Takes lasso's word on who looks; a run that was told nothing yet is told all there is. */
+/** Takes throne's word on who looks; a run that was told nothing yet is told all there is. */
 function heardMirror($: EngineInterface, text: string): void {
   let said: { watched?: unknown; run?: unknown }
   try {
@@ -1748,7 +1764,7 @@ function heardMirror($: EngineInterface, text: string): void {
   }
 }
 
-/** Asks lasso now and then who looks and whether it restarted: a still companion says nothing by itself. */
+/** Asks throne now and then who looks and whether it restarted: a still companion says nothing by itself. */
 async function lookAtMirror($: EngineInterface): Promise<void> {
   if (!local || (paneSends.sent.size === 0 && !commandsTold)) return
   const session = await $.session.id()
@@ -1802,7 +1818,7 @@ async function tellCommands($: EngineInterface): Promise<void> {
 async function onAnyPane($: EngineInterface, e: any, next: any) {
   if (!local) return next(e)
   const tree = await next(e)
-  if (typeof e.plugin === "string" && e.plugin !== "lasso") {
+  if (typeof e.plugin === "string" && e.plugin !== "throne") {
     paneOwners.set(e.requestId, e.plugin)
     drawnAt.set(`${e.plugin}\u0000${e.requestId}`, e.requestId)
     const pane = {
@@ -1849,8 +1865,8 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
   connectorDownAt = 0
   connectorName = null
   connectorRefusal = ""
-  notLassoAt = 0
-  local = await localLasso($).catch(() => null)
+  notThroneAt = 0
+  local = await localThrone($).catch(() => null)
   llm = local && gatewayHere() ? await givenLlm($).catch(() => null) : null
   relayReadAt = 0
   trace.length = 0
@@ -1871,7 +1887,7 @@ async function onSessionStart($: EngineInterface, e: any, next: any) {
     void traced($)
     if (!relayReadAt) {
       $.ui.log(
-        `lasso: its connector had not joined when the session started (${connectorRefusal || "no answer"}), so lasso's subagent types come a turn late`,
+        `throne: its connector had not joined when the session started (${connectorRefusal || "no answer"}), so throne's subagent types come a turn late`,
       )
     }
   }
@@ -1917,7 +1933,7 @@ export const register: Register = (on) => {
   })
   on("http.fetch", async ($, e, next) => {
     if (next.origin?.plugin !== "engine") return next(e)
-    // No lasso on this machine: a subagent's model is asked through the connector.
+    // No throne on this machine: a subagent's model is asked through the connector.
     const here = gatewayHere()
     if (here) {
       const service = llm
@@ -1936,7 +1952,7 @@ export const register: Register = (on) => {
     const gateway = relayReadAt ? relayed($).send : null
     return gateway ? routeModel(gateway, workers.models, e, (event) => next(event)) : next(e)
   })
-  on("tool.describe", { tool: /^mcp__lasso-chat__/ }, onToolDescribe)
+  on("tool.describe", { tool: /^mcp__throne-chat__/ }, onToolDescribe)
   on("prompt.compose", onPromptCompose)
   on("turn.start", onTurnStart)
   on("turn.step", onTurnStep)
@@ -1951,14 +1967,14 @@ export const register: Register = (on) => {
   for (const component of PROMPT_SLOTS) on("ui.render", { component, plugin: "*" }, onAnyPrompt)
   on("ui.blit", onAnyBlit)
   on("ui.close", onPaneClose)
-  on("tool.run", { tool: "mcp__lasso__open_file" }, onOpenFile)
-  for (const tool of DOC_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onDocTool)
-  for (const tool of API_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onApiTool)
-  on("tool.run", { tool: "mcp__lasso__open_page" }, onOpenPage)
-  for (const tool of SHARE_TOOLS) on("tool.run", { tool: "mcp__lasso__" + tool.name }, onOpenPage)
-  on("tool.run", { tool: "mcp__lasso__send_page" }, onOpenPage)
-  on("tool.run", { tool: "mcp__lasso__page_events" }, onOpenPage)
-  on("tool.run", { tool: "mcp__lasso__page_state" }, onOpenPage)
+  on("tool.run", { tool: "mcp__throne__open_file" }, onOpenFile)
+  for (const tool of DOC_TOOLS) on("tool.run", { tool: "mcp__throne__" + tool.name }, onDocTool)
+  for (const tool of API_TOOLS) on("tool.run", { tool: "mcp__throne__" + tool.name }, onApiTool)
+  on("tool.run", { tool: "mcp__throne__open_page" }, onOpenPage)
+  for (const tool of SHARE_TOOLS) on("tool.run", { tool: "mcp__throne__" + tool.name }, onOpenPage)
+  on("tool.run", { tool: "mcp__throne__send_page" }, onOpenPage)
+  on("tool.run", { tool: "mcp__throne__page_events" }, onOpenPage)
+  on("tool.run", { tool: "mcp__throne__page_state" }, onOpenPage)
   on("tool.list", onToolList)
   on("tool.run", { tool: /^archive_self$/ }, onArchiveSelf)
   on("tool.run", { tool: /^delete_self$/ }, onDeleteSelf)

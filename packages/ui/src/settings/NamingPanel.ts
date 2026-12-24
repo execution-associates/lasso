@@ -18,7 +18,7 @@ export const NamingPanelMessage = UiSchema.TaggedEnum({
   SucceededLoadNaming: { naming: NamingSettings },
   FailedLoadNaming: { reason: Schema.String, absent: Schema.Boolean },
   EditedEndpoint: { field: EndpointField, value: Schema.String },
-  /** A field lost focus: saved when it changed, as today's lasso does. */
+  /** A field lost focus: saved when it changed, as today's throne does. */
   LeftEndpoint: { field: EndpointField },
   PickedModel: { value: Schema.String },
   ClickedListModels: {},
@@ -129,7 +129,7 @@ const endpointOf = (naming: NamingSettings): Endpoint => ({
 
 const duration = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`)
 
-/** The endpoint's state in a word, as today's lasso shows it. */
+/** The endpoint's state in a word, as today's throne shows it. */
 const stateOf = (naming: NamingSettings): string =>
   naming.baseUrl === "" ? "off" : naming.model === "" ? "choose a model" : "ready"
 
@@ -138,8 +138,8 @@ const sourceWords = (source: string, naming: NamingSettings): string =>
   source === "model" ? naming.model : source === "" ? "" : source
 
 /**
- * Settings › Agents › Naming, as today's lasso's Internal AI: the
- * OpenAI-compatible endpoint lasso asks first to name new agents (from their
+ * Settings › Agents › Naming, as today's throne's Internal AI: the
+ * OpenAI-compatible endpoint throne asks first to name new agents (from their
  * prompt) and terminals (from their command and folder), then the local agent
  * CLIs (claude, codex, opencode, omp, pi), whichever answers first. Each field
  * is saved when it loses focus; the model list is a hint, since any id can be
@@ -168,7 +168,7 @@ export const NamingPanel = Html.component({
   update: {
     SucceededLoadNaming: ($, { naming }) => {
       const loaded = $.evolve({ naming, endpoint: endpointOf(naming), absent: false, error: null })
-      // The endpoint's models are listed as the panel opens, as today's lasso does.
+      // The endpoint's models are listed as the panel opens, as today's throne does.
       return naming.baseUrl === ""
         ? loaded
         : loaded
@@ -220,7 +220,7 @@ export const NamingPanel = Html.component({
     ToggledNaming: ($) => {
       const naming = $.model.naming
       if (naming === null) return $.model
-      // One switch, as today's lasso has: agents and terminals together.
+      // One switch, as today's throne has: agents and terminals together.
       const on = !(naming.agents || naming.terminals)
       const next = { ...naming, agents: on, terminals: on }
       return $.evolve({ naming: next, error: null, saves: (n) => n + 1 }).run(
@@ -283,7 +283,7 @@ export const NamingPanel = Html.component({
         h.p
           .class("empty text-13 text-muted")
           .attr("role", "status")
-          .children("Not available yet: this lasso names agents and terminals its own way."),
+          .children("Not available yet: this throne names agents and terminals its own way."),
       )
     }
     if (naming === null) {
@@ -340,7 +340,7 @@ export const NamingPanel = Html.component({
           { label: "API key", for: h.id("naming-key") },
           field("key", "INTERNAL_AI_KEY"),
           hint(
-            "Where the key comes from, never the key itself: the name of a variable in lasso's environment, or a 1Password reference (op://vault/item/field). Empty sends no Authorization header.",
+            "Where the key comes from, never the key itself: the name of a variable in throne's environment, or a 1Password reference (op://vault/item/field). Empty sends no Authorization header.",
           ),
         ),
         FormRow(
@@ -410,7 +410,7 @@ export const NamingPanel = Html.component({
           onEmit: { Noticed: ({ text }) => M.Noticed({ text }), Changed: () => undefined },
         }),
         hint(
-          "Used to name new agents and terminal tabs: this endpoint is asked first, then the local CLIs (claude, codex, opencode, omp, pi). Only the prompt excerpt the titler already summarises is sent. The key is read from this machine's environment or with op read; lasso never stores it.",
+          "Used to name new agents and terminal tabs: this endpoint is asked first, then the local CLIs (claude, codex, opencode, omp, pi). Only the prompt excerpt the titler already summarises is sent. The key is read from this machine's environment or with op read; throne never stores it.",
         ),
       ),
     )

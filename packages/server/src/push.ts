@@ -7,24 +7,24 @@
 // alerts.ts.
 //
 // Every one of them passes `PushGate`: a notification is sent only for
-// something in the Inbox (@lasso/protocol's inbox.ts, the rule the UI lists
+// something in the Inbox (@throne/protocol's inbox.ts, the rule the UI lists
 // by), and closed on the device when that thing leaves the Inbox.
 //
-// lasso's iPhone app is a device the same way, with an APNs subscription
+// throne's iPhone app is a device the same way, with an APNs subscription
 // (apns.ts) in place of a browser's: everything here reaches it alike.
 //
 // A subscription's endpoint is a bearer capability to push to that device:
 // it is never returned to a client and never logged.
-import { type Db, isConflict } from "@lasso/chat-server/pg"
-import type { Fleet, InboxItem, Kinds, Notice, PushKind } from "@lasso/protocol"
-import { agentNotice, defaultKinds, inboxTag, pushKinds } from "@lasso/protocol"
+import { type Db, isConflict } from "@throne/chat-server/pg"
+import type { Fleet, InboxItem, Kinds, Notice, PushKind } from "@throne/protocol"
+import { agentNotice, defaultKinds, inboxTag, pushKinds } from "@throne/protocol"
 import { type ApnsEnvironment, apnsTransport, isDeviceToken } from "./apns.ts"
 import type { Chat } from "./chat.ts"
 
 // The kinds, the notice and what a terminal is worth one as live in
-// @lasso/protocol (notice.ts), where the desktop app reads them too.
-export { defaultKinds, pageOf, pushKinds, titleOf } from "@lasso/protocol"
-export type { Kinds, Notice, PushKind } from "@lasso/protocol"
+// @throne/protocol (notice.ts), where the desktop app reads them too.
+export { defaultKinds, pageOf, pushKinds, titleOf } from "@throne/protocol"
+export type { Kinds, Notice, PushKind } from "@throne/protocol"
 export { agentNotice as noticeOf }
 
 export interface PushDevice {
@@ -90,7 +90,7 @@ export class AdminPush {
     return chosen ? { ...defaultKinds, ...chosen } : undefined
   }
 
-  /** A device's kinds; undefined for a device that is not one of lasso's. */
+  /** A device's kinds; undefined for a device that is not one of throne's. */
   async kindsOf(deviceId: string): Promise<Kinds | undefined> {
     return AdminPush.kindsIn(await this.allKinds(), deviceId)
   }
@@ -159,7 +159,7 @@ export class AdminPush {
   }
 
   /**
-   * Adds lasso's iPhone app on this phone, from its APNs device token. The
+   * Adds throne's iPhone app on this phone, from its APNs device token. The
    * same token again is the device it already was, its origin and name brought
    * up to date: the app registers each time it opens.
    */
@@ -248,7 +248,7 @@ export class AdminPush {
   }
 
   /**
-   * Whether chat's notifier sends this to a device: a device of lasso's
+   * Whether chat's notifier sends this to a device: a device of throne's
    * takes a bot's ask when it chose `bot_ask`, and nothing else chat sends
    * (replies have no kind here). Anyone else's device takes what chat sends.
    */
@@ -258,7 +258,7 @@ export class AdminPush {
     return payload.type === "ask" && kinds.bot_ask
   }
 
-  /** The admin's devices' subscriptions, each with its kinds; none for a device not lasso's. */
+  /** The admin's devices' subscriptions, each with its kinds; none for a device not throne's. */
   private async subscriptions(): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
     const person = await this.chat.adminPersonId()
     const rows = await this.db.all<Sub>(
@@ -296,7 +296,7 @@ export class AdminPush {
   }
 
   /**
-   * Closes the notifications with these tags on every device of lasso's that
+   * Closes the notifications with these tags on every device of throne's that
    * takes a push with no notification to show: a browser, and the iPhone app
    * (a background push). Safari's Web Push is left out: Safari takes away the
    * permission of a site whose push shows nothing, and its page closes them
@@ -329,9 +329,9 @@ export class AdminPush {
     return this.send(
       "test",
       {
-        title: "lasso",
+        title: "throne",
         body: "Notifications reach this device.",
-        tag: "lasso-test",
+        tag: "throne-test",
         url: "/settings/notifications",
       },
       id,
@@ -348,7 +348,7 @@ const appleEndpoint = (endpoint: string): boolean => {
   }
 }
 
-/** The tags notified and not yet closed, kept where every lasso on the database reads them. */
+/** The tags notified and not yet closed, kept where every throne on the database reads them. */
 export interface SentTags {
   /** Reads them, lets `change` change them, and writes them back, as one step. */
   change<T>(change: (all: Record<string, number>) => T): Promise<T>
@@ -393,7 +393,7 @@ export interface GateDeps {
 /**
  * The one way a notification reaches the admin's devices. It is sent only
  * for something in the Inbox, and an agent's dialog only once it has stayed
- * there a few seconds: one that lasso, an approval watcher or the agent
+ * there a few seconds: one that throne, an approval watcher or the agent
  * itself answers at once never buzzes. Whatever was sent is closed on the
  * devices when it leaves the Inbox: answered, dropped, resolved, or the
  * agent moved on.

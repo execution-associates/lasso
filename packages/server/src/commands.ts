@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { isAbsolute } from "node:path"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { Schema as S } from "effect"
 import { inputSchema } from "./actions.ts"
 import type { Tool } from "./mcp.ts"
@@ -9,7 +9,7 @@ const schedule = S.Struct({
   command: S.String.check(S.isMaxLength(32768)),
   cwd: S.optionalKey(
     S.String.annotate({
-      description: "Absolute folder on the Lasso server. Defaults to its user's home.",
+      description: "Absolute folder on the Throne server. Defaults to its user's home.",
     }),
   ),
   once_at: S.optionalKey(
@@ -79,8 +79,8 @@ const summary = (row: Row) => ({
 
 const limit = 16384
 // Release the command only after recording its group. The pipe closes if
-// Lasso dies, so the watcher can reap even a detached, silent pipeline.
-/** Runs "$1" in its own process group, killed whole if lasso dies (its stdin closes). */
+// Throne dies, so the watcher can reap even a detached, silent pipeline.
+/** Runs "$1" in its own process group, killed whole if throne dies (its stdin closes). */
 export const supervise = `
 read -r start || exit 1
 exec 3<&0
@@ -183,7 +183,7 @@ export class Commands {
       {
         name: "schedule_command",
         description:
-          "Run /bin/sh -c on the Lasso server independently of this session, with no timeout. Choose one: every_seconds loops immediately then waits after each exit, once_at runs once (even if overdue after downtime), monitor:true streams output and restarts 5 seconds after any exit. Loops and monitors persist until cancel_command. Commands and recent output are stored, keep secrets out. Use get_command for results.",
+          "Run /bin/sh -c on the Throne server independently of this session, with no timeout. Choose one: every_seconds loops immediately then waits after each exit, once_at runs once (even if overdue after downtime), monitor:true streams output and restarts 5 seconds after any exit. Loops and monitors persist until cancel_command. Commands and recent output are stored, keep secrets out. Use get_command for results.",
         inputSchema: inputSchema(schedule),
         run: async (raw) =>
           JSON.stringify(await this.create(S.decodeUnknownSync(schedule)(raw, strict))),
@@ -191,7 +191,7 @@ export class Commands {
       {
         name: "list_commands",
         description:
-          "List Lasso scheduled commands and monitors including completed one-offs, their IDs, next runs and last exit codes.",
+          "List Throne scheduled commands and monitors including completed one-offs, their IDs, next runs and last exit codes.",
         inputSchema: inputSchema(undefined),
         run: async () =>
           JSON.stringify(
@@ -359,7 +359,7 @@ export class Commands {
     const { row } = run
     let code: number | null = null
     try {
-      const proc = Bun.spawn(["/bin/sh", "-c", supervise, "lasso", row.command], {
+      const proc = Bun.spawn(["/bin/sh", "-c", supervise, "throne", row.command], {
         cwd: row.cwd,
         stdin: "pipe",
         stdout: "pipe",

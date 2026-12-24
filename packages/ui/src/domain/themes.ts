@@ -1,5 +1,5 @@
-// Themes as data. A theme is today's lasso palette (src/theme.go: the ui
-// roles and the 16 ANSI colours), the fonts lasso loads, its texture and
+// Themes as data. A theme is today's throne palette (src/theme.go: the ui
+// roles and the 16 ANSI colours), the fonts throne loads, its texture and
 // backdrop defaults, and its wallpapers. Everything the chrome paints comes
 // from the CSS custom properties `themeVars` makes of one; nothing in a
 // component names a colour.
@@ -16,7 +16,7 @@ import {
   ThemeShape,
   ThemeTerminal,
   ThemeUi,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { thumbs } from "./thumbs.ts"
 
 const Hex = Schema.String
@@ -95,7 +95,7 @@ export const ThemeDef = Schema.Struct({
   wallpapersFrom: Schema.optionalKey(Schema.Literals(["execution-associates", "ocai"])),
   /** How Claude Code's own colours follow this theme; absent, from its roles. */
   claude: Schema.optionalKey(ThemeClaude),
-  /** Corners, lines, shadows, focus ring and density; absent, lasso's own. */
+  /** Corners, lines, shadows, focus ring and density; absent, throne's own. */
   shape: Schema.optionalKey(ThemeShape),
   /** Where a person's own theme lives: its file in the themes folder. */
   file: Schema.optionalKey(Schema.String),
@@ -110,7 +110,7 @@ export type ThemeDef = typeof ThemeDef.Type
 
 /**
  * The built-ins' type: IBM Plex Sans for the interface and labels, Space
- * Grotesk for titles, JetBrains Mono for code, all loaded by lasso.
+ * Grotesk for titles, JetBrains Mono for code, all loaded by throne.
  */
 const builtInFonts = {
   sans: '"IBM Plex Sans", system-ui, sans-serif',
@@ -120,7 +120,7 @@ const builtInFonts = {
 }
 
 /** The type of a theme that names none: Space Grotesk, Space Mono and JetBrains Mono. */
-const lassoFonts = {
+const throneFonts = {
   sans: '"Space Grotesk", "Geist", system-ui, sans-serif',
   mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   label: '"Space Mono", "JetBrains Mono", ui-monospace, monospace',
@@ -130,7 +130,7 @@ const lassoFonts = {
 const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
   id: file,
   label,
-  // Served by lasso from the UI's own files, so the path is absolute: a page at /agent/x must not resolve it there.
+  // Served by throne from the UI's own files, so the path is absolute: a page at /agent/x must not resolve it there.
   image: `/wallpapers/${theme}/${file}.webp`,
   thumb: thumbs[`${theme}-${file}`] ?? `/wallpapers/${theme}/${file}.webp`,
 })
@@ -278,7 +278,7 @@ export const orangeCountyAi: ThemeDef = {
   builtIn: true,
 }
 
-/** Lasso's own themes, which ship with it; every other is a file in ~/.config/lasso/themes. */
+/** Throne's own themes, which ship with it; every other is a file in ~/.config/throne/themes. */
 export const builtInThemes: ReadonlyArray<ThemeDef> = [executionAssociates, orangeCountyAi]
 
 const hexRe = /^#[0-9a-f]{6}$/i
@@ -355,7 +355,7 @@ export const wholeDim = (theme: ThemeDef, dim: number): number => {
 }
 
 /**
- * The custom properties the chrome paints from, as lasso maps a palette onto
+ * The custom properties the chrome paints from, as throne maps a palette onto
  * its tokens (src/theme.go cssVars: bg, panel, border, fg, muted, accent,
  * good, warn, bad), plus the ANSI colours the terminals draw with.
  */
@@ -397,9 +397,9 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
 
 /**
- * A theme's shape as the custom properties app.css reads (with lasso's own as
+ * A theme's shape as the custom properties app.css reads (with throne's own as
  * their fallbacks there): only what the theme sets, so a theme without one
- * paints exactly as lasso always has.
+ * paints exactly as throne always has.
  */
 export const shapeVars = (theme: ThemeDef): Record<string, string> => {
   const s = theme.shape
@@ -428,7 +428,7 @@ export const shapeVars = (theme: ThemeDef): Record<string, string> => {
   return vars
 }
 
-// The roles come from the theme file's own schema (@lasso/protocol), the one
+// The roles come from the theme file's own schema (@throne/protocol), the one
 // the published JSON Schema is made from.
 const uiKeys = Object.keys(ThemeUi.fields).filter(
   (key) => key !== "diffAdded" && key !== "diffRemoved",
@@ -464,8 +464,8 @@ export const parseTheme = (
   const ansi = o.ansi as Record<string, string>
   const fonts =
     typeof o.fonts === "object" && o.fonts !== null ? (o.fonts as Record<string, unknown>) : {}
-  const font = (key: keyof typeof lassoFonts) =>
-    typeof fonts[key] === "string" ? (fonts[key] as string) : lassoFonts[key]
+  const font = (key: keyof typeof throneFonts) =>
+    typeof fonts[key] === "string" ? (fonts[key] as string) : throneFonts[key]
   return {
     ok: true,
     theme: {
@@ -824,7 +824,7 @@ export const xtermTheme = (theme: ThemeDef, text?: TextSettings): string => {
 }
 
 /**
- * A theme file as lasso served it (`GET /api/appearance`): a ThemeFile and
+ * A theme file as throne served it (`GET /api/appearance`): a ThemeFile and
  * the file it is in. Undefined when it is not one (the server reports those).
  */
 export const fileTheme = (raw: unknown): ThemeDef | undefined => {
@@ -910,7 +910,7 @@ export const editLabel = (message: {
 
 /**
  * Every colour a click in the preview can find, by where it is set: the
- * interface's roles first (and the muted text as lasso draws it), then the
+ * interface's roles first (and the muted text as throne draws it), then the
  * terminal's, then Claude Code's.
  */
 export const pickableRoles = (
@@ -937,13 +937,13 @@ export const pickableRoles = (
       }))),
 ]
 
-/** The title lasso gives the agent beside a theme's editor, and finds it again by. */
+/** The title throne gives the agent beside a theme's editor, and finds it again by. */
 export const themeAgentTitle = (id: string): string => `Theme · ${id}`
 
 /**
  * The agent's first message: one line, so the editor's chat opens with it.
  * Its brief (the file, the schema, the contrast, how to work with the person)
- * is lasso's to serve (`get_theme_brief`), read first.
+ * is throne's to serve (`get_theme_brief`), read first.
  */
 export const themeAgentPrompt = (theme: ThemeDef): string =>
-  `Let's design the lasso theme "${theme.name}" together. Read your brief first: curl -s "$LASSO_URL/api/themes/${theme.id}/brief" (or the get_theme_brief tool), then follow it.`
+  `Let's design the throne theme "${theme.name}" together. Read your brief first: curl -s "$THRONE_URL/api/themes/${theme.id}/brief" (or the get_theme_brief tool), then follow it.`

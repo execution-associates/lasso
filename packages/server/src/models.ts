@@ -1,14 +1,14 @@
-// The subagent types the lasso mod offers, in the file it reads at each turn
-// start (`~/.config/lasso/models.json`).
+// The subagent types the throne mod offers, in the file it reads at each turn
+// start (`~/.config/throne/models.json`).
 // The mod writes it too, so every write here re-reads first, keeps the keys
 // it does not own, and replaces the file whole so the mod never sees half.
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import type { ModelSettings, Provider } from "@lasso/protocol"
+import type { ModelSettings, Provider } from "@throne/protocol"
 
 export const modelsPath = (): string =>
-  process.env.LASSO_MODELS_FILE ?? join(homedir(), ".config", "lasso", "models.json")
+  process.env.THRONE_MODELS_FILE ?? join(homedir(), ".config", "throne", "models.json")
 
 export class ModelsError extends Error {}
 
@@ -85,8 +85,8 @@ export async function readModels(path = modelsPath()): Promise<Record<string, un
 
 /**
  * Replaces the subagent types and keeps every other key of the file, except
- * what it no longer means: profiles and an active one (profiles are lasso's
- * own, `profiles.ts`) and a gateway (the gateway is lasso itself).
+ * what it no longer means: profiles and an active one (profiles are throne's
+ * own, `profiles.ts`) and a gateway (the gateway is throne itself).
  */
 export async function writeAgents(
   input: unknown,

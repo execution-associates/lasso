@@ -4,7 +4,7 @@
 // client headers, its instructions for the model), which is what that backend
 // serves. They count against the plan's Codex allowance.
 //
-// The login stays Codex's: its file is read afresh for every request, and lasso
+// The login stays Codex's: its file is read afresh for every request, and throne
 // refreshes the access token only once it has expired (Codex refreshes it long
 // before that while it runs). A refresh holds `auth.lock`, reads the file again
 // first (Codex may have refreshed meanwhile), and writes it back whole, every
@@ -19,7 +19,7 @@ import { closeSync, openSync } from "node:fs"
 import { chmod, readFile, rename, stat, writeFile } from "node:fs/promises"
 import { homedir, release } from "node:os"
 import { join } from "node:path"
-import type { Provider, ProviderModel } from "@lasso/protocol"
+import type { Provider, ProviderModel } from "@throne/protocol"
 
 export const codexName = "codex"
 export const codexBase = "https://chatgpt.com/backend-api/codex"
@@ -137,7 +137,7 @@ async function withAuthLock<T>(home: string, work: () => Promise<T>): Promise<T>
     } catch {
       fd = undefined
     }
-    // LOCK_EX waits; it is released below, or by the kernel if lasso dies.
+    // LOCK_EX waits; it is released below, or by the kernel if throne dies.
     if (lock && fd !== undefined) lock(fd, 2)
     try {
       return await work()
@@ -156,7 +156,7 @@ async function withAuthLock<T>(home: string, work: () => Promise<T>): Promise<T>
 /** Writes Codex's file back whole through a temporary one, mode 600. */
 async function writeLogin(home: string, raw: Json): Promise<void> {
   const file = join(home, "auth.json")
-  const temporary = `${file}.lasso-${process.pid}.tmp`
+  const temporary = `${file}.throne-${process.pid}.tmp`
   await writeFile(temporary, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 })
   await chmod(temporary, 0o600)
   await rename(temporary, file)
@@ -224,7 +224,7 @@ export async function codexToken(
   if (!login) throw new CodexError("this machine has no ChatGPT login for Codex")
   if (usable(login)) return { token: login.access, account: login.account }
   const current = await withAuthLock(home, async () => {
-    // Codex, or another lasso, may have refreshed while this one waited.
+    // Codex, or another throne, may have refreshed while this one waited.
     const again = await readLogin(home)
     if (!again) throw new CodexError("this machine has no ChatGPT login for Codex")
     return usable(again) ? again : refreshLogin(home, again, options)
@@ -340,7 +340,7 @@ const efforts = (value: unknown): Array<string> | undefined => {
   return names.length > 0 ? [...new Set(names)] : undefined
 }
 
-/** A model list (Codex's cache, or the backend's `/models`) as lasso's models. */
+/** A model list (Codex's cache, or the backend's `/models`) as throne's models. */
 export function parseCodexModels(raw: unknown): Array<CodexModel> {
   if (!isObject(raw) || !Array.isArray(raw.models)) return []
   const out: Array<CodexModel> = []

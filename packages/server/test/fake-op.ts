@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // A 1Password CLI for tests: the vaults are a JSON file (FAKE_OP_FILE), and
 // every call is counted there, so a test can say how much of the quota a
-// round spent. It answers what lasso asks of `op`: vault list, item list,
+// round spent. It answers what throne asks of `op`: vault list, item list,
 // item get, item edit --template and read, as `op` 2.x prints them.
 import { readFileSync, writeFileSync } from "node:fs"
 

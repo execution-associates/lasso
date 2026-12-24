@@ -10,7 +10,7 @@ export const askUrlSchemes: ReadonlyArray<string> = ["sms:", "tel:", "mailto:", 
 export const askUrlMax = 4096
 
 /**
- * The link as lasso keeps it, or the reason it is refused. Spaces are
+ * The link as throne keeps it, or the reason it is refused. Spaces are
  * percent-encoded; control characters, other schemes (javascript:, data:,
  * http:, …) and an https link without a host are refused.
  */

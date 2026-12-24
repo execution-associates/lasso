@@ -4,7 +4,7 @@
 // typed since says what the next turn will use. The tap (read_sdk_stream's
 // `meta`) says what the latest turn asked for, effort included, which the
 // transcript never records.
-import { findModel, type Provider } from "@lasso/protocol"
+import { findModel, type Provider } from "@throne/protocol"
 import { Schema } from "effect"
 
 export const TapMeta = Schema.Struct({
@@ -114,7 +114,7 @@ const tokens = (usage: Record<string, unknown>): number =>
  * since its last reply, then what the tap saw its latest turn ask for (omp's
  * live stream, when its records are on an earlier page), then the last reply's
  * own model, then any earlier `/effort`, then the effort it was started with
- * (`lasso.effort`), then what Claude Code's settings start that model on.
+ * (`throne.effort`), then what Claude Code's settings start that model on.
  */
 export function sessionSettingsOf(
   records: ReadonlyArray<unknown>,
@@ -191,7 +191,7 @@ export function sessionSettingsOf(
     }
     if (replyModel !== undefined && earlierEffort !== undefined) break
   }
-  const model = pickedModel ?? changedModel ?? meta?.model ?? replyModel ?? labels["lasso.model"]
+  const model = pickedModel ?? changedModel ?? meta?.model ?? replyModel ?? labels["throne.model"]
   const configured = (efforts?.models[replyModel ?? model ?? ""] ?? efforts?.default) || undefined
   const effort =
     pickedEffort ??
@@ -199,7 +199,7 @@ export function sessionSettingsOf(
     meta?.effort ??
     replyEffort ??
     earlierEffort ??
-    (labels["lasso.effort"] || configured)
+    (labels["throne.effort"] || configured)
   const tapWindow = typeof meta?.window === "number" && meta.window > 0 ? meta.window : undefined
   const window =
     omp !== undefined

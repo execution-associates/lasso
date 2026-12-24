@@ -54,7 +54,7 @@ export function subagents() {
       }
       previous = response.text
     } catch (error) {
-      log(`lasso: could not refresh subagents: ${(error as Error).message}`)
+      log(`throne: could not refresh subagents: ${(error as Error).message}`)
     }
   }
   return { refresh, offered, models }
@@ -67,7 +67,7 @@ const unavailable = () => ({
     headers: { "content-type": "application/json", "x-should-retry": "false" },
     text: JSON.stringify({
       type: "error",
-      error: { type: "api_error", message: "Lasso's model gateway did not answer." },
+      error: { type: "api_error", message: "Throne's model gateway did not answer." },
     }),
   },
 })
@@ -142,10 +142,10 @@ export function streamedReply(text: string): { id: string; message: Message } | 
 }
 
 /**
- * The gateway through lasso's connector, for a session with no lasso on its
+ * The gateway through throne's connector, for a session with no throne on its
  * machine: `call` is one call of the connector's tool, answering its JSON.
  * `get` reads what `refresh` reads over HTTP, and `send` is a Messages request,
- * asked after in short calls until lasso has the answer, which comes whole.
+ * asked after in short calls until throne has the answer, which comes whole.
  *
  * The engine continues a conversation by reference (`thread`), sending only what
  * is new, and the gateway keeps none. Over HTTP the gateway refuses and the
@@ -169,7 +169,7 @@ export function throughConnector(
       got = await call("model_gateway", { id: got.id, wait_seconds: 20 })
     }
     if (got?.done !== true || typeof got.status !== "number") {
-      throw new Error("lasso's connector gave no answer")
+      throw new Error("throne's connector gave no answer")
     }
     return {
       status: got.status as number,
@@ -187,7 +187,7 @@ export function throughConnector(
       return { status: got.status, text: got.text }
     },
     async send(path: string, headers: Record<string, string>, body: string) {
-      const handOff = headers["x-lasso-can-hand-off"] === "1"
+      const handOff = headers["x-throne-can-hand-off"] === "1"
       let whole: { messages: Message[]; system?: unknown; tools?: unknown } | undefined
       let sent = body
       let superseded: string | undefined
@@ -233,8 +233,8 @@ export function throughConnector(
 
 /** Only the engine's Messages requests enter here. Never forward the session's
  * login, proxy settings or compression to the gateway, even on a retry. `gateway`
- * is an address on this machine that serves /llm (`lasso llm`, or lasso itself),
- * or the way through lasso's connector. `fallback`, lasso's own address, takes
+ * is an address on this machine that serves /llm (`throne llm`, or throne itself),
+ * or the way through throne's connector. `fallback`, throne's own address, takes
  * the request instead when the first is down before it is sent. A request is
  * sent once: a failure after sending may follow one the provider took. */
 export async function routeModel<
@@ -264,7 +264,7 @@ export async function routeModel<
   const subscription = match[1] === "https://api.anthropic.com"
   const headers = {
     "content-type": "application/json",
-    ...(subscription ? { "x-lasso-can-hand-off": "1" } : {}),
+    ...(subscription ? { "x-throne-can-hand-off": "1" } : {}),
   }
   const path = `${match[2]}${match[3] ?? ""}`
   let result
@@ -285,7 +285,7 @@ export async function routeModel<
     return unavailable()
   }
   if (!result?.value?.status) return unavailable()
-  const target = result.value.headers?.["x-lasso-fallback-to"]
+  const target = result.value.headers?.["x-throne-fallback-to"]
   if (!subscription || result.value.status !== 409 || !/^claude-[a-z0-9-]+$/.test(target))
     return result
   request.model = target

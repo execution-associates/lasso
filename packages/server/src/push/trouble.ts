@@ -45,7 +45,7 @@ export class PushTrouble {
     private readonly tell: Telling,
     private readonly now: () => number = Date.now,
   ) {
-    // Another lasso may have been stopping as the last ones failed.
+    // Another throne may have been stopping as the last ones failed.
     this.from = now() - 10 * 60_000
   }
 

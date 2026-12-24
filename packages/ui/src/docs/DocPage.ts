@@ -907,7 +907,7 @@ export const DocPage = Html.component({
           h.p
             .class("flex-none border-b border-line bg-plate px-page py-2 text-12 text-muted")
             .children(
-              "This server provides read-only access. To edit, open the doc on the primary Lasso server.",
+              "This server provides read-only access. To edit, open the doc on the primary Throne server.",
             ),
         doc.archived === true &&
           h.p

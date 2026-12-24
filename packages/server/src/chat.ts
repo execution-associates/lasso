@@ -1,8 +1,8 @@
-// Chat, inside lasso: bots' inboxes, people, conversations, asks and jobs, on
-// lasso's own database and served by lasso's own listeners. Nothing goes
-// over the network between them: lasso's UI reaches chat's People API as
+// Chat, inside throne: bots' inboxes, people, conversations, asks and jobs, on
+// throne's own database and served by throne's own listeners. Nothing goes
+// over the network between them: throne's UI reaches chat's People API as
 // the administrator, each bot's session reaches chat's MCP with the bot's
-// token, lasso types chat's events into the bot's terminal, and provisioning
+// token, throne types chat's events into the bot's terminal, and provisioning
 // calls chat's store directly.
 import { userInfo } from "node:os"
 import {
@@ -15,25 +15,25 @@ import {
   Runner,
   Store,
   type StoreOptions,
-} from "@lasso/chat-server"
-import type { Db } from "@lasso/chat-server/pg"
+} from "@throne/chat-server"
+import type { Db } from "@throne/chat-server/pg"
 
 // Includes the old /hooks/bots/<bot>/<job> addresses of migrated jobs.
 export const botPrefixes = ["/bot/v1", "/hooks/jobs", "/hooks/bots"] as const
 
 export interface ChatOptions extends StoreOptions, AppOptions, PushOptions {
-  /** lasso's database, with chat's tables brought up to date (openStore). */
+  /** throne's database, with chat's tables brought up to date (openStore). */
   readonly db: Db
   /** Where attachments are kept: `<dataDir>/attachments`. */
   readonly dataDir: string
-  /** The person the administrator is, by id or name, when lasso cannot tell. */
+  /** The person the administrator is, by id or name, when throne cannot tell. */
   readonly adminPerson?: string | undefined
   /** How often the loops run (5 s); 0 starts no timer. */
   readonly runnerTickMs?: number
   readonly log?: (line: string) => void
 }
 
-/** Lasso cannot tell which chat person its administrator is. */
+/** Throne cannot tell which chat person its administrator is. */
 export class AdminUnknown extends Error {}
 
 const ADMIN_PERSON = "lasso_admin_person"
@@ -70,7 +70,7 @@ export class Chat {
   }
 
   /**
-   * The person lasso's administrator is in chat, recorded once: the one
+   * The person throne's administrator is in chat, recorded once: the one
    * named by `adminPerson`, else the one person who owns bots, else a new
    * person when nobody owns any. One transaction: two callers at once find
    * or make the same one.
@@ -93,7 +93,7 @@ export class Chat {
         const owners = [...new Set(overview.grants.filter((g) => g.owner).map((g) => g.person_id))]
         if (owners.length > 1) {
           throw new AdminUnknown(
-            "several people own bots in chat; set LASSO_ADMIN_PERSON to the one lasso's administrator is",
+            "several people own bots in chat; set THRONE_ADMIN_PERSON to the one throne's administrator is",
           )
         }
         id = owners[0] ?? (await store.addPerson(userInfo().username || "admin")).id
@@ -103,7 +103,7 @@ export class Chat {
     })
   }
 
-  /** The administrator as a chat caller: their person and lasso's own device for them. */
+  /** The administrator as a chat caller: their person and throne's own device for them. */
   admin(): Promise<DeviceAuth> {
     return this.store.tx(async () => {
       const personId = await this.adminPersonId()
@@ -112,9 +112,9 @@ export class Chat {
         const auth = { personId, deviceId }
         if (await this.store.deviceStands(auth)) return auth
       }
-      // A device of the administrator's that is lasso: its token is never kept,
-      // since lasso never presents one.
-      const made = await this.store.addDevice(personId, "lasso")
+      // A device of the administrator's that is throne: its token is never kept,
+      // since throne never presents one.
+      const made = await this.store.addDevice(personId, "throne")
       await this.put(ADMIN_DEVICE, made.id)
       const auth = { personId, deviceId: made.id }
       if (!(await this.store.deviceStands(auth))) {
@@ -143,7 +143,7 @@ export class Chat {
   /**
    * What a bot reaches with its own token: MCP over HTTP, the plain bot API
    * and jobs' webhooks. Undefined for any other path. `/mcp`
-   * is chat's only for a bot token; every other `/mcp` is lasso's.
+   * is chat's only for a bot token; every other `/mcp` is throne's.
    */
   serveBot(request: Request, url: URL): Promise<Response> | undefined {
     const path = url.pathname

@@ -1,13 +1,13 @@
-// lasso: the person's unsent prompt follows them between an agent's Chat and
+// throne: the person's unsent prompt follows them between an agent's Chat and
 // its own terminal. One long poll at a time: a read answers the draft, and a
-// write replaces it only while it still holds what lasso saw. Nothing is
+// write replaces it only while it still holds what throne saw. Nothing is
 // submitted, and nothing here is logged.
 import type { EngineInterface, HttpResponse } from "claude-code"
 
-/** One request from lasso, as `POST /api/draft/mine` answers it. */
+/** One request from throne, as `POST /api/draft/mine` answers it. */
 export interface DraftRequest {
   readonly id: string
-  /** The draft lasso last saw. Absent asks for a read; present asks for `text`. */
+  /** The draft throne last saw. Absent asks for a read; present asks for `text`. */
   readonly expected?: string
   readonly text?: string
   /** Where the caret goes after the write, an offset into `text`. */
@@ -30,7 +30,7 @@ const offset = (cursor: unknown, text: string): number | undefined =>
     ? Math.max(0, Math.min(Math.trunc(cursor), text.length))
     : undefined
 
-/** The request lasso sent, or null when it carries no id. */
+/** The request throne sent, or null when it carries no id. */
 export function draftRequest(value: unknown): DraftRequest | null {
   if (!value || typeof value !== "object" || !("id" in value)) return null
   if (typeof value.id !== "string" || value.id === "") return null
@@ -97,12 +97,12 @@ export async function answerDraft(
 // Rejoin within the server's five-second window after a restart.
 const FIRST_BACKOFF = 250
 const MAX_BACKOFF = 2000
-/** A lasso that answers at once still gets at most four polls a second. */
+/** A throne that answers at once still gets at most four polls a second. */
 const IDLE_FLOOR = 250
 
 /**
- * Polls lasso for one draft request at a time and posts each answer. A 404 or
- * 405 is a lasso without the route: it is not asked again.
+ * Polls throne for one draft request at a time and posts each answer. A 404 or
+ * 405 is a throne without the route: it is not asked again.
  */
 export function draftBridge($: EngineInterface, base: string, headers: Record<string, string>) {
   let stopped = false

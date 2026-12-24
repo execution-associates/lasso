@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { BotEvent } from "@lasso/chat-protocol"
+import type { BotEvent } from "@throne/chat-protocol"
 import { migrateChat, type Running, type ServeOptions, scratchDb, serve } from "../src/index.ts"
 
 export interface Harness extends Running {

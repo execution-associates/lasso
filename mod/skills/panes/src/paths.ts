@@ -6,12 +6,12 @@ import { basename, join, resolve } from "node:path"
 
 const NAME = /^[A-Za-z0-9._-]+$/
 
-/** The root that named panes live under: $LASSO_PANES_DIR, else ~/.cache/lasso/panes. */
+/** The root that named panes live under: $THRONE_PANES_DIR, else ~/.cache/throne/panes. */
 export function panesRoot(env: Record<string, string | undefined> = process.env) {
-  if (env.LASSO_PANES_DIR) {
-    return resolve(env.LASSO_PANES_DIR)
+  if (env.THRONE_PANES_DIR) {
+    return resolve(env.THRONE_PANES_DIR)
   }
-  return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "lasso", "panes")
+  return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "throne", "panes")
 }
 
 /** A pane's folder, made if it is missing. */

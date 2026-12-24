@@ -4,7 +4,7 @@
 // Drawn for any message type, so the project page and the review share it.
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import type { ProjectUpdate, ProjectView } from "@lasso/protocol"
+import type { ProjectUpdate, ProjectView } from "@throne/protocol"
 import { addDays, dayOf, daysBetween, longDate, shortDate } from "./days.ts"
 import { againstTarget, byWords, ifGrowsWords, markWords, sparkline, trendWord } from "./lens.ts"
 

@@ -4,7 +4,7 @@
 // and a plain shell there. "Gone" is only for what was closed or never was.
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
@@ -48,7 +48,7 @@ export const LastScreen = Mount.makeStream(
 )
 
 export const ExitedView = (h: Html.H<AppMessage>, terminal: Terminal) => {
-  const agent = terminal.labels["lasso.kind"] === "agent"
+  const agent = terminal.labels["throne.kind"] === "agent"
   const title = titleOf(terminal)
   return h.div.class("view view-exited flex min-h-full min-w-0 flex-col").children(
     Bar(h, {

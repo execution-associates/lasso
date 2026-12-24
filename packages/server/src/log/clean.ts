@@ -1,5 +1,5 @@
 // What is taken out of a log entry before it is stored (log.ts): the secrets
-// lasso knows, card numbers, and one-time codes and sign-in links. And whether
+// throne knows, card numbers, and one-time codes and sign-in links. And whether
 // one of the person's exclusions keeps it out whole. All pure.
 import { maskText } from "../tap.ts"
 

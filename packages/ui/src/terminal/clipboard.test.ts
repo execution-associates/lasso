@@ -3,7 +3,7 @@ import { type PartAnswer, type UploadWire, uploadPasteWithProgress } from "./cli
 
 const part = 4
 
-/** A server in memory that takes parts as lasso's does, failing where it is told to. */
+/** A server in memory that takes parts as throne's does, failing where it is told to. */
 const fakeServer = (faults: { lose?: number[]; refuse?: PartAnswer } = {}) => {
   const got: number[] = []
   const calls: string[] = []
@@ -64,7 +64,7 @@ describe("uploadPasteWithProgress", () => {
   it("says why when a part is refused, and cancels the upload", async () => {
     const { wire, calls } = fakeServer({ refuse: { status: 413, body: {} } })
     await expect(uploadPasteWithProgress(file(10), "", () => {}, wire)).rejects.toThrow(
-      "a part was refused as too large on the way to lasso (413)",
+      "a part was refused as too large on the way to throne (413)",
     )
     expect(calls.at(-1)).toBe("DELETE /api/paste-file/uploads/u1")
   })

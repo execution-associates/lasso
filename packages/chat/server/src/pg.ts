@@ -1,4 +1,4 @@
-// Lasso's database: the Postgres server at LASSO_DATABASE_URL, through
+// Throne's database: the Postgres server at THRONE_DATABASE_URL, through
 // node-postgres. Every transaction is SERIALIZABLE and is run again when
 // Postgres refuses it for a conflict, and a statement on its own runs in a
 // transaction of its own: the code reads as if transactions ran one at a
@@ -63,9 +63,9 @@ export function placeholders(sql: string): string {
   return out
 }
 
-// SQLite gave numbers for integers and 0/1 for truths: lasso's code reads
+// SQLite gave numbers for integers and 0/1 for truths: throne's code reads
 // them so. node-postgres gives int8 and numeric as strings, and booleans as
-// booleans. Scoped to lasso's pools, not node-postgres's defaults, which
+// booleans. Scoped to throne's pools, not node-postgres's defaults, which
 // DBOS reads too.
 const INT8 = 20
 const NUMERIC = 1700
@@ -265,11 +265,11 @@ export function urlPool(url: string, max = 10): pg.Pool {
 export const urlDb = (url: string, max = 10, onClose?: () => Promise<void>): Db =>
   poolDb(urlPool(url, max), onClose)
 
-/** Every lasso's key for the lock its database's owner holds (`ownUrlDb`). */
+/** Every throne's key for the lock its database's owner holds (`ownUrlDb`). */
 const OWNER_LOCK = 0x6c6173736f
 
 /**
- * The Postgres server at `url`, for the lasso that runs the loops: it holds
+ * The Postgres server at `url`, for the throne that runs the loops: it holds
  * a lock in the database for as long as it runs, so a second owner is
  * refused. `lost` is called should the
  * lock's connection end under it (Postgres restarted): the lock went with it.
@@ -279,7 +279,7 @@ export async function ownUrlDb(
   lost: (why: string) => void,
   waitMs = 60_000,
 ): Promise<Db> {
-  // At boot the server may start after lasso: it is waited for, a while,
+  // At boot the server may start after throne: it is waited for, a while,
   // rather than failed at once (and restarted until systemd gives up).
   const until = Date.now() + waitMs
   let holder: pg.Client
@@ -305,7 +305,7 @@ export async function ownUrlDb(
   ])
   if (!got.rows[0]?.ok) {
     await holder.end()
-    throw new Error(`another lasso runs the loops on the database at ${shownUrl(url)}`)
+    throw new Error(`another throne runs the loops on the database at ${shownUrl(url)}`)
   }
   let closing = false
   holder.on("error", (error) => {
@@ -347,7 +347,7 @@ async function serverScratch(
   let template = templates.get(setup)
   if (!template) {
     template = (async () => {
-      const name = `lasso_tpl_${process.pid}_${templates.size}`
+      const name = `throne_tpl_${process.pid}_${templates.size}`
       await admin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`))
       await admin((c) => c.query(`CREATE DATABASE ${name}`))
       const db = urlDb(named(name), 2)
@@ -358,7 +358,7 @@ async function serverScratch(
     templates.set(setup, template)
   }
   const tpl = await template
-  const name = `lasso_t_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
+  const name = `throne_t_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
   // One copy of a template at a time: Postgres refuses a second while the first is made.
   copying = copying.then(() => admin((c) => c.query(`CREATE DATABASE ${name} TEMPLATE ${tpl}`)))
   await copying
@@ -372,16 +372,16 @@ let copying: Promise<unknown> = Promise.resolve()
 
 /**
  * A database for a test, made by `setup` (its schema), on the Postgres server
- * at `LASSO_TEST_DATABASE_URL` (infra/verify/postgres.ts starts one in the
+ * at `THRONE_TEST_DATABASE_URL` (infra/verify/postgres.ts starts one in the
  * sandbox). `address` is its URL, where another Db connects (`connectDb`).
  */
 export async function scratchDb(
   setup: (db: Db) => Promise<void>,
 ): Promise<{ db: Db; address: string }> {
-  const base = process.env.LASSO_TEST_DATABASE_URL
+  const base = process.env.THRONE_TEST_DATABASE_URL
   if (!base) {
     throw new Error(
-      "LASSO_TEST_DATABASE_URL is not set: the tests need a Postgres server (infra/verify/postgres.ts)",
+      "THRONE_TEST_DATABASE_URL is not set: the tests need a Postgres server (infra/verify/postgres.ts)",
     )
   }
   return serverScratch(base, setup)

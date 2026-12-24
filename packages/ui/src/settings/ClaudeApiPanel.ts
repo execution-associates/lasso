@@ -71,7 +71,7 @@ const draftOf = (api: ClaudeApi) => ({
 /**
  * Settings › Models › Claude API: the key agents on the Agent SDK bill, from the
  * Console organization linked to the plan (its monthly API credits), and the
- * grant the footer counts down, and the Admin key that reads the spend it counts. A reference only: lasso resolves it at launch.
+ * grant the footer counts down, and the Admin key that reads the spend it counts. A reference only: throne resolves it at launch.
  */
 export const ClaudeApiPanel = Html.component({
   name: "ClaudeApiPanel",
@@ -148,7 +148,7 @@ export const ClaudeApiPanel = Html.component({
       return Setting(
         h,
         panel,
-        h.p.class("empty text-13 text-muted").children("Not available on this lasso."),
+        h.p.class("empty text-13 text-muted").children("Not available on this throne."),
       )
     if (model.api === null)
       return Setting(
@@ -207,7 +207,7 @@ export const ClaudeApiPanel = Html.component({
               h.p
                 .class("hint text-12 text-muted")
                 .children(
-                  "A reference, like the API key's, to an Admin API key (sk-ant-admin…) of the same organization. Lasso reads the organization's spend with it, so the footer counts every key's use, not only its own agents'. Optional.",
+                  "A reference, like the API key's, to an Admin API key (sk-ant-admin…) of the same organization. Throne reads the organization's spend with it, so the footer counts every key's use, not only its own agents'. Optional.",
                 ),
             ),
         ),

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { scratchDb } from "@lasso/chat-server/pg"
+import { scratchDb } from "@throne/chat-server/pg"
 import { migrateAll } from "../src/store.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { owner } from "../src/gateway/registry.ts"

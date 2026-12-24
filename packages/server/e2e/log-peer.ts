@@ -1,4 +1,4 @@
-// An MCP server with ordinary tools, reached by Lasso's stdio gateway: what
+// An MCP server with ordinary tools, reached by Throne's stdio gateway: what
 // its calls leave in the log is the log journey's.
 import { createInterface } from "node:readline"
 const tool = (name: string) => ({

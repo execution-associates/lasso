@@ -1,9 +1,9 @@
-// Linked vaults: lasso serving what a provider's vault holds (1Password's,
+// Linked vaults: throne serving what a provider's vault holds (1Password's,
 // secret-providers/), kept in step both ways, instead of a one-time import.
 //
 // A link is to a whole vault or one item in it, in one of two modes:
 // - keys: every field becomes a secret named for its label (an environment
-//   variable's), served as a secret lasso keeps is (agent-secrets.ts).
+//   variable's), served as a secret throne keeps is (agent-secrets.ts).
 // - logins: every Login item is one login (username, password, one-time
 //   codes) an agent reads with read_login, never 3 variables an item.
 //
@@ -13,7 +13,7 @@
 // nothing again; the list, versions and names are in `kv` (`secret_links`).
 // One-time codes are computed here from the seed (totp.ts): a code costs no
 // call at all.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import { envNameRule } from "./fnox.ts"
 import { ProviderError, type ProviderItem, type SecretProvider } from "./secret-providers/index.ts"
@@ -64,7 +64,7 @@ interface LinkState {
   readonly problem?: string
 }
 
-/** A note and send rule given to a linked secret in lasso: the vault has no place for them. */
+/** A note and send rule given to a linked secret in throne: the vault has no place for them. */
 export interface LinkedMeta {
   readonly note?: string
   readonly send?: { readonly host: string; readonly header: string; readonly template: string }
@@ -220,7 +220,7 @@ export class SecretLinks {
     })
   }
 
-  /** The providers lasso can link to. */
+  /** The providers throne can link to. */
   providerList(): ReadonlyArray<{ id: string; label: string }> {
     return this.providers.map(({ id, label }) => ({ id, label }))
   }
@@ -273,7 +273,10 @@ export class SecretLinks {
     }
     const vault = vaults.find((one) => one.id === given.vault || one.name === given.vault)
     if (!vault)
-      throw new SecretLinkError(`${provider.label} has no vault ${given.vault} lasso can read`, 404)
+      throw new SecretLinkError(
+        `${provider.label} has no vault ${given.vault} throne can read`,
+        404,
+      )
     let item: ProviderItem | undefined
     if (given.item !== undefined && given.item.trim() !== "") {
       try {
@@ -311,7 +314,7 @@ export class SecretLinks {
     return view
   }
 
-  /** Answers the secrets it served (keys), for lasso to keep serving as references. */
+  /** Answers the secrets it served (keys), for throne to keep serving as references. */
   async unlink(id: string): Promise<ReadonlyArray<LinkedEntry>> {
     const served = await this.db.tx(async () => {
       await lock(this.db)
@@ -359,7 +362,7 @@ export class SecretLinks {
       await this.update(link.id, (state) => ({ ...state, problem }))
       return { link: link.id, listed: 0, read: 0, removed: 0, problem }
     }
-    if (!provider) return fail(`lasso has no provider ${link.provider}`)
+    if (!provider) return fail(`throne has no provider ${link.provider}`)
     let listed
     try {
       listed = await provider.listItems(link.vault)
@@ -394,7 +397,7 @@ export class SecretLinks {
         try {
           const item = await provider.readItem(link.vault, summary.id)
           read++
-          // A write lasso made meanwhile may have kept a newer version: that one stays.
+          // A write throne made meanwhile may have kept a newer version: that one stays.
           await this.keepValues(link.id, item, true)
           items.push({
             ...base,
@@ -434,7 +437,7 @@ export class SecretLinks {
       link.id,
       (state) => ({
         link: state.link,
-        // An item read again meanwhile (a write from lasso) at a newer version keeps that state.
+        // An item read again meanwhile (a write from throne) at a newer version keeps that state.
         items: items.map((one) => {
           const now = state.items.find((other) => other.id === one.id)
           return now?.readVersion !== undefined && now.readVersion > (one.readVersion ?? -1)
@@ -575,7 +578,7 @@ export class SecretLinks {
   }
 
   /**
-   * One write to an item at a time, in this lasso: each writes the item whole,
+   * One write to an item at a time, in this throne: each writes the item whole,
    * so two at once would put back what the other changed.
    */
   private serial<T>(item: string, work: () => Promise<T>): Promise<T> {
@@ -684,7 +687,7 @@ export class SecretLinks {
 
   private provider(id: string): SecretProvider {
     const found = this.providers.find((one) => one.id === id)
-    if (!found) throw new SecretLinkError(`lasso has no provider ${id}`, 404)
+    if (!found) throw new SecretLinkError(`throne has no provider ${id}`, 404)
     return found
   }
 
@@ -777,7 +780,7 @@ export class SecretLinks {
     }
   }
 
-  /** Marks a login's password as revealed: from now on the tap masks it, in every lasso. */
+  /** Marks a login's password as revealed: from now on the tap masks it, in every throne. */
   async markServed(link: string, item: string): Promise<void> {
     const key = `${link}:${item}`
     if ((await this.read()).served.includes(key)) return

@@ -65,7 +65,7 @@ export const ListSubagents = Command.make("settings/ListSubagents", {}, () =>
     try {
       return M.SucceededList(decodeList(answer.body))
     } catch {
-      return M.FailedList({ reason: "lasso's answer made no sense" })
+      return M.FailedList({ reason: "throne's answer made no sense" })
     }
   }),
 )
@@ -80,7 +80,7 @@ export const SetSubagentProvider = Command.make(
       try {
         return M.SucceededToggle({ ...decodeList(answer.body), provider, on })
       } catch {
-        return M.Failed({ reason: "lasso's answer made no sense" })
+        return M.Failed({ reason: "throne's answer made no sense" })
       }
     }),
 )
@@ -102,7 +102,7 @@ export const SaveSubagent = Command.make(
         const gone = await request("DELETE", `/api/subagents/${encodeURIComponent(was)}`)
         if (!gone.ok) return M.Failed({ reason: gone.reason })
       }
-      return M.SucceededSave({ text: `Saved lasso:${name}` })
+      return M.SucceededSave({ text: `Saved throne:${name}` })
     }),
 )
 
@@ -113,7 +113,7 @@ export const DeleteSubagent = Command.make(
     Effect.promise(async () => {
       const answer = await request("DELETE", `/api/subagents/${encodeURIComponent(name)}`)
       return answer.ok
-        ? M.SucceededSave({ text: `Removed lasso:${name}` })
+        ? M.SucceededSave({ text: `Removed throne:${name}` })
         : M.Failed({ reason: answer.reason })
     }),
 )
@@ -121,9 +121,9 @@ export const DeleteSubagent = Command.make(
 const blank: Draft = { name: "", model: "", effort: "", description: "" }
 
 /**
- * Settings › Agents › Subagents: the types the lasso mod offers any Claude
+ * Settings › Agents › Subagents: the types the throne mod offers any Claude
  * Code session it runs in, in a terminal or in claude.ai and the desktop app,
- * as lasso:<name>. Each runs on a model from the pool, with its fallbacks.
+ * as throne:<name>. Each runs on a model from the pool, with its fallbacks.
  */
 export const SubagentsPanel = Html.component({
   name: "SubagentsPanel",
@@ -241,7 +241,10 @@ export const SubagentsPanel = Html.component({
       model.editing !== null &&
       h.form
         .class("subagent-form flex flex-col gap-3 border-t border-line pt-4")
-        .attr("aria-label", model.editing === "new" ? "Add a subagent" : `Edit lasso:${draft.name}`)
+        .attr(
+          "aria-label",
+          model.editing === "new" ? "Add a subagent" : `Edit throne:${draft.name}`,
+        )
         .on("submit", M.Submitted(), { preventDefault: true })
         .children(
           field("name", "Name", "name", "deepseek-flash"),
@@ -302,7 +305,7 @@ export const SubagentsPanel = Html.component({
         title: "Subagents",
         hook: "subagents",
         description:
-          "Any Claude Code session with the lasso mod can launch these, in a terminal or in claude.ai and the desktop app.",
+          "Any Claude Code session with the throne mod can launch these, in a terminal or in claude.ai and the desktop app.",
         actions:
           model.editing === null
             ? [
@@ -326,7 +329,7 @@ export const SubagentsPanel = Html.component({
             return Switch(h, {
               on,
               label: `Offer every ${provider} model`,
-              hint: `Launch as lasso:${provider}-<model>`,
+              hint: `Launch as throne:${provider}-<model>`,
               disabled: model.busy || model.editing !== null || model.confirming !== null,
               message: M.ToggledProvider({ provider, on: !on }),
             }).key(provider)
@@ -357,7 +360,7 @@ export const SubagentsPanel = Html.component({
                     h.span
                       .class("flex min-w-0 flex-col")
                       .children(
-                        Trunc(h, `lasso:${one.name}`, "font-mono text-13 text-strong"),
+                        Trunc(h, `throne:${one.name}`, "font-mono text-13 text-strong"),
                         one.provider &&
                           h.span.class("text-12 text-muted").children(`from ${one.provider}`),
                       ),
@@ -372,7 +375,7 @@ export const SubagentsPanel = Html.component({
                     one.description ?? "",
                     !one.provider && model.confirming === one.name
                       ? Confirm(h, {
-                          question: `Remove lasso:${one.name}?`,
+                          question: `Remove throne:${one.name}?`,
                           yes: "Remove",
                           confirm: M.ClickedConfirmRemove({ name: one.name }),
                           no: "Keep",
@@ -382,7 +385,7 @@ export const SubagentsPanel = Html.component({
                           Button(h, {
                             kind: "link",
                             label: action,
-                            ariaLabel: `${action} lasso:${one.name}`,
+                            ariaLabel: `${action} throne:${one.name}`,
                           })
                             .disabled(model.busy)
                             .on("click", M.ClickedEdit({ name: one.name })),
@@ -390,7 +393,7 @@ export const SubagentsPanel = Html.component({
                             Button(h, {
                               kind: "link",
                               label: "Remove",
-                              ariaLabel: `Remove lasso:${one.name}`,
+                              ariaLabel: `Remove throne:${one.name}`,
                             })
                               .disabled(model.busy)
                               .on("click", M.ClickedRemove({ name: one.name })),

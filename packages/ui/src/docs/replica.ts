@@ -11,7 +11,7 @@ export const identity = () => {
   if (seed === undefined) {
     seed = Math.floor(Math.random() * 2 ** 32)
     try {
-      const key = "lasso.docs.client"
+      const key = "throne.docs.client"
       const saved = sessionStorage.getItem(key)
       if (saved && /^\d{1,10}$/.test(saved)) seed = Number(saved)
       else sessionStorage.setItem(key, String(seed))

@@ -58,7 +58,7 @@ const decoded = async <A>(
   try {
     return { ok: true, value: read(got.body) }
   } catch {
-    return { ok: false, status: 0, reason: "lasso's answer made no sense" }
+    return { ok: false, status: 0, reason: "throne's answer made no sense" }
   }
 }
 

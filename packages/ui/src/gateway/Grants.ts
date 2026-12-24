@@ -2,7 +2,7 @@
 // "agents" and every bot follows "bots" until it is given access of its own.
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { GatewayView, GatewayPrincipal } from "@lasso/protocol"
+import { GatewayView, GatewayPrincipal } from "@throne/protocol"
 import { Effect, Schema as S } from "effect"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -529,7 +529,7 @@ export const GrantEditor = Html.component({
       // A list starts from everything there is, which takes knowing the skills.
       const unread = access.skillError
         ? M.Failed({
-            reason: `Lasso could not read the skills (${access.skillError}), so a list would start without them. Try again once they load.`,
+            reason: `Throne could not read the skills (${access.skillError}), so a list would start without them. Try again once they load.`,
           })
         : null
       const live = at.grants.some((g) =>

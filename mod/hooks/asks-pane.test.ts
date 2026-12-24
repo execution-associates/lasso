@@ -1,13 +1,13 @@
 // Run with: claude plugin test next/mod
 // /asks: the command, the pane it opens and what a press sends. The test's own
-// hooks stand for the engine and for lasso.
+// hooks stand for the engine and for throne.
 import { describe, expect, test } from "claude-code/testing"
 import { askRoute, asksLine, bandRows, HEADS_UP_PLUGIN, paneAsks } from "./asks-pane"
 
 const PANE = {
-  plugin: "lasso",
+  plugin: "throne",
   component: "Pane",
-  requestId: "lasso-asks",
+  requestId: "throne-asks",
   surface: "terminal",
   props: {
     title: "Asks",
@@ -38,7 +38,7 @@ const BOT_ASK = {
   allow_other: false,
 }
 
-/** The engine and a lasso holding `open` asks; an answered or dismissed ask leaves them. */
+/** The engine and a throne holding `open` asks; an answered or dismissed ask leaves them. */
 function world(
   on: any,
   open: any[],
@@ -66,7 +66,7 @@ function world(
       isStderrTruncated: false,
     },
   }))
-  on("tool.register", async (_$: any, e: any) => ({ value: { tool: `mcp__lasso__${e.name}` } }))
+  on("tool.register", async (_$: any, e: any) => ({ value: { tool: `mcp__throne__${e.name}` } }))
   on("command.register", async (_$: any, e: any) => {
     commands.push(e)
     return { value: { command: e.name } }
@@ -123,7 +123,7 @@ const posts = (sent: Array<{ method: string; path: string; body: any }>) =>
   sent.filter((one) => one.method === "POST").map((one) => [one.path, one.body])
 
 describe("/asks", () => {
-  test("a session with a lasso has the command, and with nothing open it says so and opens no pane", async ($, on) => {
+  test("a session with a throne has the command, and with nothing open it says so and opens no pane", async ($, on) => {
     const w = world(on, [])
     await start($)
     expect(w.commands.map((one) => one.name)).toEqual(["asks"])
@@ -138,7 +138,7 @@ describe("/asks", () => {
     await start($)
     const ran = await run($)
     expect(ran.text).toBe("2 open asks, in the Asks pane.")
-    expect(w.opened[0]).toMatchObject({ id: "lasso-asks", focus: true, closeOnEscape: true })
+    expect(w.opened[0]).toMatchObject({ id: "throne-asks", focus: true, closeOnEscape: true })
     let ui = await $.ui.mount(PANE)
     expect((await ui.find({ type: "Text", text: /Ship it/ }))?.text).toBe("(blocking) Ship it?")
     expect(await ui.find({ type: "Text", text: /CI is green/ })).toBeDefined()
@@ -155,7 +155,7 @@ describe("/asks", () => {
     expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
     await ui.press({ key: "ask_7:choose:send" })
     expect(posts(w.sent).at(-1)).toEqual(["/api/chat/asks/ask_7/answer", { choice: "send" }])
-    expect(w.closed).toEqual(["lasso-asks"])
+    expect(w.closed).toEqual(["throne-asks"])
     expect(w.toasts).toEqual(["Answered. No asks left."])
     await ui.unmount()
   })
@@ -165,9 +165,9 @@ describe("/asks", () => {
     await start($)
     await run($)
     let ui = await $.ui.mount(PANE)
-    await $.ui.input({ plugin: "lasso", key: "aask_one:say", text: "  " })
+    await $.ui.input({ plugin: "throne", key: "aask_one:say", text: "  " })
     expect(posts(w.sent)).toEqual([])
-    await $.ui.input({ plugin: "lasso", key: "aask_one:say", text: " after lunch " })
+    await $.ui.input({ plugin: "throne", key: "aask_one:say", text: " after lunch " })
     expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { other: "after lunch" }]])
     await ui.unmount()
     ui = await $.ui.mount(PANE)
@@ -179,7 +179,7 @@ describe("/asks", () => {
     await ui.unmount()
   })
 
-  test("a refusal stays in the pane, and an older lasso is named", async ($, on) => {
+  test("a refusal stays in the pane, and an older throne is named", async ($, on) => {
     const w = world(on, [{ ...AGENT_ASK }], { refuse: "that ask is withdrawn" })
     await start($)
     await run($)
@@ -188,21 +188,21 @@ describe("/asks", () => {
     await ui.unmount()
     ui = await $.ui.mount(PANE)
     expect((await ui.find({ type: "Text", text: /refused/ }))?.text).toBe(
-      "lasso refused: that ask is withdrawn",
+      "throne refused: that ask is withdrawn",
     )
     expect(w.closed).toEqual([])
     await ui.unmount()
   })
 
-  test("a lasso without the listing says to update", async ($, on) => {
+  test("a throne without the listing says to update", async ($, on) => {
     world(on, [], { status: 404 })
     await start($)
-    expect((await run($)).text).toBe("This lasso is older than /asks: update lasso to use it.")
+    expect((await run($)).text).toBe("This throne is older than /asks: update throne to use it.")
   })
 })
 
 const BAND = {
-  plugin: "lasso",
+  plugin: "throne",
   component: "AbovePrompt",
   surface: "terminal",
   props: {
@@ -253,7 +253,7 @@ describe("the band above the prompt", () => {
     await ui.unmount()
   })
 
-  test("while lasso's Asks tab shows them, the band is one line and leaves the digits alone", async ($, on) => {
+  test("while throne's Asks tab shows them, the band is one line and leaves the digits alone", async ($, on) => {
     world(on, [{ ...AGENT_ASK }, { ...BOT_ASK }], { viewed: true })
     await start($)
     await settle()
@@ -276,7 +276,7 @@ describe("the band above the prompt", () => {
     let ui = await $.ui.mount(BAND)
     expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeDefined()
     await ui.unmount()
-    // Lasso lists oldest first; the newer ask still takes the band, and its digits.
+    // Throne lists oldest first; the newer ask still takes the band, and its digits.
     open.push({
       ...AGENT_ASK,
       id: "aask_two",
@@ -301,15 +301,15 @@ describe("the band above the prompt", () => {
     const band = await $.ui.mount(BAND)
     await band.press({ key: "band:aask_one:words" })
     await band.unmount()
-    expect(w.opened[0]).toMatchObject({ id: "lasso-ask-words", focus: true, closeOnEscape: true })
-    const box = await $.ui.mount({ ...PANE, requestId: "lasso-ask-words" })
+    expect(w.opened[0]).toMatchObject({ id: "throne-ask-words", focus: true, closeOnEscape: true })
+    const box = await $.ui.mount({ ...PANE, requestId: "throne-ask-words" })
     expect((await box.find({ type: "Text", text: /Ship it/ }))?.text).toBe("Ship it?")
     expect((await box.find({ type: "Input" }))?.props?.autoFocus).toBe(true)
-    await $.ui.input({ plugin: "lasso", key: "words:aask_one", text: "   " })
+    await $.ui.input({ plugin: "throne", key: "words:aask_one", text: "   " })
     expect(posts(w.sent)).toEqual([])
-    await $.ui.input({ plugin: "lasso", key: "words:aask_one", text: " tomorrow " })
+    await $.ui.input({ plugin: "throne", key: "words:aask_one", text: " tomorrow " })
     expect(posts(w.sent)).toEqual([["/api/agent-asks/aask_one/answer", { other: "tomorrow" }]])
-    expect(w.closed).toEqual(["lasso-ask-words"])
+    expect(w.closed).toEqual(["throne-ask-words"])
     await box.unmount()
   })
 
@@ -319,7 +319,7 @@ describe("the band above the prompt", () => {
     await settle()
     let ui = await $.ui.mount(BAND)
     await ui.press({ key: "band:more" })
-    expect(w.opened[0]).toMatchObject({ id: "lasso-asks", focus: true })
+    expect(w.opened[0]).toMatchObject({ id: "throne-asks", focus: true })
     await ui.unmount()
     ui = await $.ui.mount(BAND)
     expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
@@ -349,12 +349,15 @@ describe("the band above the prompt", () => {
     const LIST = { ...BAND, component: "AbovePromptList" } as const
     let list = await $.ui.mount({
       ...LIST,
-      props: { ...BAND.props, rows: [row("lasso", "Ship it?"), row(HEADS_UP_PLUGIN, "Heads up")] },
+      props: { ...BAND.props, rows: [row("throne", "Ship it?"), row(HEADS_UP_PLUGIN, "Heads up")] },
     })
     expect(await list.find({ type: "Text", text: /Heads up/ })).toBeDefined()
     expect(await list.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
     await list.unmount()
-    list = await $.ui.mount({ ...LIST, props: { ...BAND.props, rows: [row("lasso", "Ship it?")] } })
+    list = await $.ui.mount({
+      ...LIST,
+      props: { ...BAND.props, rows: [row("throne", "Ship it?")] },
+    })
     expect(await list.find({ type: "Text", text: /Ship it/ })).toBeDefined()
     await list.unmount()
   })
@@ -379,7 +382,7 @@ describe("the band above the prompt", () => {
     await ui.unmount()
   })
 
-  test("an ask settled in lasso leaves the band when its line is typed into the session", async ($, on) => {
+  test("an ask settled in throne leaves the band when its line is typed into the session", async ($, on) => {
     const open = [{ ...AGENT_ASK }]
     world(on, open)
     on("prompt.submit", async (_$: any, e: any) => ({ text: e.text }))
@@ -389,7 +392,7 @@ describe("the band above the prompt", () => {
     expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeDefined()
     await ui.unmount()
     open.splice(0)
-    await $.prompt.submit({ text: "[lasso inbox] aask_one answered yes Ship" })
+    await $.prompt.submit({ text: "[throne inbox] aask_one answered yes Ship" })
     await settle()
     ui = await $.ui.mount(BAND)
     expect(await ui.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
@@ -419,7 +422,7 @@ describe("the pane's pure parts", () => {
       },
     ])
     expect(paneAsks("no")).toEqual([])
-    // Newest first, whoever asked; an ask without a time goes after, in lasso's order.
+    // Newest first, whoever asked; an ask without a time goes after, in throne's order.
     expect(
       paneAsks([
         { ...AGENT_ASK, created_at: "2026-12-01T10:00:00.000Z" },
@@ -435,12 +438,12 @@ describe("the pane's pure parts", () => {
     expect(asksLine(1, true)).toBe("1 open ask, in the Asks pane.")
     expect(asksLine(2, false)).toContain("no room")
 
-    const ask = { plugin: "lasso" }
+    const ask = { plugin: "throne" }
     const note = { plugin: HEADS_UP_PLUGIN }
     const other = { plugin: "notes" }
-    expect(bandRows([ask, note, other], "lasso")).toEqual([note, other])
+    expect(bandRows([ask, note, other], "throne")).toEqual([note, other])
     const alone = [ask, other]
-    expect(bandRows(alone, "lasso")).toBe(alone)
+    expect(bandRows(alone, "throne")).toBe(alone)
     // Before the ask has drawn, there is no row of its own to take away.
     expect(bandRows([ask, note], null)).toEqual([ask, note])
   })

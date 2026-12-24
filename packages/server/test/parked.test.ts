@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import type { Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Terminal } from "@throne/protocol"
 import { archiveLabel, archiveNote, ParkedAgents, Seen, withArchiveNote } from "../src/parked.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -24,7 +24,7 @@ const agent = (more: Partial<Terminal> = {}): Terminal => ({
   status: { state: "done", kind: null, msg: "fixed two bugs" },
   statusMs: 1,
   turn: 4,
-  labels: { "lasso.kind": "agent", "lasso.project": "lasso" },
+  labels: { "throne.kind": "agent", "throne.project": "throne" },
   cols: 80,
   rows: 24,
   createdMs: 1,
@@ -41,11 +41,11 @@ test("a parked agent comes back in its folder, on its machine, with its labels, 
   expect((await parked.take(here?.id ?? 0))?.params).toEqual({
     argv: ["claude", "--continue"],
     cwd: "/work/checkout",
-    // lasso answers the trust dialog in the folder it ran in.
+    // throne answers the trust dialog in the folder it ran in.
     labels: {
-      "lasso.kind": "agent",
-      "lasso.project": "lasso",
-      "lasso.trusted": "/work/checkout",
+      "throne.kind": "agent",
+      "throne.project": "throne",
+      "throne.trusted": "/work/checkout",
     },
   })
   expect(await parked.take(here?.id ?? 0)).toBeUndefined()
@@ -56,10 +56,10 @@ test("a parked agent comes back in its folder, on its machine, with its labels, 
   expect(await parked.list()).toEqual([])
 })
 
-test("only lasso's own agents park, and one that could not start is put back", async () => {
+test("only throne's own agents park, and one that could not start is put back", async () => {
   const parked = new ParkedAgents(await fresh())
   expect(await parked.park(agent({ labels: {} }))).toBeUndefined()
-  expect(await parked.park(agent({ labels: { "lasso.kind": "bot" } }))).toBeUndefined()
+  expect(await parked.park(agent({ labels: { "throne.kind": "bot" } }))).toBeUndefined()
   const one = await parked.park(agent())
   const taken = await parked.take(one?.id ?? 0)
   if (taken) await parked.restore(taken.row)
@@ -89,7 +89,7 @@ test("a parked agent keeps its session: resumed by it, a message as its first tu
 
 test("one started to archive itself when finished is told so again when resumed", async () => {
   const parked = new ParkedAgents(await fresh())
-  const labels = { "lasso.kind": "agent", [archiveLabel]: "1" }
+  const labels = { "throne.kind": "agent", [archiveLabel]: "1" }
   const one = await parked.park(agent({ labels }))
   expect((await parked.take(one?.id ?? 0, "one more thing"))?.params.argv).toEqual([
     "claude",
@@ -152,5 +152,5 @@ test("a parked share keeps its terminal identity when the old address is reused"
   const owner = await parked.park(agent())
   await parked.taken([agent({ createdMs: 2000 })])
   expect((await parked.list())[0]?.address).toBeNull()
-  expect((await parked.take(owner!.id))?.params.labels).toMatchObject({ "lasso.shareOwner": ref })
+  expect((await parked.take(owner!.id))?.params.labels).toMatchObject({ "throne.shareOwner": ref })
 })

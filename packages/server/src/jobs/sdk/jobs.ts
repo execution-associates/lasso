@@ -1,6 +1,6 @@
-// lasso/jobs: what a lasso job's script is written with.
+// throne/jobs: what a throne job's script is written with.
 //
-//   import { job } from "lasso/jobs"
+//   import { job } from "throne/jobs"
 //   export default job({
 //     async run({ input, step, sleep, bot }) {
 //       const n = await step("count", () => countThings(input.where))
@@ -9,8 +9,8 @@
 //     },
 //   })
 //
-// A run is durable: lasso keeps what each step answered, and a run that
-// sleeps, waits or was cut off (lasso restarted) is started again and
+// A run is durable: throne keeps what each step answered, and a run that
+// sleeps, waits or was cut off (throne restarted) is started again and
 // replays its script, each finished step answering what it answered before
 // without running again. So keep what touches the world inside steps: code
 // outside them runs on every replay, and must take the same path each time.
@@ -20,7 +20,7 @@
 // A step's own retries try that step again; a job's settings.retries runs a
 // whole failed run again, as a new run.
 //
-// This file is copied into each job's folder by lasso (build.ts); it needs
+// This file is copied into each job's folder by throne (build.ts); it needs
 // nothing but Bun.
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
@@ -92,7 +92,7 @@ export interface Context<I = unknown> {
   decide(ask: DecideInput, options?: NodeOptions): Promise<Decided>
   /**
    * The webhooks this job's settings bind, by the names given there:
-   * `hooks.ORDERS.push("2 tickets")`. No key and no address: lasso knows the
+   * `hooks.ORDERS.push("2 tickets")`. No key and no address: throne knows the
    * job. The webhook says where it goes: a bot, an agent, Duet, or the log.
    */
   readonly hooks: Readonly<Record<string, Hook>>
@@ -106,7 +106,7 @@ export interface Context<I = unknown> {
    * A bot job's script is this one call.
    */
   botJob(): Promise<BotJobFired>
-  /** Starts a lasso agent with a prompt, in a repo (list_repos) or "scratch". */
+  /** Starts a throne agent with a prompt, in a repo (list_repos) or "scratch". */
   agent(
     options: NodeOptions & {
       readonly repo: string
@@ -221,21 +221,22 @@ export function job<I = unknown, O = unknown>(
   return definition
 }
 
-// ---- the runtime: lasso starts each part of a run with `bun .lasso-start.ts` --
+// ---- the runtime: throne starts each part of a run with the revision's starter file --
 
-/** The exit of a script that waits: lasso starts it again when it is time. */
+/** The exit of a script that waits: throne starts it again when it is time. */
 const suspendedExit = 75
 
 const env = (name: string): string => {
   const value = process.env[name]
-  if (value === undefined) throw new Error(`lasso/jobs: ${name} is not set; lasso runs this script`)
+  if (value === undefined)
+    throw new Error(`throne/jobs: ${name} is not set; throne runs this script`)
   return value
 }
 
 const ms = (duration: Duration): number => {
   if (typeof duration === "number") return duration
   const found = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(duration)
-  if (!found) throw new Error(`lasso/jobs: ${duration} is no duration ("30s", "2h", "1d")`)
+  if (!found) throw new Error(`throne/jobs: ${duration} is no duration ("30s", "2h", "1d")`)
   const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[found[2] as "ms"]
   return Number(found[1]) * unit
 }
@@ -245,7 +246,7 @@ class Suspended extends Error {}
 /** Where the script is: after which call, or in which item of a map or step's fn. */
 interface Place {
   readonly id: string
-  /** The nearest place up to here that lasso knows of from before. */
+  /** The nearest place up to here that throne knows of from before. */
   readonly near: string
   /** Inside a step's fn. A replay skips what is made there with its step, so it has no turn. */
   readonly nested: boolean
@@ -265,11 +266,11 @@ const placeIn = (nested: boolean, ...parts: ReadonlyArray<string | number>): Pla
   been.add(id)
   return { id, near: id, nested, made: new Map() }
 }
-/** The key of the nth call of a name: at most the 200 characters lasso keeps. */
+/** The key of the nth call of a name: at most the 200 characters throne keeps. */
 const keyFor = (name: string, n: number | "") =>
   n === 1 ? name.slice(0, 200) : `${name.slice(0, 190)}#${n}`
 
-/** A call lasso has from before. */
+/** A call throne has from before. */
 interface Kept {
   readonly id: string
   readonly key: string
@@ -318,11 +319,11 @@ async function pool<A>(
   return answers
 }
 
-/** Starts the run: what lasso's starter file calls with main.ts's default export. */
+/** Starts the run: what throne's starter file calls with main.ts's default export. */
 export async function __start(definition: JobDefinition): Promise<never> {
-  const url = env("LASSO_URL")
-  const token = env("LASSO_JOB_TOKEN")
-  const runId = env("LASSO_RUN_ID")
+  const url = env("THRONE_URL")
+  const token = env("THRONE_JOB_TOKEN")
+  const runId = env("THRONE_RUN_ID")
   let inFlight = 0
   let suspended = 0
   // Every branch has finished or stopped to wait: the script stops here. Looked
@@ -331,7 +332,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
     setImmediate(() => {
       if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
     })
-  /** Lasso's own refusal: said as lasso said it, and not tried again. */
+  /** Throne's own refusal: said as throne said it, and not tried again. */
   class Refused extends Error {
     constructor(
       message: string,
@@ -354,7 +355,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
         try {
           said = (JSON.parse(text) as { error?: string }).error ?? text
         } catch {}
-        // Only lasso being away (a restart) is worth another try.
+        // Only throne being away (a restart) is worth another try.
         if (answer.status < 502 || answer.status > 504) throw new Refused(said, answer.status)
         throw new Error(said)
       } catch (error) {
@@ -364,18 +365,18 @@ export async function __start(definition: JobDefinition): Promise<never> {
     }
   }
   // The script is told one answer at a time, and goes on from it before the
-  // next: lasso numbers the answers as they are told, and a replay tells them
+  // next: throne numbers the answers as they are told, and a replay tells them
   // in that order again (`order`, what is left of it), anything new after them.
   // So the script goes on as it went, races and all.
   const history = await call<History>("history", {}).catch((error): History => {
-    // A lasso from before this (rolled back to) keeps none.
+    // A throne from before this (rolled back to) keeps none.
     if (error instanceof Refused && error.status === 404) return { order: [], calls: [] }
     throw error
   })
   const { order } = history
   const known = new Map(history.calls.map((one) => [one.id, one]))
   const taken = new Set(history.calls.map((one) => one.key))
-  /** The calls answered before lasso kept where each was made. */
+  /** The calls answered before throne kept where each was made. */
   const unplaced = new Set(order.filter((key) => !taken.has(key)))
   const used = new Map<string, number>()
   const turns: Array<{ key: string; take: () => Promise<void> }> = []
@@ -405,7 +406,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
     const asked = order.findIndex((key) => turns.some((turn) => turn.key === key))
     const left = order.splice(0, asked === -1 ? order.length : asked)
     console.error(
-      `lasso/jobs: this replay did not ask in time for ${left.join(", ")}: code outside steps must take the same path each time`,
+      `throne/jobs: this replay did not ask in time for ${left.join(", ")}: code outside steps must take the same path each time`,
     )
     next()
   }
@@ -435,7 +436,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
    * A call of the script's. Its key is its name, numbered when the name comes
    * again. Its id is where it was made: after which call, in which branch. A
    * branch keeps its place across its awaits, so a replay's call has the id it
-   * had, whatever runs beside it and however long that takes, and lasso says
+   * had, whatever runs beside it and however long that takes, and throne says
    * which key that id has.
    */
   const claim = (name: string): Call => {
@@ -444,13 +445,13 @@ export async function __start(definition: JobDefinition): Promise<never> {
     from.made.set(name, nth)
     const here = idOf(from.id, name, nth)
     const own = been.has(here) ? idOf(here, "again") : here
-    // A call from before lasso kept ids is known by its order alone.
+    // A call from before throne kept ids is known by its order alone.
     const byOrder = unplaced.has(keyFor(name, (used.get(name) ?? 0) + 1))
     const kept = known.get(own) ?? (byOrder ? undefined : strayed(name, from))
     const id = kept?.id ?? own
     let key = kept?.key
     let old = false
-    // New, or from before lasso kept ids: then the calls' order tells them apart.
+    // New, or from before throne kept ids: then the calls' order tells them apart.
     for (let n = (used.get(name) ?? 0) + 1; key === undefined; n++) {
       const free = keyFor(name, n)
       used.set(name, n)
@@ -527,7 +528,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
           return output
         } catch (error) {
           if (error instanceof Suspended) throw error
-          // A refusal of lasso's needs no stack: it points into this file, not the script.
+          // A refusal of throne's needs no stack: it points into this file, not the script.
           const message =
             error instanceof Refused
               ? error.message
@@ -551,8 +552,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
       settle()
     }
   }
-  const input = JSON.parse(process.env.LASSO_JOB_INPUT ?? "null") as unknown
-  const names = (process.env.LASSO_JOB_SECRETS ?? "").split(",").filter(Boolean)
+  const input = JSON.parse(process.env.THRONE_JOB_INPUT ?? "null") as unknown
+  const names = (process.env.THRONE_JOB_SECRETS ?? "").split(",").filter(Boolean)
   const secrets = Object.freeze(
     Object.fromEntries(names.map((name) => [name, process.env[name] ?? ""])),
   )
@@ -560,8 +561,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
     input,
     self: {
       id: runId,
-      n: Number(process.env.LASSO_RUN_N ?? "0"),
-      job: process.env.LASSO_JOB ?? "",
+      n: Number(process.env.THRONE_RUN_N ?? "0"),
+      job: process.env.THRONE_JOB ?? "",
     },
     secrets,
     step: step as Context["step"],
@@ -701,5 +702,5 @@ export async function __start(definition: JobDefinition): Promise<never> {
   }
 }
 
-/** `import job from "lasso/jobs"` works as well as the named import. */
+/** `import job from "throne/jobs"` works as well as the named import. */
 export default job

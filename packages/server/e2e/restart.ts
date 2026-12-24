@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { chmod, readFile, writeFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
-import { mcpHeaders, modernParams } from "@lasso/protocol"
+import { mcpHeaders, modernParams } from "@throne/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
 import { fromBase32, totp } from "../src/totp.ts"
 import type { System } from "./system.ts"
@@ -9,7 +9,7 @@ import type { System } from "./system.ts"
 /** RFC 6238's seed, in base32. */
 const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
 
-/** A 1Password for lasso's `op`: the fake CLI on its PATH, its vaults a file that counts calls. */
+/** A 1Password for throne's `op`: the fake CLI on its PATH, its vaults a file that counts calls. */
 async function fakeOnePassword(home: string) {
   const file = join(home, "op-vaults.json")
   const vaults: FakeVaults = {
@@ -65,9 +65,9 @@ async function fakeOnePassword(home: string) {
 }
 
 // One restart proves both kinds of continuity: a persisted setting must be
-// read back from Postgres, and a running shell must survive outside Lasso.
-// A stdio MCP server lasso runs behind its gateway is a third: lasso's own
-// child, it stops with lasso and starts again from the saved registration.
+// read back from Postgres, and a running shell must survive outside Throne.
+// A stdio MCP server throne runs behind its gateway is a third: throne's own
+// child, it stops with throne and starts again from the saved registration.
 export async function run(s: System) {
   const { page, base } = s
   await s.api("secrets", { name: "STDIO_TOKEN", value: "journey-secret-42" }, "PUT")
@@ -194,7 +194,7 @@ export async function run(s: System) {
   await (await page.waitForSelector(".settings-found a"))!.click()
   await page.waitForFunction(() => location.pathname === "/settings/server/advanced")
   for (const [label, value] of [
-    ["Access team", "lasso-e2e"],
+    ["Access team", "throne-e2e"],
     ["Application audiences", "0123456789abcdef"],
     ["Access listener port", String(port)],
   ] as const) {
@@ -217,13 +217,13 @@ export async function run(s: System) {
     const forged = await fetch(`${access}/api/server-settings/access`, {
       method: "PUT",
       headers: { "cf-access-jwt-assertion": "not-signed" },
-      body: JSON.stringify({ settings: { LASSO_ACCESS_TEAM: "bypassed" } }),
+      body: JSON.stringify({ settings: { THRONE_ACCESS_TEAM: "bypassed" } }),
     })
     assert.equal(forged.status, 403)
     assert.equal((await fetch(`${s.bots}/api/server-settings`)).status, 404)
   }
   await assertAdmission()
-  // A 1Password vault linked from Settings › Connections: its key served, changed there from lasso.
+  // A 1Password vault linked from Settings › Connections: its key served, changed there from throne.
   const vaults = await fakeOnePassword(s.home)
   // A reference an earlier import made: linking its item adopts it, same name.
   await s.api("secrets", { name: "STRIPE_KEY", value: "op://v-titan/i-global/STRIPE_KEY" }, "PUT")
@@ -251,7 +251,7 @@ export async function run(s: System) {
   const written = await vaults.read()
   assert.equal(written.items[0]!.fields[0]!.value, "sk-journey-0002")
   assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
-  // A login's one-time code, computed by lasso from its seed.
+  // A login's one-time code, computed by throne from its seed.
   await s.tool("link_vault", { provider: "1password", vault: "Agents", mode: "logins" })
   const login = await s.tool<{ username: string; otp: { code: string } }>("read_login", {
     login: "github",
@@ -324,7 +324,7 @@ export async function run(s: System) {
     if (connections.has(requestId) && response.opcode === 2) replayed = true
   })
   await s.restart()
-  await s.until(async () => !alive(firstPid), "the stdio server to stop with lasso")
+  await s.until(async () => !alive(firstPid), "the stdio server to stop with throne")
   await s.until(async () => replayed, "terminal to reattach without a page reload")
   await screen("ready-41")
   await enter("echo resumed-$((answer+1))")
@@ -349,14 +349,14 @@ export async function run(s: System) {
   const unlinked = await s.tool<{ keptAsReferences: number }>("unlink_vault", { id: keys.id })
   assert.equal(unlinked.keptAsReferences, 1)
   assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
-  // The new lasso starts the stdio server again on the first call.
+  // The new throne starts the stdio server again on the first call.
   assert.equal(await gatewayTool("stdio_env", { name: "STDIO_TOKEN" }), "journey-secret-42")
   assert.notEqual(Number((await gatewayTool("stdio_pid")).split(" ")[0]), firstPid)
   await session.detach()
   await page.goto(`${base}/settings/server/advanced`)
   assert.equal(
     await page.$eval(await field("Access team"), (input) => (input as HTMLInputElement).value),
-    "lasso-e2e",
+    "throne-e2e",
   )
   await page.waitForFunction((target) => document.body.innerText.includes(target), {}, access)
   await page.goto(`${base}/settings/server/admins`)

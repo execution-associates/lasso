@@ -1,11 +1,11 @@
 import { afterAll, afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Fleet, Terminal } from "@lasso/protocol"
+import type { Fleet, Terminal } from "@throne/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
-import { type ApiDeps, lassoActions } from "../src/api.ts"
+import { type ApiDeps, throneActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
 import { handleRpc } from "./mcp-client.ts"
 import {
@@ -54,7 +54,7 @@ const provider = Bun.serve({
 
 // ---- a fake claude: a script that answers what it was asked on stdin ------------------
 
-const dir = mkdtempSync(join(tmpdir(), "lasso-naming-"))
+const dir = mkdtempSync(join(tmpdir(), "throne-naming-"))
 afterAll(() => {
   provider.stop(true)
   rmSync(dir, { recursive: true, force: true })
@@ -141,7 +141,7 @@ test("the endpoint names first, as an OpenAI-compatible chat completion", async 
   expect(asked[0]?.text).toContain("Do NOT attempt the task")
 })
 
-test("after the endpoint, the CLIs are asked in today's lasso's order until one answers", async () => {
+test("after the endpoint, the CLIs are asked in today's throne's order until one answers", async () => {
   const asked: Array<string> = []
   const n = await namer({
     chain: ["claude", "codex", "opencode", "omp", "pi"],
@@ -267,14 +267,14 @@ async function world(naming: Namer) {
     seen: new Seen(db),
     store: db,
     provision: async () => ({}),
-    projects: async () => [{ name: "exa/lasso", path: "/p/exa/lasso" }],
+    projects: async () => [{ name: "exa/throne", path: "/p/exa/throne" }],
     terminals: {} as ApiDeps["terminals"],
     settings: {} as ApiDeps["settings"],
     naming,
   }
-  const actions = lassoActions(deps)
+  const actions = throneActions(deps)
   const http = async (method: string, path: string, body?: unknown) => {
-    const url = new URL(`http://lasso.test/api/${path}`)
+    const url = new URL(`http://throne.test/api/${path}`)
     const answer = await serveAction(
       new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
       url,
@@ -296,7 +296,7 @@ async function world(naming: Namer) {
 }
 
 const titleOf = (run: Record<string, unknown> | undefined): string | undefined =>
-  (run?.labels as Record<string, string> | undefined)?.["lasso.title"]
+  (run?.labels as Record<string, string> | undefined)?.["throne.title"]
 
 /** Lets the background naming finish. */
 const settle = async (until: () => boolean) => {
@@ -351,7 +351,7 @@ test("POST /api/naming/test names a sample and says which source did", async () 
 test("an agent started with no title is named from its prompt in the background; a title is kept", async () => {
   const { http, labelled, runs } = await world(await namer())
   const started = await http("POST", "agents", {
-    project: "lasso",
+    project: "throne",
     prompt: "make deploy fail",
     checkout: "none",
   })
@@ -359,16 +359,16 @@ test("an agent started with no title is named from its prompt in the background;
   // The start answered before the name: the run carried no title.
   expect(titleOf(runs[0])).toBeUndefined()
   await settle(() => labelled.length > 0)
-  expect(labelled).toEqual([{ terminal: "t1", labels: { "lasso.title": "Tidy the deploy task" } }])
+  expect(labelled).toEqual([{ terminal: "t1", labels: { "throne.title": "Tidy the deploy task" } }])
 
   await http("POST", "agents", {
-    project: "lasso",
+    project: "throne",
     prompt: "x",
     checkout: "none",
     title: "Mine",
   })
   await http("PUT", "naming", { ...defaultNaming, agents: false })
-  await http("POST", "agents", { project: "lasso", prompt: "y", checkout: "none" })
+  await http("POST", "agents", { project: "throne", prompt: "y", checkout: "none" })
   await Bun.sleep(100)
   expect(labelled.length).toBe(1)
 })
@@ -383,9 +383,9 @@ test("a title given while the name was being asked for is never replaced", async
       },
     }),
   )
-  await http("POST", "agents", { project: "lasso", prompt: "z", checkout: "none" })
+  await http("POST", "agents", { project: "throne", prompt: "z", checkout: "none" })
   const one = terminals[0] as Terminal
-  terminals[0] = { ...one, labels: { ...one.labels, "lasso.title": "Renamed by hand" } }
+  terminals[0] = { ...one, labels: { ...one.labels, "throne.title": "Renamed by hand" } }
   release()
   await Bun.sleep(50)
   expect(labelled).toEqual([])
@@ -393,13 +393,13 @@ test("a title given while the name was being asked for is never replaced", async
 
 test("a terminal: a trivial command names itself at start, another in the background, a secret never", async () => {
   const { http, labelled, runs } = await world(await namer())
-  await http("POST", "terminals", { command: "git status", cwd: "/p/exa/lasso" })
+  await http("POST", "terminals", { command: "git status", cwd: "/p/exa/throne" })
   expect(titleOf(runs[0])).toBe("git status")
 
-  await http("POST", "terminals", { command: "bun run dev --port 3000", cwd: "/p/exa/lasso" })
+  await http("POST", "terminals", { command: "bun run dev --port 3000", cwd: "/p/exa/throne" })
   await settle(() => labelled.length > 0)
-  expect(labelled).toEqual([{ terminal: "t2", labels: { "lasso.title": "Tidy the deploy task" } }])
-  expect(readFileSync(join(dir, "stdin"), "utf8")).toContain("Folder: lasso")
+  expect(labelled).toEqual([{ terminal: "t2", labels: { "throne.title": "Tidy the deploy task" } }])
+  expect(readFileSync(join(dir, "stdin"), "utf8")).toContain("Folder: throne")
 
   await http("POST", "terminals", { command: "curl -H 'Authorization: Bearer x' https://a" })
   await http("POST", "terminals", { command: "bun test --watch", title: "Tests" })

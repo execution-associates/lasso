@@ -67,7 +67,7 @@ describe("the token is the only identity", () => {
       {
         "X-Person-Id": w.ann.id,
         "X-Is-Owner": "true",
-        "X-Lasso-Chat-Person": w.ann.id,
+        "X-Throne-Chat-Person": w.ann.id,
       },
     )
     expect(r.status).toBe(202)

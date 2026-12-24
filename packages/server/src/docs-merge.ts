@@ -8,7 +8,7 @@ import {
   toMarkdown,
   updateYFragment,
   validateFragment,
-} from "@lasso/docs"
+} from "@throne/docs"
 import * as Y from "yjs"
 
 type Delta = Uint8Array | "conflict" | null

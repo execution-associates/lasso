@@ -1,15 +1,15 @@
-// Everything lasso's UI can do is an action: a name, what it does in a
+// Everything throne's UI can do is an action: a name, what it does in a
 // sentence, the `/api` route it is served at, the schema of its arguments,
 // and a plain function. The same table is served as `/api` routes and as
-// lasso's MCP tools, so a tool does exactly what the route does: the same
+// throne's MCP tools, so a tool does exactly what the route does: the same
 // checks, the same refusals. Chat's actions are its own table
-// (`@lasso/chat-server`'s `personActions`), served the same two ways.
+// (`@throne/chat-server`'s `personActions`), served the same two ways.
 //
 // A route's arguments are its path parameters, its query and its JSON body,
 // as one object; a tool's are that object. Streams and file bytes are not
 // actions (they are not one answer to one call) and stay routes of their own,
 // each named in `notActions` with the reason.
-import { personActions } from "@lasso/chat-server"
+import { personActions } from "@throne/chat-server"
 import { Schema } from "effect"
 import type { Tool, ToolAnswer } from "./mcp.ts"
 
@@ -28,7 +28,7 @@ export class ActionError extends Error {
   }
 }
 
-export interface LassoAction {
+export interface ThroneAction {
   /** The tool's name. */
   readonly name: string
   readonly description: string
@@ -59,7 +59,7 @@ export function action<S extends Schema.Top>(spec: {
   status?: number
   answer?: boolean
   run: (args: S["Type"]) => unknown
-}): LassoAction
+}): ThroneAction
 export function action(spec: {
   name: string
   description: string
@@ -67,8 +67,8 @@ export function action(spec: {
   path: string
   status?: number
   run: () => unknown
-}): LassoAction
-export function action(spec: LassoAction): LassoAction {
+}): ThroneAction
+export function action(spec: ThroneAction): ThroneAction {
   return spec
 }
 
@@ -84,7 +84,7 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   { path: "cloudflare", why: "only local Settings may discover accounts or change their tokens" },
   {
     path: "job-sdk",
-    why: "a job's script asking lasso for its steps (jobs/runner.ts): local only, with its run's own token, never a tool",
+    why: "a job's script asking throne for its steps (jobs/runner.ts): local only, with its run's own token, never a tool",
   },
   { path: "fleet", why: "with Accept: text/event-stream it is the fleet's live stream" },
   {
@@ -104,20 +104,20 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
   },
   {
     path: "draft",
-    why: "unsent editor text stays between the person's view and the local session's long poll (x-lasso-terminal), never an MCP tool (drafts.ts)",
+    why: "unsent editor text stays between the person's view and the local session's long poll (x-throne-terminal), never an MCP tool (drafts.ts)",
   },
   {
     path: "chat-queue/mine/take",
-    why: "the agent's side of its chat's queue: the taker is the calling session (the mod's x-lasso-terminal header), never an argument (chat-queue.ts)",
+    why: "the agent's side of its chat's queue: the taker is the calling session (the mod's x-throne-terminal header), never an argument (chat-queue.ts)",
   },
   {
     path: "chat-queue/mine/turn",
-    why: "the mod's word that its own turn ended or began, for the queue's delivery: the caller is the calling session (the mod's x-lasso-terminal header), never an argument (chat-queue.ts)",
+    why: "the mod's word that its own turn ended or began, for the queue's delivery: the caller is the calling session (the mod's x-throne-terminal header), never an argument (chat-queue.ts)",
   },
   { path: "chat/attachments", why: "a file's bytes, up or down" },
   {
     path: "secrets/values",
-    why: "secrets' values, for agents and scripts on this machine through `lasso secret`: the local listener only, never a tool, whose answer a transcript keeps (agent-secrets.ts)",
+    why: "secrets' values, for agents and scripts on this machine through `throne secret`: the local listener only, never a tool, whose answer a transcript keeps (agent-secrets.ts)",
   },
   { path: "paste-file", why: "a pasted or dropped file's bytes in, its path out" },
   {
@@ -157,10 +157,10 @@ export function apiSegments(pathname: string): Array<string> | undefined {
 
 /** The action a request names, and its path parameters. */
 export function matchAction(
-  actions: ReadonlyArray<LassoAction>,
+  actions: ReadonlyArray<ThroneAction>,
   method: string,
   segments: ReadonlyArray<string>,
-): { action: LassoAction; params: Record<string, string> } | undefined {
+): { action: ThroneAction; params: Record<string, string> } | undefined {
   for (const one of actions) {
     if (one.method !== method) continue
     const want = one.path.split("/")
@@ -179,7 +179,7 @@ export function matchAction(
 }
 
 /** Decodes an action's arguments, refusing what does not fit its schema. */
-export function decodeArgs(one: LassoAction, raw: Record<string, unknown>): unknown {
+export function decodeArgs(one: ThroneAction, raw: Record<string, unknown>): unknown {
   if (!one.input) return {}
   try {
     // oxlint-disable-next-line typescript/no-explicit-any -- every action schema is context-free
@@ -195,7 +195,7 @@ export function decodeArgs(one: LassoAction, raw: Record<string, unknown>): unkn
   }
 }
 
-export async function runAction(one: LassoAction, raw: Record<string, unknown>): Promise<unknown> {
+export async function runAction(one: ThroneAction, raw: Record<string, unknown>): Promise<unknown> {
   return (one.run as (args: unknown) => unknown)(decodeArgs(one, raw))
 }
 
@@ -213,7 +213,7 @@ export async function serveAction(
   request: Request,
   url: URL,
   segments: ReadonlyArray<string>,
-  actions: ReadonlyArray<LassoAction>,
+  actions: ReadonlyArray<ThroneAction>,
 ): Promise<Response | undefined> {
   const found = matchAction(actions, request.method, segments)
   if (!found) return undefined
@@ -224,7 +224,7 @@ export async function serveAction(
 export async function serveMatchedAction(
   request: Request,
   url: URL,
-  one: LassoAction,
+  one: ThroneAction,
   params: Readonly<Record<string, string | undefined>>,
 ): Promise<Response> {
   const raw: Record<string, unknown> = {}
@@ -265,7 +265,7 @@ export async function serveMatchedAction(
  * An action's other names for its arguments (`host` for `machine`, `to` for
  * `agent`), moved onto the names its schema takes; the schema's own name wins.
  */
-export function applyAliases(one: LassoAction, raw: Record<string, unknown>): void {
+export function applyAliases(one: ThroneAction, raw: Record<string, unknown>): void {
   for (const [from, to] of Object.entries(one.aliases ?? {})) {
     if (raw[from] !== undefined && raw[to] === undefined) raw[to] = raw[from]
     delete raw[from]
@@ -295,7 +295,7 @@ const textOf = (out: unknown): string =>
   typeof out === "string" ? out : JSON.stringify(out ?? { ok: true }, null, 2)
 
 /** The table as MCP tools: one per action, its schema its input. */
-export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<Tool> {
+export function actionTools(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<Tool> {
   return actions.map((one) => ({
     name: one.name,
     description: one.description,
@@ -327,7 +327,7 @@ export function actionTools(actions: ReadonlyArray<LassoAction>): ReadonlyArray<
   }))
 }
 
-/** Chat's People API, below `/api/chat/`, as lasso's administrator. */
+/** Chat's People API, below `/api/chat/`, as throne's administrator. */
 export type ChatDoor = (request: Request, rest: string) => Promise<Response>
 
 /** The tool name of one of chat's actions. */
@@ -354,7 +354,7 @@ export function chatTools(door: ChatDoor): ReadonlyArray<Tool> {
     })
     return {
       name: chatToolName(one.name),
-      description: `Chat, as lasso's administrator: ${one.description}`,
+      description: `Chat, as throne's administrator: ${one.description}`,
       inputSchema: inputSchema(input),
       run: async (args) => {
         const path = one.path
@@ -372,7 +372,7 @@ export function chatTools(door: ChatDoor): ReadonlyArray<Tool> {
           if (!params.includes(key) && !query.includes(key)) sent[key] = value
         }
         const payload = body && !body.fields ? sent.body : sent
-        const url = `http://lasso.internal/api/chat/${path}${search.size > 0 ? `?${search}` : ""}`
+        const url = `http://throne.internal/api/chat/${path}${search.size > 0 ? `?${search}` : ""}`
         const answer = await door(
           new Request(url, {
             method: one.method,

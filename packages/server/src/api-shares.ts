@@ -1,5 +1,5 @@
 import { failure } from "./share-error.ts"
-import { shareErrors } from "@lasso/protocol"
+import { shareErrors } from "@throne/protocol"
 import { docScope, type Shares, type Config } from "./shares.ts"
 export async function shareRoute(request: Request, shares: Shares, local: boolean) {
   try {

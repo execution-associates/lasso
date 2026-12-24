@@ -1,20 +1,20 @@
 // A page an agent opened (open_page), as a tab of its pane, in a frame.
 //
-// A file: the HTML its pane keeps (the server's pages.ts), served from lasso's
+// A file: the HTML its pane keeps (the server's pages.ts), served from throne's
 // origin, so the frame is a sandbox without allow-same-origin, as the page's
-// own header is: it runs its script but reaches nothing of lasso's. Its
+// own header is: it runs its script but reaches nothing of throne's. Its
 // version is polled, and the frame loads again when the file changes, so an
-// agent redraws a page by rewriting the file. The version is lasso's own
+// agent redraws a page by rewriting the file. The version is throne's own
 // header, not the ETag, which Cloudflare may drop; and a page whose version
 // can't be read still loads once, so a missing header never leaves it blank.
 //
 // An address (a dev server, say): the person's browser loads it from where it
 // is. It is another origin, so it keeps its own (its hot reload needs it); an
-// address on lasso's own origin is never framed that way, as it would reach
-// lasso. A strip above it names the address and opens it in a new tab, for a
+// address on throne's own origin is never framed that way, as it would reach
+// throne. A strip above it names the address and opens it in a new tab, for a
 // site that refuses to be framed or a device that can't reach it.
 //
-// A tailnet or LAN address is a private one, and lasso's page usually is not
+// A tailnet or LAN address is a private one, and throne's page usually is not
 // (it comes through Cloudflare): Chrome's Local Network Access lets a public
 // page load a private address in a frame only when the frame is allowed to
 // ask, so the frame delegates that permission (allow=) and Chrome asks the
@@ -37,9 +37,9 @@ const POLL_MS = 1000
 const sandbox =
   "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
 
-/** A page's version, as its HEAD answer gives it: lasso's header, else its ETag, else "". */
+/** A page's version, as its HEAD answer gives it: throne's header, else its ETag, else "". */
 export const pageVersion = (headers: Headers): string =>
-  headers.get("lasso-page-version") ?? headers.get("etag") ?? ""
+  headers.get("throne-page-version") ?? headers.get("etag") ?? ""
 
 /** The frame's address for a version: the version in the query, so each one is a fresh load. */
 export const pageSrc = (url: string, version: string): string =>
@@ -91,12 +91,12 @@ const PageFrame = Mount.makeStream(
               frame.hidden = false
               missing.hidden = true
               const src = pageSrc(pageDocument(url, answer.headers), version)
-              const secret = answer.headers.get("lasso-page-bridge")
+              const secret = answer.headers.get("throne-page-bridge")
               if (!secret) {
                 frame.hidden = true
                 missing.hidden = false
                 missing.textContent =
-                  "The Page bridge is unavailable. Reload lasso after the server updates."
+                  "The Page bridge is unavailable. Reload throne after the server updates."
                 return
               }
               if (src === shown && activeSecret === secret) return
@@ -179,7 +179,7 @@ const localNetworkPermission = async (): Promise<PermissionStatus | undefined> =
 /** What a tab whose address hasn't loaded says, by the local network permission's state. */
 export const heldNotice = (state: PermissionState | undefined): string =>
   state === "denied"
-    ? "This browser blocks lasso from reaching your local network, so a tailnet or LAN address can't load here. Allow Local network access in this site's settings (beside the address bar), or open it in a new tab."
+    ? "This browser blocks throne from reaching your local network, so a tailnet or LAN address can't load here. Allow Local network access in this site's settings (beside the address bar), or open it in a new tab."
     : state === "prompt"
       ? "Not loaded yet. A tailnet or LAN address needs your browser's OK: if it asks to let this site access other devices on your local network, choose Allow. Or open it in a new tab."
       : "Not loaded yet. If it stays blank, the site may refuse to be framed or this device may not reach it: open it in a new tab."
@@ -196,7 +196,7 @@ export const AddressFrame = Mount.makeStream(
         const refused = document.createElement("p")
         refused.className = "page-missing p-4 text-13 text-muted"
         refused.hidden = true
-        refused.textContent = "Lasso doesn't show its own address in a tab; open it in a new tab."
+        refused.textContent = "Throne doesn't show its own address in a tab; open it in a new tab."
         const held = document.createElement("p")
         held.className = "page-held flex-none border-b border-line px-2 py-1 text-12 text-muted"
         held.hidden = true

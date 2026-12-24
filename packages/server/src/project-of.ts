@@ -1,19 +1,21 @@
-// The project a terminal groups under when lasso did not start it in one (no
-// `lasso.project` label). An agent that made its own worktree, or works in a
+// The project a terminal groups under when throne did not start it in one (no
+// `throne.project` label). An agent that made its own worktree, or works in a
 // scratch folder, sits in a folder of its own, so grouping by the folder gives
 // every agent a group of one. Worktrees group under their repository, scratch
 // folders under "scratch", and any other folder in a git repository under
 // that repository; the rest keep their folder's name (the UI's fallback).
 import { spawn } from "node:child_process"
 import { basename, dirname } from "node:path"
+import { FORMER_NAME } from "@throne/protocol"
 
 /** What the path alone says: a worktree's repository, or scratch. */
 export function projectFromPath(cwd: string): string | null {
   const parts = cwd.split("/").filter((one) => one !== "")
   const at = (name: string) => parts.indexOf(name)
-  // lasso's own worktrees: ~/.lasso/worktrees/<repo>/<branch>.
-  const lasso = at(".lasso")
-  if (lasso >= 0 && parts[lasso + 1] === "worktrees" && parts[lasso + 2]) return parts[lasso + 2]!
+  // throne's own worktrees: ~/.throne/worktrees/<repo>/<branch>.
+  const throne = Math.max(at(".throne"), at(`.${FORMER_NAME}`))
+  if (throne >= 0 && parts[throne + 1] === "worktrees" && parts[throne + 2])
+    return parts[throne + 2]!
   // <repo>/.claude/worktrees/<name> and <repo>/.worktrees/<name>.
   const claude = at(".claude")
   if (claude > 0 && parts[claude + 1] === "worktrees") return parts[claude - 1]!

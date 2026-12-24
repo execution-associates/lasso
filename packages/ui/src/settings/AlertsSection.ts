@@ -160,7 +160,7 @@ export const LoadAlerts = Command.make("settings/LoadAlerts", {}, () =>
         }),
       })
     } catch {
-      return M.FailedLoad({ reason: "lasso's answer made no sense" })
+      return M.FailedLoad({ reason: "throne's answer made no sense" })
     }
   }),
 )
@@ -240,9 +240,9 @@ const kindLabel = (kinds: ReadonlyArray<Kind>, id: string) =>
   kinds.find((one) => one.id === id)?.label ?? id
 
 /**
- * Settings › Notifications, bot alerts: whether lasso alerts when a bot that
+ * Settings › Notifications, bot alerts: whether throne alerts when a bot that
  * should be running is down (gone, a bare shell, or not hearing its channel),
- * where the alerts go by default (lasso's push to the admin's devices, built
+ * where the alerts go by default (throne's push to the admin's devices, built
  * in, and the channels: webhooks, Slack or Mattermost, Discord, and a
  * heartbeat per bot that a monitor such as Monicron watches), and what was
  * sent. Each bot's own choice and its hold are on its page (bot/Alerts.ts).
@@ -558,7 +558,7 @@ export const AlertsSection = Html.component({
       },
       Intro(
         h,
-        "Lasso judges every bot it runs every few seconds. A bot that should be running (not stopped by you, not held) but is gone, is a bare shell, or does not hear its channel for longer than Down after is alerted, and alerted again when it has been back for Up after.",
+        "Throne judges every bot it runs every few seconds. A bot that should be running (not stopped by you, not held) but is gone, is a bare shell, or does not hear its channel for longer than Down after is alerted, and alerted again when it has been back for Up after.",
       ),
       model.error !== null && ErrorLine(h, model.error),
       Switch(h, {
@@ -570,7 +570,7 @@ export const AlertsSection = Html.component({
       Switch(h, {
         on: s.push,
         label: "Push to your devices",
-        hint: "Built in: lasso's own notification to the devices you turned on under Devices. A bot that is down is also a card in the Inbox until it is back.",
+        hint: "Built in: throne's own notification to the devices you turned on under Devices. A bot that is down is also a card in the Inbox until it is back.",
         message: M.ToggledPush(),
       }),
       s.push &&
@@ -640,7 +640,7 @@ export const AlertsSection = Html.component({
                   .on("input", ({ value }) => M.EditedThreshold({ key: "link_base", value })),
                 Hint(
                   h,
-                  "Makes an alert's link to the bot absolute, e.g. https://lasso.example.com. Empty sends no link.",
+                  "Makes an alert's link to the bot absolute, e.g. https://throne.example.com. Empty sends no link.",
                 ),
               ),
             ),

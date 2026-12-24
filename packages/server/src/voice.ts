@@ -1,13 +1,13 @@
-// The tools a voice assistant on claude.ai uses with today's lasso, by the
+// The tools a voice assistant on claude.ai uses with today's throne, by the
 // same names: whoami, get_agent, list_hosts, list_repos, notify, the reply
 // inbox (get_replies, reply_message), a bot's chat (send_bot, read_bot_chat,
 // answer_bot) and Settings as two tools (get_settings, update_settings). Each
-// is a plain action over what lasso already has, so a tool and its route do
+// is a plain action over what throne already has, so a tool and its route do
 // the same thing. Descriptions are short and plain: they are read to choose
 // a tool while someone is talking.
 import { Schema } from "effect"
-import type { Fleet } from "@lasso/protocol"
-import { action, ActionError, type LassoAction, runAction } from "./actions.ts"
+import type { Fleet } from "@throne/protocol"
+import { action, ActionError, type ThroneAction, runAction } from "./actions.ts"
 import { agentEntry, findAgent, machineArg } from "./agents-find.ts"
 import type { Notice, PushKind } from "./push.ts"
 import { type ReplyInbox, replyWait } from "./replies.ts"
@@ -24,12 +24,12 @@ export interface VoiceDeps {
   /** Chat's People API as the admin, below `/api/chat`. */
   readonly chat: (request: Request, rest: string) => Promise<Response>
   /** Every other action, for the ones these stand in front of. */
-  readonly actions: () => ReadonlyArray<LassoAction>
+  readonly actions: () => ReadonlyArray<ThroneAction>
   /** This machine's name as list_hosts shows it. */
   readonly hostname: string
 }
 
-/** The settings sections, each read and changed by lasso's own action. */
+/** The settings sections, each read and changed by throne's own action. */
 export const settingsSections: Readonly<
   Record<string, { readonly get: string; readonly set?: string; readonly about: string }>
 > = {
@@ -57,10 +57,10 @@ export const settingsSections: Readonly<
   ui: { get: "get_ui_state", set: "update_ui_state", about: "the UI's kept state" },
 }
 
-export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
-  const byName = (name: string): LassoAction => {
+export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
+  const byName = (name: string): ThroneAction => {
     const found = deps.actions().find((one) => one.name === name)
-    if (!found) throw new ActionError(`lasso has no ${name}`, 500)
+    if (!found) throw new ActionError(`throne has no ${name}`, 500)
     return found
   }
   const run = async (name: string, args: Record<string, unknown> = {}) =>
@@ -76,7 +76,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
   /** A chat route as the admin; its JSON, or a refusal with chat's own words. */
   const chat = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
     const answer = await deps.chat(
-      new Request(`http://lasso.internal/api/chat/${path}`, {
+      new Request(`http://throne.internal/api/chat/${path}`, {
         method,
         ...(body === undefined
           ? {}
@@ -160,7 +160,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_agent",
       description:
-        "One agent's details and status: working, idle, done, or blocked on a question, and the development channels it was launched with (channels, mcp_config), and url, the link that opens its page: give a person that rather than building one (absent when lasso has no public hostname). Name it by address or a few words of its title. read_agent shows its screen.",
+        "One agent's details and status: working, idle, done, or blocked on a question, and the development channels it was launched with (channels, mcp_config), and url, the link that opens its page: give a person that rather than building one (absent when throne has no public hostname). Name it by address or a few words of its title. read_agent shows its screen.",
       method: "POST",
       path: "agents/get",
       input: S.Struct({
@@ -181,7 +181,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "whoami",
       description:
-        "For an agent asking about itself: pass your $HC_TERMINAL_ID as terminal, and on a machine other than lasso's, your machine (list_hosts) or `hostname`. Answers your own agent record, url (your page's link) included; archive_agent with its address and self: true archives you.",
+        "For an agent asking about itself: pass your $HC_TERMINAL_ID as terminal, and on a machine other than throne's, your machine (list_hosts) or `hostname`. Answers your own agent record, url (your page's link) included; archive_agent with its address and self: true archives you.",
       method: "POST",
       path: "agents/whoami",
       input: S.Struct({
@@ -218,7 +218,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
         if (!found) {
           return {
             found: false,
-            detail: `no terminal ${address} in lasso${on === null ? "; on another machine, pass machine too" : ""}`,
+            detail: `no terminal ${address} in throne${on === null ? "; on another machine, pass machine too" : ""}`,
           }
         }
         return {
@@ -231,7 +231,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_hosts",
       description:
-        "The machines lasso runs agents on: this one and the others herdr-core reaches, with whether each is connected. Pass a name as host (or machine) to the other tools.",
+        "The machines throne runs agents on: this one and the others herdr-core reaches, with whether each is connected. Pass a name as host (or machine) to the other tools.",
       method: "GET",
       path: "hosts",
       run: async () => {
@@ -277,7 +277,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
       path: "notify",
       input: S.Struct({
         message: S.String.annotate({ description: "One or two sentences, read on a lock screen." }),
-        title: optional(S.String.annotate({ description: "Its headline; default: lasso." })),
+        title: optional(S.String.annotate({ description: "Its headline; default: throne." })),
         terminal: optional(
           S.String.annotate({
             description:
@@ -293,7 +293,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
         const from = terminal
           ? deps.fleet().terminals.find((one) => one.address === terminal.trim())
           : undefined
-        const headline = (title ?? "").trim() || (from ? agentEntry(from).title : "lasso")
+        const headline = (title ?? "").trim() || (from ? agentEntry(from).title : "throne")
         const devices = await deps.push("agent_notify", {
           title: headline.slice(0, 120),
           body,
@@ -350,7 +350,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     action({
       name: "reply_message",
       description:
-        "Answer a message lasso typed into your terminal: its footer names the reply token. You may answer more than once.",
+        "Answer a message throne typed into your terminal: its footer names the reply token. You may answer more than once.",
       method: "POST",
       path: "replies/answer",
       input: S.Struct({
@@ -498,7 +498,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "get_settings",
-      description: `Read lasso's settings, a section or all of them: ${Object.entries(
+      description: `Read throne's settings, a section or all of them: ${Object.entries(
         settingsSections,
       )
         .map(([name, one]) => `${name} (${one.about})`)
@@ -526,7 +526,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "update_settings",
-      description: `Change one section of lasso's settings with that section's own validation: change holds only what changes, as get_settings shows it. Sections that change: ${Object.entries(
+      description: `Change one section of throne's settings with that section's own validation: change holds only what changes, as get_settings shows it. Sections that change: ${Object.entries(
         settingsSections,
       )
         .filter(([, one]) => one.set)

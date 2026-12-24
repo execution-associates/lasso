@@ -8,7 +8,7 @@ import { boundedBody } from "../src/gateway/protocol.ts"
 import { handoff } from "../src/gateway-handoff.ts"
 import { sandbox } from "../src/gateway/codemode.ts"
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { type GatewayInput, mcpHeaders } from "@lasso/protocol"
+import { type GatewayInput, mcpHeaders } from "@throne/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { BotToolTokens } from "../src/bot-tools.ts"
 import { gatewayActions, gatewayInstructions } from "../src/gateway/actions.ts"
@@ -123,10 +123,10 @@ test("aggregate namespaces tools and prompts and round trips opaque URIs and tem
     "draft_it",
   )
   expect((await rpc("resources/templates/list")).result.resourceTemplates[0].uriTemplate).toBe(
-    "lasso-gw://modern/file:///docs/{path}",
+    "throne-gw://modern/file:///docs/{path}",
   )
   const wrapped = (await rpc("resources/list")).result.resources[0].uri
-  expect(wrapped).toBe(`lasso-gw://modern/${fixtureUri}`)
+  expect(wrapped).toBe(`throne-gw://modern/${fixtureUri}`)
   expect((await rpc("resources/read", { uri: wrapped })).result.contents[0].uri).toBe(wrapped)
 })
 test("only modern requests reach discovery and dispatch", async () => {
@@ -271,20 +271,20 @@ test("listener roles and bot token precedence", async () => {
       ["admin@example.org"],
       (t) => (t === token ? named : undefined),
     )
-  const bot = { authorization: `Bearer ${token}`, "X-Lasso-Terminal": "t4" }
+  const bot = { authorization: `Bearer ${token}`, "X-Throne-Terminal": "t4" }
   expect(who("local")).toEqual(owner)
-  expect(who("access", { "X-Lasso-Client": "Duet" })).toEqual({
+  expect(who("access", { "X-Throne-Client": "Duet" })).toEqual({
     ...owner,
     access: true,
     email: "admin@example.org",
     client: "Duet",
   })
-  expect(who("local", { ...bot, "X-Lasso-Client": "Duet" })).toEqual({
+  expect(who("local", { ...bot, "X-Throne-Client": "Duet" })).toEqual({
     ...owner,
     principal: "bot:j",
     credential: await tokens.generation("j"),
   })
-  expect(who("local", { "X-Lasso-Terminal": "h/t7" })?.principal).toBe("agent:h/t7")
+  expect(who("local", { "X-Throne-Terminal": "h/t7" })?.principal).toBe("agent:h/t7")
   expect(who("local", bot)?.principal).toBe("bot:j")
   expect(who("bots", bot)?.principal).toBe("bot:j")
   expect(who("access", bot)).toBeUndefined()
@@ -293,7 +293,7 @@ test("listener roles and bot token precedence", async () => {
   expect(who("bots")).toBeUndefined()
   expect(who("local", { authorization: "Bearer lbt_bad" })).toBeUndefined()
 })
-test("gateway actions over /api and lasso's own MCP redact credentials, refuse non-admins and preserve unrelated tools", async () => {
+test("gateway actions over /api and throne's own MCP redact credentials, refuse non-admins and preserve unrelated tools", async () => {
   const { gateway, request, config } = await world(),
     actions = gatewayActions(gateway)
   const put = (caller: Caller, body: unknown) =>
@@ -353,7 +353,7 @@ test("gateway actions over /api and lasso's own MCP redact credentials, refuse n
     "private-",
   )
 })
-test("the admin reaches an upstream's tools, resources and prompts through lasso's own actions", async () => {
+test("the admin reaches an upstream's tools, resources and prompts through throne's own actions", async () => {
   const { gateway, save, request, fake } = await world()
   await save("docs")
   await save("off", { enabled: false })
@@ -389,10 +389,10 @@ test("the admin reaches an upstream's tools, resources and prompts through lasso
       return body.result.instructions as string
     })
   const instructions = await discover(owner)
-  expect(instructions).toContain("\n- keyed (demo) [needs its credential in lasso's Settings]")
+  expect(instructions).toContain("\n- keyed (demo) [needs its credential in throne's Settings]")
   // An agent on the local /mcp is told none of them.
   expect(await discover({ ...owner, principal: "agent:t7" })).not.toContain("docs")
-  expect(instructions).toStartWith("Lasso runs coding agents")
+  expect(instructions).toStartWith("Throne runs coding agents")
   expect(instructions).toContain("call_gateway_tool")
   expect(instructions).toContain("\n- docs (demo)")
   expect(instructions).not.toContain("- off")
@@ -524,7 +524,7 @@ for (const manual of [false, true])
     expect(ended.message).toContain("invalid_grant")
     expect(ended.secretSet).toBe(true)
     expect(JSON.parse((await readSecret(db, key))!).ended).toBe(ended.message)
-    // An ended sign-in is not refreshed again, even by a new lasso on the same database.
+    // An ended sign-in is not refreshed again, even by a new throne on the same database.
     registry.invalidate(s.id)
     clock += 60000
     await gateway.callTool({ user }, s.id, tool.name, {}).catch(() => {})
@@ -577,16 +577,18 @@ test("header references resolve at use and server deletion clears grants and cre
   const { save, gateway, registry, db } = await world()
   const s = await save("headers", {
     auth: "headers",
-    headers: { "X-Key": "env:LASSO_TEST_GATEWAY_ROTATION" },
+    headers: { "X-Key": "env:THRONE_TEST_GATEWAY_ROTATION" },
   })
   await registry.set({ principal: "agents", kind: "server", target: s.id, tools: null })
   try {
-    process.env.LASSO_TEST_GATEWAY_ROTATION = "private-old"
+    process.env.THRONE_TEST_GATEWAY_ROTATION = "private-old"
     expect((await gateway.refresh(s, owner.user)).status).toBe("needs_auth")
-    process.env.LASSO_TEST_GATEWAY_ROTATION = "private-typed"
+    process.env.THRONE_TEST_GATEWAY_ROTATION = "private-typed"
     expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
-    expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain("LASSO_TEST_GATEWAY_ROTATION")
-    process.env.LASSO_TEST_GATEWAY_ROTATION = "private-replaced"
+    expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain(
+      "THRONE_TEST_GATEWAY_ROTATION",
+    )
+    process.env.THRONE_TEST_GATEWAY_ROTATION = "private-replaced"
     expect(await gateway.callTool(owner, s.id, "look_up", {})).toEqual(output)
     const changed = await save("headers", { auth: "headers" })
     expect((await gateway.refresh(changed, owner.user)).status).toBe("needs_auth")
@@ -594,7 +596,7 @@ test("header references resolve at use and server deletion clears grants and cre
     expect(registry.grants()).toEqual([])
     expect(await db.all("SELECT name FROM secrets WHERE name LIKE 'gateway:%'")).toEqual([])
   } finally {
-    delete process.env.LASSO_TEST_GATEWAY_ROTATION
+    delete process.env.THRONE_TEST_GATEWAY_ROTATION
   }
 })
 
@@ -655,13 +657,13 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
     error_description: "The user denied the request",
   })
   expect(denied.text).toContain("did not approve the connection (access_denied: The user denied")
-  // A change to the server in Lasso cancels a sign-in that began before it.
+  // A change to the server in Throne cancels a sign-in that began before it.
   const before = await begin()
   await save("oauth", { auth: "oauth", mode: "shared", scopes: ["read"] })
   expect((await page(gateway, { state: before, code: "good" })).text).toContain(
     "unknown, was already used, or was cancelled",
   )
-  // Approved an hour later, by a lasso that restarted in between.
+  // Approved an hour later, by a throne that restarted in between.
   const state = await begin()
   const restarted = await Gateway.open(db, {
     allowLocalHttp: true,
@@ -1442,7 +1444,7 @@ test("updated listener origins also block existing upstreams", async () => {
     fake.url,
   ]
   await expect(save("blocked", { url: "https://secondary.example/mcp" })).rejects.toThrow()
-  await expect(gateway.callTool(owner, s.id, "look_up", {})).rejects.toThrow("outside lasso")
+  await expect(gateway.callTool(owner, s.id, "look_up", {})).rejects.toThrow("outside throne")
   expect(fake.state.calls).toBe(0)
 })
 
@@ -1530,7 +1532,7 @@ test("CIMD is public only at its exact GET/HEAD path and takes priority over reg
   expect(response.headers.get("cache-control")).toContain("public")
   expect(await response.json()).toEqual({
     client_id: id,
-    client_name: "Lasso MCP gateway",
+    client_name: "Throne MCP gateway",
     redirect_uris: [base + "/gw/oauth/callback"],
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
@@ -1703,7 +1705,7 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
   await Bun.sleep(1100)
   const copy = await gateway.refresh(s, owner.user)
   expect(copy.status).toBe("needs_auth")
-  expect(copy.message).toContain("another lasso")
+  expect(copy.message).toContain("another throne")
   expect(fake.state.refreshes).toBe(0)
   expect(await readSecret(db, key)).toBe(JSON.stringify(stored))
   registry.options.home = "/state/signed-in"
@@ -1712,7 +1714,7 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
   expect(fake.state.refreshes).toBe(1)
 })
 
-test("a sign-in that names no lasso is never refreshed, not even by a forced refresh", async () => {
+test("a sign-in that names no throne is never refreshed, not even by a forced refresh", async () => {
   const { gateway, fake, save, db } = await world()
   fake.state.expire = true
   const s = await save("oauth", { auth: "oauth" })
@@ -1724,7 +1726,7 @@ test("a sign-in that names no lasso is never refreshed, not even by a forced ref
       new URLSearchParams({ state: query.get("state")!, code: "good" }),
     ),
   ).toBe(true)
-  // As stored before lasso kept its home, and as every copy of such a database holds it.
+  // As stored before throne kept its home, and as every copy of such a database holds it.
   const key = keyOf(s, owner.user)
   const { home: _, ...legacy } = JSON.parse((await readSecret(db, key))!)
   await writeSecret(db, key, JSON.stringify(legacy))

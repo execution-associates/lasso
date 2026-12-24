@@ -24,7 +24,7 @@ def main():
     def sized(src: Image.Image, n: int) -> Image.Image:
         return src.resize((n, n), Image.LANCZOS)
 
-    sized(icon, 1024).save(PUBLIC / "lasso-icon.png", optimize=True)
+    sized(icon, 1024).save(PUBLIC / "throne-icon.png", optimize=True)
     sized(icon, 192).save(PUBLIC / "favicon-192.png", optimize=True)
     sized(icon, 180).save(PUBLIC / "apple-touch-icon.png", optimize=True)
     sized(icon, 32).save(PUBLIC / "favicon-32.png", optimize=True)

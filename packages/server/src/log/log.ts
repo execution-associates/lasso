@@ -1,4 +1,4 @@
-// The log: everything that passes through lasso, kept and searchable. What is
+// The log: everything that passes through throne, kept and searchable. What is
 // pushed in (webhooks, MCP events, channels), the messages agents, bots, Duet
 // and the person send one another, and the calls agents make through the MCP
 // gateway. settings.ts says what is kept; clean.ts takes out what must not be.
@@ -6,7 +6,7 @@
 // `record` joins the caller's transaction, so what was accepted is in the log.
 // `later` is for what must never wait on the log or fail with it (a tool
 // call): a bounded queue in memory, whose overflow is counted and shown.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { createHash } from "node:crypto"
 import type { Caller } from "../gateway/registry.ts"
 import { timeOr } from "../push/match.ts"
@@ -43,7 +43,7 @@ export interface NewEntry {
   readonly namesOnly?: boolean
 }
 
-/** What the rest of lasso is handed to write to the log. Neither ever throws. */
+/** What the rest of throne is handed to write to the log. Neither ever throws. */
 export interface LogSink {
   later(entry: NewEntry, keep?: (settings: LogSettings) => Keep): void
 }
@@ -144,22 +144,22 @@ export class EventLog implements LogSink {
   }> = []
   private bytes = 0
   private writing: Promise<void> | undefined
-  /** Entries the queue had no room for, or the database refused, since this lasso started. */
+  /** Entries the queue had no room for, or the database refused, since this throne started. */
   dropped = 0
 
   constructor(
     private readonly db: Db,
-    /** The secrets lasso knows; undefined until they are first read. */
+    /** The secrets throne knows; undefined until they are first read. */
     private readonly masks: () => ReadonlyArray<Mask> | undefined = () => [],
     private readonly now: () => number = Date.now,
-    /** The bot whose terminal this is, null for an agent's, undefined when lasso cannot tell. */
+    /** The bot whose terminal this is, null for an agent's, undefined when throne cannot tell. */
     readonly botAt: (address: string) => string | null | undefined = () => null,
   ) {}
 
   /**
    * The caller as whoever it is: a bot's own terminal, or an agent working for
    * it, is the bot, which may do no more by asking from there. Undefined for a
-   * terminal lasso cannot place.
+   * terminal throne cannot place.
    */
   acting(caller: Caller): Caller | undefined {
     if (!caller.principal?.startsWith("agent:")) return caller
@@ -181,7 +181,7 @@ export class EventLog implements LogSink {
     return principal ?? (caller?.client === "Duet" ? "duet:Claude" : (caller?.email ?? "you"))
   }
 
-  /** The settings, read again when another lasso on this database may have changed them. */
+  /** The settings, read again when another throne on this database may have changed them. */
   async settings(fresh = false): Promise<LogSettings> {
     if (fresh || this.now() - this.readAt > 5000) {
       this.held = await readLogSettings(this.db)
@@ -216,13 +216,13 @@ export class EventLog implements LogSink {
     if (excludedBy(all.join("\n"), exclusions) !== undefined)
       return { why: "kept out by an exclusion" }
     const masks = this.masks()
-    if (masks === undefined) return { why: "lasso's secrets were not read yet" }
+    if (masks === undefined) return { why: "throne's secrets were not read yet" }
     const facts = given.facts === undefined ? { data: {} } : cleanData(given.facts, masks)
     if (facts === undefined) return { why: "its facts are too big to look through" }
     return { text: cleanText(given.text, masks).text, facts: facts.data }
   }
 
-  /** Text with lasso's secrets, codes and card numbers taken out; none of it while they are unknown. */
+  /** Text with throne's secrets, codes and card numbers taken out; none of it while they are unknown. */
   async masked(text: string): Promise<string> {
     const masks = this.masks()
     return masks === undefined ? "" : cleanText(text, masks).text
@@ -286,7 +286,7 @@ export class EventLog implements LogSink {
       text.text,
       data === undefined ? null : JSON.stringify(data.data),
       state,
-      excluded ?? (masks === undefined ? "lasso's secrets were not read yet" : null),
+      excluded ?? (masks === undefined ? "throne's secrets were not read yet" : null),
       text.cut || lost ? 1 : 0,
     )
     if (row) return row.id
@@ -336,7 +336,7 @@ export class EventLog implements LogSink {
     }
   }
 
-  /** What `later` holds, written: before a check of it, and as lasso stops. */
+  /** What `later` holds, written: before a check of it, and as throne stops. */
   async flush(): Promise<void> {
     while (this.writing) await this.writing
   }

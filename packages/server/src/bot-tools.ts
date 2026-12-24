@@ -1,15 +1,15 @@
 import { botCaller, botGeneration, gatewayContext } from "./gateway/http.ts"
-// Lasso's tools for a bot: the MCP server a bot's session reaches at
+// Throne's tools for a bot: the MCP server a bot's session reaches at
 // `/bot-mcp`, on this machine's listeners and the bots listener (which a bot
 // on another machine reaches through its ssh forward). A bot proves itself
-// with a token lasso gave it when it was connected, kept in its `.mcp.json`
-// like its chat token; lasso stores only the token's hash. What a bot may do
+// with a token throne gave it when it was connected, kept in its `.mcp.json`
+// like its chat token; throne stores only the token's hash. What a bot may do
 // is `botAccess`, one entry per action: a bot works with agents and reads
 // itself, and never touches settings, other bots or their secrets. An action missing from the table is refused, and a
 // test fails on it, so a new action is never a bot's by accident.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
-import { actionTools, inputSchema, type LassoAction, runAction } from "./actions.ts"
+import type { Db } from "@throne/chat-server/pg"
+import { actionTools, inputSchema, type ThroneAction, runAction } from "./actions.ts"
 import { serveMcp, type Tool } from "./mcp.ts"
 
 /**
@@ -124,7 +124,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   get_agent: "open",
   list_hosts: "open",
   list_repos: "open",
-  // Answering a message lasso typed into it: the token is the authority.
+  // Answering a message throne typed into it: the token is the authority.
   reply_message: "open",
   // The voice workflow's: every message's replies, the person's devices, settings, bots' chats.
   whoami: "admin",
@@ -160,7 +160,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   update_alert_channel: "admin",
   update_alert_settings: "admin",
   get_claude_updates: "admin",
-  // The person's calendar and lasso's own settings: not a bot's.
+  // The person's calendar and throne's own settings: not a bot's.
   get_calendar: "admin",
   set_calendar: "admin",
   get_next_meeting: "admin",
@@ -392,8 +392,8 @@ const withoutName = (schema: Record<string, unknown>): Record<string, unknown> =
   return { ...schema, properties, ...(required ? { required } : {}) }
 }
 
-/** The tools one bot gets: `botAccess` over lasso's actions. */
-export function botTools(actions: ReadonlyArray<LassoAction>, bot: string): ReadonlyArray<Tool> {
+/** The tools one bot gets: `botAccess` over throne's actions. */
+export function botTools(actions: ReadonlyArray<ThroneAction>, bot: string): ReadonlyArray<Tool> {
   const tools: Array<Tool> = []
   for (const one of actions) {
     const access = botAccess[one.name] ?? "admin"

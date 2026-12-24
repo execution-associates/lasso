@@ -35,7 +35,7 @@ import {
 } from "./client.ts"
 
 const From = Schema.Literals(["webhook", "event"])
-/** Who may push: "" is lasso's jobs alone; else outside services too, proving themselves so. */
+/** Who may push: "" is throne's jobs alone; else outside services too, proving themselves so. */
 const Outside = Schema.Literals(["", "bearer", "standard", "github"])
 const DraftCondition = Schema.Struct({
   field: Schema.String,
@@ -757,7 +757,7 @@ export const Webhooks = Html.component({
                   "auth",
                   "Who can push",
                   [
-                    ["", "Lasso's own jobs"],
+                    ["", "Throne's own jobs"],
                     ["bearer", "Outside services too, with a key"],
                     ["standard", "Outside services too, with a Standard Webhooks signature"],
                     ["github", "GitHub too, with its signature"],
@@ -974,7 +974,7 @@ export const Webhooks = Html.component({
             { label: "Comes from" },
             h.span
               .class("text-13 text-muted")
-              .children("The bot's own channel server, which hands lasso what it hears."),
+              .children("The bot's own channel server, which hands throne what it hears."),
           ),
         )
       return Form(

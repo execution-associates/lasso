@@ -12,13 +12,13 @@
 // file sees each the moment it is.
 //
 // The kinds: raised, revised, answered, dismissed, reopened, expired and
-// withdrawn. lasso's "dropped" is dismissed. An ask that lasso closes on its
+// withdrawn. throne's "dropped" is dismissed. An ask that throne closes on its
 // asker's behalf (the agent was closed or is gone, its dialog was answered in
 // its terminal, the person lost the bot, the bot's session moved past an
-// approval) is withdrawn or expired with `settled_by: "lasso"` and a `reason`.
+// approval) is withdrawn or expired with `settled_by: "throne"` and a `reason`.
 //
 // The folder is 0700 and each file 0600. Files older than 30 days are deleted.
-// The switch is LASSO_ASK_EVENT_LOG (Settings › Notifications › Advanced): off, changes are
+// The switch is THRONE_ASK_EVENT_LOG (Settings › Notifications › Advanced): off, changes are
 // dropped unwritten.
 //
 // Each change is also handed to `onChange` inside the same transaction, the
@@ -27,7 +27,8 @@
 import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, writeSync } from "node:fs"
 import { readFile, readdir, unlink } from "node:fs/promises"
 import { join } from "node:path"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
+import { FORMER_NAME } from "@throne/protocol"
 
 export type AskEventKind =
   | "raised"
@@ -38,8 +39,8 @@ export type AskEventKind =
   | "expired"
   | "withdrawn"
 
-/** Who settled an ask: the person, the asker itself, its deadline, or lasso on the asker's behalf. */
-export type SettledBy = "person" | "asker" | "expiry" | "lasso"
+/** Who settled an ask: the person, the asker itself, its deadline, or throne on the asker's behalf. */
+export type SettledBy = "person" | "asker" | "expiry" | "throne"
 
 export interface AskEventLine {
   readonly event_id: string
@@ -66,10 +67,10 @@ export interface AskEventLine {
 
 /**
  * Names who closes the asks the current transaction closes, when that is
- * lasso on the asker's behalf: `reason` says why. Call it inside `db.tx`.
+ * throne on the asker's behalf: `reason` says why. Call it inside `db.tx`.
  */
 export const askedBy = async (db: Db, reason: string): Promise<void> => {
-  await db.get("SELECT set_config('lasso.ask_by', ?, true) AS v", `lasso:${reason}`)
+  await db.get("SELECT set_config('lasso.ask_by', ?, true) AS v", `throne:${reason}`)
 }
 
 interface EventRow {
@@ -126,8 +127,9 @@ export function eventLineOf(row: EventRow): AskEventLine {
   const deadline = agent ? isoMs(a.deadline_ms) : isoMs(a.deadline_at)
   const by = row.settled_by?.split(":") ?? []
   const settled: SettledBy | undefined =
-    by[0] === "lasso" && (row.kind === "withdrawn" || row.kind === "expired")
-      ? "lasso"
+    (by[0] === "throne" || by[0] === FORMER_NAME) &&
+    (row.kind === "withdrawn" || row.kind === "expired")
+      ? "throne"
       : row.kind === "answered" || row.kind === "dismissed" || row.kind === "reopened"
         ? "person"
         : row.kind === "expired"
@@ -159,14 +161,14 @@ export function eventLineOf(row: EventRow): AskEventLine {
     ...(deadline ? { deadline } : {}),
     ...(answer ? { answer } : {}),
     ...(settled ? { settled_by: settled } : {}),
-    ...(settled === "lasso" && by[1] ? { reason: by[1] } : {}),
+    ...(settled === "throne" && by[1] ? { reason: by[1] } : {}),
   }
 }
 
 export interface AskEventLogOptions {
   /** The folder the day files go in: `<state dir>/ask-events`. */
   readonly dir: string
-  /** Whether the log is on (LASSO_ASK_EVENT_LOG), read at every drain. */
+  /** Whether the log is on (THRONE_ASK_EVENT_LOG), read at every drain. */
   readonly enabled?: () => boolean
   /** Whether this process is the one that writes (the runner lease's holder). */
   readonly active?: () => boolean

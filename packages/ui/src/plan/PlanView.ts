@@ -16,7 +16,7 @@ import {
   type RhythmView,
   TaskStatus,
   type TaskView,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { Router } from "@effect/ui"
 import { Availability } from "../domain/world.ts"
@@ -166,7 +166,7 @@ const UpdateDraft = Schema.Struct({
   problem: Schema.NullOr(Schema.String),
 })
 
-/** A rhythm being written: a new one (id null) or one being edited, until lasso takes it. */
+/** A rhythm being written: a new one (id null) or one being edited, until throne takes it. */
 const RhythmDraft = Schema.Struct({
   id: Schema.NullOr(Schema.String),
   name: Schema.String,
@@ -283,7 +283,7 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
   OpenedCapture: {},
   /** A write the page made itself (an update): its words, and the Plan to load again. */
   Wrote: { said: Schema.String },
-  /** A write the page made itself that lasso refused. */
+  /** A write the page made itself that throne refused. */
   Failed: { reason: Schema.String },
   /** A rhythm's open circle or a cell of its strip: that day's hit logged, or taken back. */
   LoggedRhythm: { id: Schema.String, undo: Schema.Boolean, day: Schema.optionalKey(Schema.String) },
@@ -291,7 +291,7 @@ export const PlanViewEvents = UiSchema.TaggedEnum({
   OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   /** The Edit… the App asked for is open: it can let the request go. */
   StartedEditRhythm: {},
-  /** A task's ring, pressed: the App draws it done and tells lasso a moment later. */
+  /** A task's ring, pressed: the App draws it done and tells throne a moment later. */
   CompletedTask: { id: Schema.String },
   /** The tasks picked on the page now. */
   PickedTasks: { ids: Schema.Array(Schema.String), anchor: Schema.NullOr(Schema.String) },
@@ -423,7 +423,7 @@ const ChangeArea = Command.make(
     }),
 )
 
-/** A rhythm, added or changed: lasso's words, or why it refused. */
+/** A rhythm, added or changed: throne's words, or why it refused. */
 const SaveRhythm = Command.make(
   "plan/SaveRhythm",
   {
@@ -521,16 +521,16 @@ export const taskOrder = (props: Props, model: PlanViewModel): ReadonlyArray<str
 const layoutKey = (at: PlanAt) =>
   at.kind === "plan"
     ? at.lens === "tasks"
-      ? "lasso.plan.layout.tasks"
+      ? "throne.plan.layout.tasks"
       : null
-    : `lasso.plan.layout.${at.kind}:${at.id}`
+    : `throne.plan.layout.${at.kind}:${at.id}`
 
 /** The layout a page opens in until one is chosen there: the Tasks lens a board, the rest a list. */
 const defaultLayout = (at: PlanAt): typeof Layout.Type =>
   at.kind === "plan" && at.lens === "tasks" ? "board" : "list"
 
-const groupByKey = "lasso.plan.tasks.group"
-const foldedKey = "lasso.plan.tasks.folded"
+const groupByKey = "throne.plan.tasks.group"
+const foldedKey = "throne.plan.tasks.folded"
 
 const isGroupBy = (value: string | null): value is TasksGroupBy =>
   tasksGroupBys.some((one) => one === value)
@@ -1287,7 +1287,7 @@ export const PlanView = Html.component({
         props.state === "absent"
           ? h.p
               .class("plan-absent py-8 text-14 text-muted")
-              .children("This lasso has no Plan yet. It comes with the server's next version.")
+              .children("This throne has no Plan yet. It comes with the server's next version.")
           : Loading(h, "Loading Plan…"),
       )
     const at = props.at
@@ -2396,7 +2396,7 @@ const YoursPanel = (h: H) =>
     h.p.class("text-12 text-muted").children("worked by you, by Duet, or by an agent you start"),
   ])
 
-/** Every bot name lasso knows of: the fleet's, and every lead named in the Plan. */
+/** Every bot name throne knows of: the fleet's, and every lead named in the Plan. */
 const botNames = (ctx: Ctx): ReadonlyArray<string> =>
   [
     ...new Set([
@@ -3374,7 +3374,7 @@ const UpdatesList = (ctx: Ctx, project: ProjectView) => {
     )
 }
 
-const dragType = "application/x-lasso-task"
+const dragType = "application/x-throne-task"
 
 /** The four statuses as columns; Done and Cancelled a count that opens in place. Blocked is a line on a card. */
 /** A task as a board's card: its title, its day and how it stands; dragged to move it. */

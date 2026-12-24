@@ -2,10 +2,10 @@
 // itself in the background (a new ~/.local/share/claude/versions/<X.Y.Z> and
 // the `claude` link moved onto it, every few days), but a running session keeps the version it started with until it
 // restarts, and a bot runs for weeks. With this setting on, once a day at a
-// time of day the person picks, in a zone they pick, lasso restarts each
+// time of day the person picks, in a zone they pick, throne restarts each
 // claude bot whose host has a strictly newer Claude Code installed than the
 // one it runs, through the bots' own restart (the same session, the alerts'
-// restart grace). Auto-update keeps the install current, so lasso never runs
+// restart grace). Auto-update keeps the install current, so throne never runs
 // `claude update` itself: it compares what runs with what is installed, and
 // shows the newest released only for the eye.
 //
@@ -21,8 +21,8 @@
 // A bot busy at the chosen time is tried again every minute for three hours
 // (`windowMs`); one still busy then waits for the next day. One bot restarts
 // per minute, so a fleet behind the same version does not all go down at once.
-import type { Db } from "@lasso/chat-server/pg"
-import { idleStates, type Bot } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import { idleStates, type Bot } from "@throne/protocol"
 
 export const settingsKey = "claude_updates"
 export const defaultTime = "04:00"

@@ -1,10 +1,10 @@
 {
-  "name": "lasso",
+  "name": "throne",
   "version": "0.6.1",
-  "description": "Claude Code's questions and permission prompts in lasso's Inbox, from any machine, and a lasso agent's own tools. Needs nothing set: it finds lasso on its machine, else the lasso connector.",
+  "description": "Claude Code's questions and permission prompts in throne's Inbox, from any machine, and a throne agent's own tools. Needs nothing set: it finds throne on its machine, else the throne connector.",
   "author": {
     "name": "Execution Associates"
   },
   "license": "MIT",
-  "homepage": "https://github.com/execution-associates/lasso"
+  "homepage": "https://github.com/execution-associates/throne"
 }

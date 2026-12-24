@@ -11,7 +11,7 @@ export const LoadJobRuns = Command.make("jobs/LoadJobRuns", {}, () =>
       listRuns({ live: true }),
       listRuns({ status: "failed", since: Date.now() - 86400_000, limit: 100 }),
     ])
-    // A lasso without jobs (an older one) answers 404: the rail stays as it was.
+    // A throne without jobs (an older one) answers 404: the rail stays as it was.
     return live.ok
       ? AppMessage.LoadedJobRuns({
           live: live.value.runs,

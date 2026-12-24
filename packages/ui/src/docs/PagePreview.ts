@@ -4,7 +4,7 @@
 //
 // A preview only shows: its frame runs the page's script and nothing more (no
 // dialogs, downloads or popups, which would fire as the Library opens). A file
-// is served from lasso's origin, so its frame keeps no origin of its own, and is
+// is served from throne's origin, so its frame keeps no origin of its own, and is
 // reached through the token its HEAD answer names. An address
 // loads from where it is, in its own origin. It is let reach a private network
 // only where this browser already allows it, so the Library never brings up
@@ -25,7 +25,7 @@ const own = (url: string): boolean => {
   }
 }
 
-/** Whether this browser already lets lasso's page reach the local network (Local Network Access). */
+/** Whether this browser already lets throne's page reach the local network (Local Network Access). */
 const localNetworkGranted = async (): Promise<boolean> => {
   for (const name of ["local-network", "local-network-access"]) {
     try {
@@ -76,7 +76,7 @@ export const PagePreview = Mount.makeStream(
           }
           const load = () => {
             if (address) {
-              // Lasso's own origin is never framed with its own origin kept.
+              // Throne's own origin is never framed with its own origin kept.
               if (own(src)) return
               void localNetworkGranted().then((granted) => {
                 if (!node.isConnected) return

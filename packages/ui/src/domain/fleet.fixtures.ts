@@ -35,10 +35,10 @@ export const done = (address: string, statusMs: number, fields: Partial<Terminal
 export const working = (address: string): Terminal =>
   terminal(address, { status: { state: "working", kind: null, msg: null }, statusMs: 1 })
 
-/** A terminal lasso started. */
-export const lassos = { "lasso.kind": "agent" }
+/** A terminal throne started. */
+export const thrones = { "throne.kind": "agent" }
 
-/** A bot's terminal: `from`, or a quiet one, labelled as lasso labels a bot's. */
+/** A bot's terminal: `from`, or a quiet one, labelled as throne labels a bot's. */
 export const bot = (
   name: string,
   address: string,
@@ -47,5 +47,5 @@ export const bot = (
   ...from,
   address,
   name,
-  labels: { "lasso.kind": "bot", "lasso.bot": name },
+  labels: { "throne.kind": "bot", "throne.bot": name },
 })

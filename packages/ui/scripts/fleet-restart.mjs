@@ -12,7 +12,7 @@ test("a backend restart closes the proxied event stream so EventSource can recon
   })
   backend.listen(0, "127.0.0.1")
   await once(backend, "listening")
-  process.env.LASSO_BACKEND = `http://127.0.0.1:${backend.address().port}`
+  process.env.THRONE_BACKEND = `http://127.0.0.1:${backend.address().port}`
   const vite = await createServer({
     server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },

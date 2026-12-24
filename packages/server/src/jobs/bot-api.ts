@@ -8,9 +8,9 @@ import {
   PreviewRequest,
   type Store as ChatStore,
   UpdateJobRequest,
-} from "@lasso/chat-server"
+} from "@throne/chat-server"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "../actions.ts"
+import { action, ActionError, type ThroneAction } from "../actions.ts"
 
 const S = Schema
 
@@ -27,7 +27,7 @@ const answered =
 
 export function botJobActions(deps: {
   readonly chat: () => ChatStore
-}): ReadonlyArray<LassoAction> {
+}): ReadonlyArray<ThroneAction> {
   const jobs = () => deps.chat().jobs
   const botId = async (bot: string) => (await deps.chat().botByName(bot)).id
   const Bot = S.String.annotate({ description: "The bot's name." })
@@ -36,7 +36,7 @@ export function botJobActions(deps: {
     action({
       name: "list_bot_jobs",
       description:
-        "A bot's jobs: prompts it is handed on a schedule (cron in a zone, or once at once_at), and watches (a command run in its folder, whose output it is handed when there is any). Each is a job of lasso's Jobs whose runs are its firings.",
+        "A bot's jobs: prompts it is handed on a schedule (cron in a zone, or once at once_at), and watches (a command run in its folder, whose output it is handed when there is any). Each is a job of throne's Jobs whose runs are its firings.",
       method: "GET",
       path: "bot-jobs/:bot",
       input: S.Struct({ bot: Bot }),
@@ -45,7 +45,7 @@ export function botJobActions(deps: {
     action({
       name: "create_bot_job",
       description:
-        "Make a bot's job: a prompt (message) on a cron read in time_zone, or once at once_at; with a command, a watch. Its runs are a job of lasso's Jobs, named <bot>.<name>.",
+        "Make a bot's job: a prompt (message) on a cron read in time_zone, or once at once_at; with a command, a watch. Its runs are a job of throne's Jobs, named <bot>.<name>.",
       method: "POST",
       path: "bot-jobs/:bot",
       input: S.Struct({ bot: Bot, ...CreateJobRequest.fields }),

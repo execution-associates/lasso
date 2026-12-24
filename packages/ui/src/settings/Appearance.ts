@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import { themeJsonSchema } from "@lasso/protocol"
+import { themeJsonSchema } from "@throne/protocol"
 import { themeVars, type ThemeDef } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
@@ -57,7 +57,7 @@ const Preview = (h: Html.H<AppMessage>, model: AppModel, theme: ThemeDef) => {
         .children(
           h.span
             .class("preview-word font-display text-11 font-extrabold tracking-label text-strong")
-            .children("LASSO"),
+            .children("THRONE"),
           bar(h, "preview-row preview-row-on", "bg-ink", "80%", "5px"),
           bar(h, "preview-row", "bg-input", "80%", "5px"),
           bar(h, "preview-row preview-row-asks", "bg-accent", "60%", "5px"),
@@ -164,7 +164,7 @@ export const Themes = (h: Html.H<AppMessage>, model: AppModel) => {
         ],
         description:
           model.appearanceStored === "present"
-            ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Lasso's two are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
+            ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Throne's two are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
             : "Not saved yet: the server cannot store the appearance, so it lasts until this page reloads.",
       },
       Form(h, pick("light"), pick("dark")),
@@ -271,7 +271,7 @@ export const Themes = (h: Html.H<AppMessage>, model: AppModel) => {
       h.div.class("theme-schema flex max-w-dialog flex-col gap-2").children(
         h.div.class("flex flex-wrap items-center gap-2").children(
           Button(h, { label: "Copy theme schema", hook: "copy-theme-schema" })
-            .attr("title", "The JSON Schema a lasso theme meets, to hand an agent")
+            .attr("title", "The JSON Schema a throne theme meets, to hand an agent")
             .on("click", AppMessage.CopiedTheme({ what: "schema", id: null })),
           h.span
             .class("text-12 text-muted")
@@ -400,14 +400,14 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string 
         hook: "claude-theme-row",
         hint:
           a.claude === "launch"
-            ? "Each session takes the scheme on screen as it starts: agents lasso starts, and claude typed in a terminal lasso opened. Your own Claude Code theme stays as it is everywhere else."
-            : "Every Claude Code session on this machine repaints when the scheme changes, however it was started. Lasso sets your Claude Code theme to its own (~/.claude/themes/lasso.json); Set at launch puts yours back.",
+            ? "Each session takes the scheme on screen as it starts: agents throne starts, and claude typed in a terminal throne opened. Your own Claude Code theme stays as it is everywhere else."
+            : "Every Claude Code session on this machine repaints when the scheme changes, however it was started. Throne sets your Claude Code theme to its own (~/.claude/themes/throne.json); Set at launch puts yours back.",
       },
       Segmented(h, {
         label: "Claude Code's theme",
         items: [
           {
-            label: "Follow lasso",
+            label: "Follow throne",
             on: a.claude !== "launch",
             message: AppMessage.PickedClaudeTheme({ choice: "follow" }),
           },

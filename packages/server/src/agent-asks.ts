@@ -1,22 +1,22 @@
 // Agent asks: a question any agent puts to the person, in the same Inbox and
 // on the same cards as a bot's ask. A bot's ask is chat's (filed in its
-// conversation with the person); an agent has none, so its asks are lasso's
-// own, kept here, in lasso's database.
+// conversation with the person); an agent has none, so its asks are throne's
+// own, kept here, in throne's database.
 //
-// The asker is the terminal the call came from, never an argument: the lasso
+// The asker is the terminal the call came from, never an argument: the throne
 // mod sends its session's own `$HC_TERMINAL_ID` (and its session id) with
-// every call, and lasso's `/mcp` names its caller itself. The card links back
+// every call, and throne's `/mcp` names its caller itself. The card links back
 // to that agent.
 //
-// Lasso records, per ask, whether its settlement (answered, dismissed, expired)
+// Throne records, per ask, whether its settlement (answered, dismissed, expired)
 // has been handed to the agent that asked: `delivered_ms` and how
 // (`delivered_via`). Three things hand it over, and whichever is first counts:
-// - push: lasso types one line into the asking session's terminal
+// - push: throne types one line into the asking session's terminal
 //   (ask-delivery.ts), for an ask a Claude Code or omp session filed itself;
 // - pull: `GET /api/agent-asks/wait?terminal=&undelivered=1` answers one
 //   line per ask of that agent settled and not yet delivered, and
 //   `GET /api/agent-asks/<id>/wait` one line once that ask is settled.
-//   `lasso ask wait` (`lasso-ask-wait`, ask-cli.ts) wraps both and acknowledges each
+//   `throne ask wait` (`throne-ask-wait`, ask-cli.ts) wraps both and acknowledges each
 //   line it printed (`POST /api/agent-asks/<id>/ack`);
 // - read: the agent reads its settled ask itself (`get_ask`, `list_my_asks`).
 // A line handed to a pull that says it will acknowledge is held for it a short
@@ -27,8 +27,8 @@
 // A dismissal can be undone for a while (the same window as a bot's ask): the
 // agent reads its ask as open until the window has run out, then dismissed.
 import { randomBytes } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
-import { askUrlOf, type Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import { askUrlOf, formerName, type Terminal } from "@throne/protocol"
 import { askedBy } from "./ask-event-log.ts"
 import { pageOf } from "./push.ts"
 
@@ -70,7 +70,7 @@ export interface NewAsk {
    * dialog Claude Code shows: AskUserQuestion, a permission prompt).
    */
   readonly source?: "tool" | "hook" | undefined
-  /** On a hook's ask: the person answers in the terminal; lasso only shows it. */
+  /** On a hook's ask: the person answers in the terminal; throne only shows it. */
   readonly terminal_only?: boolean | undefined
   /** One question of a dialog of several: the Inbox shows them as one card, answered at once. */
   readonly group?: AskGroup | undefined
@@ -121,10 +121,10 @@ interface Row {
   group_size: number | null
 }
 
-/** How a settlement reached its agent. `self`: the agent's own withdrawal. `before`: settled before lasso kept this. */
+/** How a settlement reached its agent. `self`: the agent's own withdrawal. `before`: settled before throne kept this. */
 export type DeliveredVia = "push" | "pull" | "read" | "self" | "before"
 
-/** A settled ask lasso may type into its asker's terminal. */
+/** A settled ask throne may type into its asker's terminal. */
 export interface PushableAsk {
   readonly ask_id: string
   /** The terminal it was filed from, which a resumed session has left. */
@@ -322,7 +322,7 @@ export class AgentAsks {
     const bot = row.page?.startsWith("/agent/")
       ? this.options
           .terminals?.()
-          .find((one) => one.address === row.terminal && one.labels["lasso.bot"] === row.title)
+          .find((one) => one.address === row.terminal && one.labels["throne.bot"] === row.title)
       : undefined
     const page = bot ? pageOf(bot) : row.page
     return {
@@ -516,7 +516,7 @@ export class AgentAsks {
     return done.changes > 0
   }
 
-  /** The session an ask was filed by, when lasso knows it. */
+  /** The session an ask was filed by, when throne knows it. */
   async sessionOf(id: string): Promise<string | undefined> {
     return (await this.row(id))?.session ?? undefined
   }
@@ -554,7 +554,7 @@ export class AgentAsks {
   }
 
   /**
-   * The settled asks lasso may type into a terminal now: filed with ask_user
+   * The settled asks throne may type into a terminal now: filed with ask_user
    * (never a hook's mirror of a dialog, never one answered in the terminal) by
    * a session it can follow, undelivered, held by nobody, settled within
    * `maxAgeMs`. Oldest settlement first.
@@ -724,7 +724,7 @@ export class AgentAsks {
 
   /**
    * The agent takes its ask back: it no longer needs the answer. `reason`:
-   * lasso takes it back on the agent's behalf, and why (ask-event-log.ts).
+   * throne takes it back on the agent's behalf, and why (ask-event-log.ts).
    */
   async withdraw(asker: Asker, id: string, reason?: string): Promise<AgentAskStatus> {
     await this.sweep()
@@ -776,7 +776,7 @@ export class AgentAsks {
   }
 
   /**
-   * The asks lasso filed itself under a dedupe key with this prefix (a hook's,
+   * The asks throne filed itself under a dedupe key with this prefix (a hook's,
    * never an agent's ask_user) that are open, or were settled within
    * `withinMs`: what permission-asks.ts has filed, so a dialog it filed for is
    * never filed for again however its ask was settled. `answer` is the
@@ -791,7 +791,7 @@ export class AgentAsks {
       terminal: string
       key: string
       state: State
-      /** Lasso acted on its answer (permission-asks.ts pressed it). */
+      /** Throne acted on its answer (permission-asks.ts pressed it). */
       delivered: boolean
       answer?: { choice?: string; label?: string }
     }>
@@ -1074,7 +1074,7 @@ export class AgentAsks {
   }
 
   /**
-   * Waits up to `ms` for the ask to be settled for its agent. Another lasso
+   * Waits up to `ms` for the ask to be settled for its agent. Another throne
    * on the same database settles asks too, so the row is read again every
    * second whatever this one hears.
    */
@@ -1157,7 +1157,7 @@ export class AgentAsks {
 
   /**
    * The agent's asks that are settled and not yet delivered, waiting up
-   * to `ms` for the first. No cursor: lasso holds what was handed over, so a caller that starts again misses nothing.
+   * to `ms` for the first. No cursor: throne holds what was handed over, so a caller that starts again misses nothing.
    * Each ask returned is held for the caller until it acknowledges it
    * (`delivered`), and handed out again when it does not. The agent is its
    * terminal, and its session when the caller knows it (a resumed one's asks
@@ -1217,7 +1217,7 @@ export class AgentAsks {
 
 /**
  * One settled ask as one line: `<ask_id> <state> <choice> <text>`. It is what
- * `lasso-ask-wait` prints and what lasso types into the asker's terminal, so
+ * `throne-ask-wait` prints and what throne types into the asker's terminal, so
  * an agent that meets both knows them for the same answer by the ask's id.
  * Control characters go: the text is the person's, and it is typed.
  */
@@ -1232,13 +1232,15 @@ export const lineOf = (one: AgentAskStatus): string => {
     : `${one.ask_id} ${one.state}`
 }
 
-/** What marks a line lasso typed into a terminal as the Inbox's. */
-export const PUSH_PREFIX = "[lasso inbox]"
+/** What marks a line throne typed into a terminal as the Inbox's. */
+export const PUSH_PREFIX = "[throne inbox]"
 
 /**
- * The line lasso types into the asking session's terminal: its fixed mark,
- * then the line `lasso-ask-wait` prints. It carries the ask's id, its state,
+ * The line throne types into the asking session's terminal: its fixed mark,
+ * then the line `throne-ask-wait` prints. It carries the ask's id, its state,
  * and for an answer the option picked (its id and label) or the person's own
- * words: never the question or the `why`.
+ * words: never the question or the `why`. A session from before throne had its
+ * name watches for the mark by the `former` one.
  */
-export const pushLine = (one: AgentAskStatus): string => `${PUSH_PREFIX} ${lineOf(one)}`
+export const pushLine = (one: AgentAskStatus, former = false): string =>
+  `${former ? formerName(PUSH_PREFIX) : PUSH_PREFIX} ${lineOf(one)}`

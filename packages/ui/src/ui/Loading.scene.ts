@@ -27,7 +27,7 @@ const Shown = Html.component({
         return Skeleton(h, { label: "Loading the jobs…", rows: 4 })
       case "failed":
         return h.div.children(
-          Failed(h, "lasso did not answer", ShownMessage.Retried()),
+          Failed(h, "throne did not answer", ShownMessage.Retried()),
           h.span.children(`retried ${model.retried}`),
         )
       case "pending":
@@ -65,7 +65,7 @@ describe("Loading", () => {
   it.effect("a failure says why and asks again on Retry", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(Shown, { kind: "failed" })
-      s.expect(HtmlLocator.role("alert")).toHaveText(/lasso did not answer/)
+      s.expect(HtmlLocator.role("alert")).toHaveText(/throne did not answer/)
       s.click(HtmlLocator.role("button", { name: "Retry" }))
       s.expect(Locator.text("retried 1")).toExist()
     }),

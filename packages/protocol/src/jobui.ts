@@ -1,5 +1,5 @@
 // A job's own UI, its UI tab: either a json-render spec
-// (https://github.com/vercel-labs/json-render) drawn with lasso's components
+// (https://github.com/vercel-labs/json-render) drawn with throne's components
 // from the catalog below, or an HTML document drawn in a sandboxed frame like
 // a page. The server checks one as a job is saved (checkJobUi) and the tools'
 // descriptions carry the catalog (jobUiHelp); the UI draws it (JobUi.ts).
@@ -57,7 +57,7 @@ export const jobUiComponents = {
   },
   Json: { props: "value, label: any JSON, pretty-printed" },
   Image: { props: "src (https or data:), alt" },
-  Link: { props: "label, href (https, or a lasso path such as /jobs)" },
+  Link: { props: "label, href (https, or a throne path such as /jobs)" },
   Runs: { props: 'runs (default { "$state": "/runs" }), limit' },
   Button: {
     props: 'label, variant ("primary" | "secondary" | "quiet" | "danger"), disabled',
@@ -79,13 +79,13 @@ export const jobUiComponents = {
 
 export type JobUiComponent = keyof typeof jobUiComponents
 
-/** What an element's `on` can do, by name: json-render's state actions and lasso's own. */
+/** What an element's `on` can do, by name: json-render's state actions and throne's own. */
 export const jobUiActions = {
   run: 'run this job now; params.input is the run\'s input (any JSON, e.g. { "$state": "/form" }; its settings\' input when left out). /started is the run it started',
   refresh: "read the job and its runs again now (they are read every 3 seconds anyway)",
   send_event:
     "send_run_event: params.topic, params.value, params.run (the newest run waiting when left out), waking a waitFor(topic)",
-  open: "params.href: a lasso path (/runs/<id>) or an https address, opened",
+  open: "params.href: a throne path (/runs/<id>) or an https address, opened",
   setState: "params.statePath, params.value",
   pushState:
     "params.statePath (an array), params.value, params.clearStatePath (set to empty after)",
@@ -94,7 +94,7 @@ export const jobUiActions = {
 
 export type JobUiAction = keyof typeof jobUiActions
 
-/** What lasso keeps in a spec's state, read again every 3 seconds; the rest is the spec's own. */
+/** What throne keeps in a spec's state, read again every 3 seconds; the rest is the spec's own. */
 export const jobUiState = {
   "/job": "{name, description, enabled, revision}",
   "/runs":
@@ -105,7 +105,7 @@ export const jobUiState = {
   "/error": "why the last action failed, or null",
 } as const
 
-/** The paths lasso writes, which a spec's own state never sets. */
+/** The paths throne writes, which a spec's own state never sets. */
 export const jobUiOwnPaths = Object.keys(jobUiState).map((path) => path.slice(1))
 
 /** What a UI may weigh, its spec as JSON or its document. */
@@ -138,7 +138,7 @@ export function checkJobUi(ui: unknown): string | null {
     if (!isRecord(spec.state)) return "spec.state is an object"
     const own = jobUiOwnPaths.find((path) => Object.hasOwn(spec.state as object, path))
     if (own)
-      return `spec.state.${own} is lasso's (${jobUiState[`/${own}` as keyof typeof jobUiState]})`
+      return `spec.state.${own} is throne's (${jobUiState[`/${own}` as keyof typeof jobUiState]})`
   }
   for (const [key, element] of Object.entries(elements)) {
     if (!isRecord(element)) return `${key} is no element`
@@ -174,7 +174,7 @@ export function checkJobUi(ui: unknown): string | null {
 
 /** The catalog, as create_job's and update_job's descriptions give it. */
 export const jobUiHelp =
-  "ui: the job's own UI tab. Either {spec}: a json-render spec (json-render.dev) drawn with lasso's components, " +
+  "ui: the job's own UI tab. Either {spec}: a json-render spec (json-render.dev) drawn with throne's components, " +
   '{root: "main", elements: {main: {type: "Stack", props: {}, children: ["title", "go"]}, title: {type: "Heading", props: {text: "Deploy"}}, go: {type: "Button", props: {label: "Run"}, on: {press: {action: "run", params: {input: {"$state": "/form"}}}}}}, state: {form: {}}}; ' +
   'props take json-render\'s expressions ({"$state": "/path"}, {"$bindState": "/form/x"} for an input\'s value or a checkbox\'s checked, {"$template": "Hi ${/job/name}"}, {"$cond": …, "$then": …, "$else": …}, and {"$item": "field"} / {"$index": true} inside a repeat); ' +
   "an element may have visible (a condition), repeat ({statePath}: its children once per item), and on ({press: {action, params, confirm: {title, message}, onSuccess, onError}}). " +
@@ -187,9 +187,9 @@ export const jobUiHelp =
   `Actions: ${Object.entries(jobUiActions)
     .map(([name, what]) => `${name}: ${what}`)
     .join("; ")}. ` +
-  `State lasso keeps: ${Object.entries(jobUiState)
+  `State throne keeps: ${Object.entries(jobUiState)
     .map(([path, what]) => `${path}: ${what}`)
     .join("; ")}. ` +
-  "Or {html}: a whole HTML document with its CSS and script, drawn in a sandbox like a page; its script gets window.lasso.job: " +
+  "Or {html}: a whole HTML document with its CSS and script, drawn in a sandbox like a page; its script gets window.throne.job: " +
   "on(fn) gets {job, runs, last, output} now and every 3 seconds, run(input) starts a run and resolves to it, send(topic, value, run?) wakes a waitFor, refresh(). " +
   "The UI is saved with the job's script, a new revision; null removes it."

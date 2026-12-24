@@ -1,15 +1,15 @@
-// An agent on the Claude Agent SDK, billed to the API key lasso hands it (the
+// An agent on the Claude Agent SDK, billed to the API key throne hands it (the
 // monthly API credits of the Console organization linked to the plan), never
-// to the plan's own login. It runs as `lasso sdk-run <dir>` in the agent's
+// to the plan's own login. It runs as `throne sdk-run <dir>` in the agent's
 // herdr-core terminal, so it is in the fleet like any agent:
 //
-//   <dir>/spec.json     what to run: folder, prompt, model, effort, resume (lasso writes it)
+//   <dir>/spec.json     what to run: folder, prompt, model, effort, resume (throne writes it)
 //   <dir>/key           the API key, mode 600; read and removed at start
 //   <dir>/events.jsonl  every SDK message, partial ones included, one per line
 //   <dir>/state.json    its session id, whether a turn is running, its key's source
-//   <dir>/control.sock  lasso's follow-up messages and interrupts, one JSON per line
+//   <dir>/control.sock  throne's follow-up messages and interrupts, one JSON per line
 //
-// The terminal shows a plain render of the conversation; lasso's Chat view
+// The terminal shows a plain render of the conversation; throne's Chat view
 // renders events.jsonl live. A line typed into the terminal is a message too.
 // The runner reports its own status to herdr-core over OSC 7501, as Claude
 // Code does (idle, working, done, error), so herdr-core's status is the one
@@ -80,7 +80,7 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
  */
 export function statusReport(state: "idle" | "working" | "done" | "error", message = ""): string {
   const msg = message.trim().split("\n")[0] ?? ""
-  const fields = [`state=${state}`, "app=lasso-sdk"]
+  const fields = [`state=${state}`, "app=throne-sdk"]
   if (msg !== "") fields.push(`msg=${Buffer.from(msg, "utf8").toString("base64")}`)
   return `\x1b]7501;${fields.join(":")}\x1b\\`
 }

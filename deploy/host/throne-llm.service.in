@@ -1,13 +1,13 @@
-# lasso llm: lasso's model gateway, the same binary as lasso.service, `lasso
+# throne llm: throne's model gateway, the same binary as throne.service, `throne
 # llm`, under a unit of its own (packages/server/src/llm-service.ts). Sessions
 # on a gateway model, and the subagents the mod routes to one, talk to it
-# straight, so a lasso restart or deploy never cuts a reply off.
+# straight, so a throne restart or deploy never cuts a reply off.
 # The deploy restarts it only when the gateway's own code changed.
-# It reads lasso's database and settings, so it takes the same environment as
-# lasso.service (provider keys as `op://` references need op's cache in
+# It reads throne's database and settings, so it takes the same environment as
+# throne.service (provider keys as `op://` references need op's cache in
 # XDG_RUNTIME_DIR). Rendered and installed by infra/alchemy.run.ts.
 [Unit]
-Description=lasso llm: the model gateway lasso's sessions use
+Description=throne llm: the model gateway throne's sessions use
 Wants=network-online.target user@@UID@.service
 After=network-online.target user@@UID@.service
 
@@ -16,8 +16,8 @@ User=@USER@
 Environment=HOME=@HOME@
 Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 Environment=PATH=@HOME@/.local/bin:@HOME@/.local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-EnvironmentFile=/etc/lasso.env
-ExecStart=@HOME@/.local/share/lasso/lasso llm
+EnvironmentFile=/etc/throne.env
+ExecStart=@HOME@/.local/share/throne/throne llm
 Restart=always
 RestartSec=1
 

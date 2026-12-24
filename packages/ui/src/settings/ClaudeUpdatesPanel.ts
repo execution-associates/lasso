@@ -71,7 +71,7 @@ export const LoadClaudeUpdates = Command.make(
       try {
         return M.Loaded({ view: viewOf(answer.body), withBots: bots })
       } catch {
-        return M.FailedLoad({ reason: "lasso's answer made no sense" })
+        return M.FailedLoad({ reason: "throne's answer made no sense" })
       }
     }),
 )
@@ -86,7 +86,7 @@ export const SaveClaudeUpdates = Command.make(
       try {
         return M.Saved({ view: viewOf(answer.body), text })
       } catch {
-        return M.Failed({ reason: "lasso's answer made no sense" })
+        return M.Failed({ reason: "throne's answer made no sense" })
       }
     }),
 )

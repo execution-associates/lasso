@@ -1,6 +1,6 @@
 import { Mount, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import type { TerminalControl, TerminalNotice } from "@lasso/protocol"
+import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -34,7 +34,7 @@ export interface Painting {
   readonly foreground: string
   readonly cursor: string
   readonly selection: string
-  /** The theme's cursor shape, bold-as-bright and contrast floor; absent, xterm's and lasso's. */
+  /** The theme's cursor shape, bold-as-bright and contrast floor; absent, xterm's and throne's. */
   readonly cursorStyle?: "block" | "bar" | "underline"
   readonly boldIsBright?: boolean
   readonly minimumContrast?: number
@@ -96,12 +96,12 @@ const settledMs = 1000
 const peekHeight = 200
 
 /**
- * Keys the terminal never sees: lasso's own (⌥C), and every ⌘ key,
- * which is the browser's (⌘V pastes, ⌘C copies) or lasso's (⌘O, ⌘I, ⌘D).
+ * Keys the terminal never sees: throne's own (⌥C), and every ⌘ key,
+ * which is the browser's (⌘V pastes, ⌘C copies) or throne's (⌘O, ⌘I, ⌘D).
  * With the kitty keyboard on, xterm would otherwise send a ⌘ key to the
  * program and cancel it, so neither the paste nor the shortcut happened.
  */
-export const isLassoKey = (event: {
+export const isThroneKey = (event: {
   readonly altKey: boolean
   readonly ctrlKey: boolean
   readonly metaKey: boolean
@@ -162,7 +162,7 @@ export const AttachTerminal = Mount.makeStream(
             term.loadAddon(fit)
             term.open(node)
             // Pictures a program draws with the kitty graphics protocol (omp's
-            // images), as today's lasso has them. The addon reads the renderer's
+            // images), as today's throne has them. The addon reads the renderer's
             // cell size, so it goes in after open(), and before the first byte
             // so it answers a program's kitty support query. It paints on its
             // own canvas over the DOM renderer's rows, so the see-through
@@ -180,8 +180,8 @@ export const AttachTerminal = Mount.makeStream(
             if (!installKittyPlaceholders(images, term)) {
               console.warn("kitty placeholders are off: the image addon has changed shape")
             }
-            term.attachCustomKeyEventHandler((event) => !isLassoKey(event))
-            // Selecting copies, as today's lasso has it. A program that takes
+            term.attachCustomKeyEventHandler((event) => !isThroneKey(event))
+            // Selecting copies, as today's throne has it. A program that takes
             // the mouse (Claude Code fullscreen) selects for itself and sends
             // the text as OSC 52; otherwise the selection is xterm's own.
             // Safari takes a clipboard write only inside the mouse's own

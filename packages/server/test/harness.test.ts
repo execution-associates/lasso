@@ -12,7 +12,7 @@ import {
   splitArgs,
 } from "../src/harness.ts"
 
-test("an omp agent is told how to ask the person: lasso's note, appended to its system prompt before the prompt", () => {
+test("an omp agent is told how to ask the person: throne's note, appended to its system prompt before the prompt", () => {
   const argv = ompArgv({ prompt: "fix it", note: askCommandNote, extra: ["--smol", "x"] })
   expect(argv).toEqual([
     "omp",
@@ -24,8 +24,8 @@ test("an omp agent is told how to ask the person: lasso's note, appended to its 
     "--",
     "fix it",
   ])
-  expect(askCommandNote).toContain('lasso-ask "<one clear question>"')
-  expect(askCommandNote).toContain("[lasso inbox] <ask_id> answered <choice> <text>")
+  expect(askCommandNote).toContain('throne-ask "<one clear question>"')
+  expect(askCommandNote).toContain("[throne inbox] <ask_id> answered <choice> <text>")
   expect(ompArgv({ prompt: "fix it" })).not.toContain("--append-system-prompt")
 })
 
@@ -38,13 +38,13 @@ test("omp's argv: --yolo, the overlay first, model, thinking, advisor, the promp
       model: " openai-codex/gpt-5.6-sol ",
       effort: "high",
       advisor: true,
-      overlay: "/h/.lasso/omp/x.yml",
+      overlay: "/h/.throne/omp/x.yml",
     }),
   ).toEqual([
     "omp",
     "--yolo",
     "--config",
-    "/h/.lasso/omp/x.yml",
+    "/h/.throne/omp/x.yml",
     "--preset",
     "my preset",
     "--model",
@@ -132,9 +132,9 @@ test("omp lists a machine's model presets in config order, a null entry not one"
 })
 
 test("the overlay carries the theme alongside plan mode", () => {
-  const keys = { theme: { dark: "lasso-dark", light: "lasso-light" } }
+  const keys = { theme: { dark: "throne-dark", light: "throne-light" } }
   const text = ompOverlayText({ ...keys, plan: { enabled: true, defaultOnStartup: true } }, "test")
-  expect(text.startsWith("# lasso's omp overlay")).toBe(true)
+  expect(text.startsWith("# throne's omp overlay")).toBe(true)
   expect(Bun.YAML.parse(text)).toEqual({ ...keys, plan: { enabled: true, defaultOnStartup: true } })
 })
 

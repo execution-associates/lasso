@@ -1,4 +1,4 @@
-import { shareErrors } from "@lasso/protocol"
+import { shareErrors } from "@throne/protocol"
 import { opendir } from "node:fs/promises"
 import { posix } from "node:path"
 import { openBytes } from "./file-media.ts"

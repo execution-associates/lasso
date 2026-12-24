@@ -2,10 +2,10 @@
 // cards Now shows) and those settled lately. An address is reused once its
 // terminal goes, so an ask is the agent's only when it was asked after the
 // terminal started.
-import { groupLeads, type Terminal } from "@lasso/protocol"
+import { groupLeads, type Terminal } from "@throne/protocol"
 import { type Ask, closedMs, doneAsk } from "./chat.ts"
 
-/** Clock skew between the terminal's machine and lasso's that an ask's time may show. */
+/** Clock skew between the terminal's machine and throne's that an ask's time may show. */
 const slackMs = 60_000
 
 export interface AgentAsks {
@@ -62,7 +62,7 @@ export const agentAsks = (
 ): AgentAsks => {
   const mine = (ask: Ask) => askedBy(ask, terminal)
   const open = openAsksOf(world.asks, terminal)
-  // A dismissal still inside its undo is held open by lasso: its copy there wins.
+  // A dismissal still inside its undo is held open by throne: its copy there wins.
   const held = new Map(world.asks.map((ask) => [ask.id, ask]))
   const closed = [
     ...world.closedAsks.map((ask) => held.get(ask.id) ?? ask),
@@ -74,8 +74,8 @@ export const agentAsks = (
 }
 
 /**
- * One line lasso typed into an agent's terminal when its ask was settled
- * (agent-asks.ts `pushLine`): `[lasso inbox] <id> answered <choice> <text>`,
+ * One line throne typed into an agent's terminal when its ask was settled
+ * (agent-asks.ts `pushLine`): `[throne inbox] <id> answered <choice> <text>`,
  * `choice` `-` for the person's own words, or `<id> dismissed` / `expired`.
  */
 export interface InboxLine {
@@ -88,10 +88,10 @@ export interface InboxLine {
 }
 
 const inboxPattern =
-  /^\[lasso inbox\]\s+(\S+)\s+(?:(dismissed|expired)|answered\s+(\S+)(?:\s+(.*))?)$/
+  /^\[(?:throne|lasso) inbox\]\s+(\S+)\s+(?:(dismissed|expired)|answered\s+(\S+)(?:\s+(.*))?)$/ // former-name
 
 /**
- * A prompt that is only lasso's Inbox lines, as those lines: queued while the
+ * A prompt that is only throne's Inbox lines, as those lines: queued while the
  * agent worked, several arrive as one message. Anything else in it, and it is
  * the person's own prompt: undefined.
  */

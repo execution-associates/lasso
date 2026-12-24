@@ -1,11 +1,13 @@
 // Served as source, both on its own and inline in a sandboxed document.
 ;(() => {
-  if (window.lasso) return
+  if (window.throne) return
+  // Throne's former name, which pages written before still call it by.
+  const former = "las" + "so"
   const listeners = { hello: new Set(), message: new Set() }
-  const secret = window.__lassoBridge
-  delete window.__lassoBridge
+  const secret = window.__throneBridge
+  delete window.__throneBridge
   const post = (payload) =>
-    window.parent.postMessage({ lasso: 1, ...(secret ? { secret } : {}), ...payload }, "*")
+    window.parent.postMessage({ throne: 1, ...(secret ? { secret } : {}), ...payload }, "*")
   const events = new Map()
   const emit = (name, data) =>
     new Promise((resolve) => {
@@ -89,7 +91,7 @@
   let syncLocal
   const encoder = new TextEncoder()
   const sizeOf = (value) => encoder.encode(JSON.stringify(value)).length
-  const sessionPrefix = "lasso-session:"
+  const sessionPrefix = "throne-session:"
   const storage = (kind, initial) => {
     const local = kind === "local"
     const session = kind === "session"
@@ -222,8 +224,8 @@
       }
     return proxy
   }
-  const initial = window.__lassoStorage
-  delete window.__lassoStorage
+  const initial = window.__throneStorage
+  delete window.__throneStorage
   try {
     void window.localStorage
   } catch {
@@ -234,7 +236,7 @@
   }
   let hello
   const receive = ({ data }) => {
-    if (data?.lasso !== 1 || (secret && data.secret !== secret)) return
+    if ((data?.throne ?? data?.[former]) !== 1 || (secret && data.secret !== secret)) return
     if (data.type === "event.result") return events.get(data.id)?.(data)
     if (data.type === "state.result") return pending.get(data.id)?.(data)
     if (data.type === "state.change") {
@@ -309,7 +311,7 @@
       )
     }
   }
-  window.lasso = {
+  window.throne = window[former] = {
     state,
     emit,
     forward,
@@ -326,10 +328,16 @@
     channel.port1.onmessage = receive
     // An older shell replies on the window. Never accept data on that channel.
     window.addEventListener("message", ({ source, data }) => {
-      if (source !== window.parent || data?.lasso !== 1 || data.type !== "hello" || hello) return
+      if (
+        source !== window.parent ||
+        (data?.throne ?? data?.[former]) !== 1 ||
+        data.type !== "hello" ||
+        hello
+      )
+        return
       const notice = document.createElement("div")
       notice.setAttribute("role", "alert")
-      notice.textContent = "Reload the lasso tab to reconnect this Page."
+      notice.textContent = "Reload the throne tab to reconnect this Page."
       notice.style.cssText =
         "position:fixed;inset:0 0 auto;z-index:2147483647;padding:12px;background:white;color:black"
       if (document.body) document.body.prepend(notice)
@@ -338,7 +346,7 @@
           once: true,
         })
     })
-    window.parent.postMessage({ lasso: 1, type: "ready", secret, port: channel.port2 }, "*", [
+    window.parent.postMessage({ throne: 1, type: "ready", secret, port: channel.port2 }, "*", [
       channel.port2,
     ])
   } else {

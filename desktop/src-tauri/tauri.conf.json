@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Lasso",
+  "productName": "Throne",
   "version": "../../package.json",
   "identifier": "com.orangecountyai.Lasso",
   "build": {
@@ -18,7 +18,7 @@
     "targets": ["app", "dmg", "nsis", "msi", "appimage", "deb"],
     "createUpdaterArtifacts": true,
     "category": "DeveloperTool",
-    "shortDescription": "A window on your lasso",
+    "shortDescription": "A window on your throne",
     "copyright": "Execution Associates",
     "icon": [
       "icons/32x32.png",
@@ -34,11 +34,11 @@
   },
   "plugins": {
     "deep-link": {
-      "desktop": { "schemes": ["lasso"] }
+      "desktop": { "schemes": ["throne", "lasso"] }
     },
     "updater": {
       "endpoints": [
-        "https://github.com/execution-associates/lasso/releases/latest/download/latest.json"
+        "https://github.com/execution-associates/throne/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAwQkNDMDgyOEUzQTU3NTYKUldSV1Z6cU9nc0M4QU5HSzVKWjRKTkFSOGFneUtvR0RsTHNrZjFDek9tM1dZTWdIdzROOGdxVG0K"
     }

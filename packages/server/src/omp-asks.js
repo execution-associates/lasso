@@ -172,8 +172,8 @@ function formResult(fields, statuses) {
 function inboxRequest(url, terminal, session, signal) {
   const base = `${url.replace(/\/+$/, "")}/api/agent-asks/mine`
   const headers = {
-    "x-lasso-terminal": terminal,
-    "x-lasso-session": session ?? "",
+    "x-throne-terminal": terminal,
+    "x-throne-session": session ?? "",
     "content-type": "application/json",
   }
   return async (path, body) => {
@@ -255,7 +255,7 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
         pending = await mirrorPlan(pending, ctx, request, stop.signal)
     }
     const done = run().catch(() => {
-      // Lasso unavailable: the native review remains answerable.
+      // Throne unavailable: the native review remains answerable.
     })
     current = { id: review.reviewId, stop, done }
   })
@@ -270,7 +270,7 @@ export function registerOmpAsks(pi, url, terminal, sessionId) {
     name: "ask",
     label: "Ask",
     description:
-      "Ask the user to complete one HTML <form>. Use a <fieldset> with <legend> and wrapped <label><input type=radio name=... value=...>Choice</label> options sharing one name, or a labelled text input, textarea or single select. Lasso mirrors these in the Inbox. Other forms stay in the terminal. Every control needs a name. No submit buttons, scripts or styles. Returns submitted values as JSON.",
+      "Ask the user to complete one HTML <form>. Use a <fieldset> with <legend> and wrapped <label><input type=radio name=... value=...>Choice</label> options sharing one name, or a labelled text input, textarea or single select. Throne mirrors these in the Inbox. Other forms stay in the terminal. Every control needs a name. No submit buttons, scripts or styles. Returns submitted values as JSON.",
     parameters: pi.zod.object({ html: pi.zod.string() }),
     loadMode: "essential",
     strict: true,

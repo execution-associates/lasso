@@ -7,8 +7,8 @@ import { type EventType, validateDescriptor, validateArguments, wire } from "./e
 // 537c03d0815f422ce2b347651185164d53abbd32 (see spec.LICENSE).
 import type { ListEventsResult } from "./events/beta/schema.ts"
 import { maxResponseBytes } from "./protocol.ts"
-import type { Db } from "@lasso/chat-server/pg"
-import type { GatewayAccess, GatewayServer, GatewayView } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { GatewayAccess, GatewayServer, GatewayView } from "@throne/protocol"
 import { Client, type Upstream } from "./client.ts"
 import { StdioClient } from "./stdio.ts"
 import {
@@ -222,7 +222,7 @@ export class Gateway {
   }
   start() {
     const tick = () => {
-      // Another lasso on the same database may have changed the registry.
+      // Another throne on the same database may have changed the registry.
       void this.registry.load().catch(() => {})
       for (const s of this.registry.all())
         if (s.enabled && (this.cache.get(keyOf(s, owner.user))?.expires ?? 0) <= this.now())

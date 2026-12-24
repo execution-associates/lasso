@@ -30,7 +30,7 @@ const none = { secrets: [] }
 const one = { secrets: [runpod] }
 
 describe("Settings › Connections › Secrets", () => {
-  it.effect("adds a secret kept in lasso, which the list never shows the value of", () =>
+  it.effect("adds a secret kept in throne, which the list never shows the value of", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, {})
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
@@ -52,7 +52,7 @@ describe("Settings › Connections › Secrets", () => {
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
       )
       s.expect(Locator.text("Served 3 times")).toExist()
-      s.expect(Locator.text("In Lasso")).toExist()
+      s.expect(Locator.text("In Throne")).toExist()
       s.expect(HtmlLocator.label("Value")).toHaveAttribute("type", "password")
     }),
   )

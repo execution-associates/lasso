@@ -3,6 +3,7 @@
 // stdin. Whatever the bot, or a person's file name, or a link left in the
 // folder says, nothing is written or read outside where it should be.
 import { afterEach, describe, expect, test } from "bun:test"
+import { formerName } from "@throne/protocol"
 import {
   mkdirSync,
   mkdtempSync,
@@ -15,7 +16,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import {
   botPlace,
   canType,
@@ -106,10 +107,10 @@ describe("the inbox", () => {
   test("saves under the message's folder, and a second file of a name beside the first", async () => {
     const root = tempRoot()
     const path = await save(root, "m_abc123", "report.pdf", "hello")
-    expect(path).toBe(".lasso-chat/inbox/m_abc123/report.pdf")
+    expect(path).toBe(".throne-chat/inbox/m_abc123/report.pdf")
     expect(readFileSync(join(root, path), "utf8")).toBe("hello")
     const again = await save(root, "m_abc123", "report.pdf", "second")
-    expect(again).toBe(".lasso-chat/inbox/m_abc123/1-report.pdf")
+    expect(again).toBe(".throne-chat/inbox/m_abc123/1-report.pdf")
     expect(readFileSync(join(root, path), "utf8")).toBe("hello")
   })
 
@@ -126,11 +127,11 @@ describe("the inbox", () => {
       "": "file",
     })) {
       const path = await save(root, "m_1", name, "x")
-      expect(path.startsWith(".lasso-chat/inbox/m_1/")).toBe(true)
+      expect(path.startsWith(".throne-chat/inbox/m_1/")).toBe(true)
       expect(path.endsWith(kept)).toBe(true)
     }
     expect(localName("x".repeat(500))).toHaveLength(100)
-    expect(readdirSync(root)).toEqual([".lasso-chat"])
+    expect(readdirSync(root)).toEqual([".throne-chat"])
   })
 
   test("refuses what is not an id a folder is made for", async () => {
@@ -144,15 +145,15 @@ describe("the inbox", () => {
   test("refuses a folder that leads elsewhere", async () => {
     const outside = tempRoot()
     let root = tempRoot()
-    mkdirSync(join(root, ".lasso-chat"))
-    symlinkSync(outside, join(root, ".lasso-chat", "inbox"))
+    mkdirSync(join(root, ".throne-chat"))
+    symlinkSync(outside, join(root, ".throne-chat", "inbox"))
     await expect(save(root, "m_1", "f.txt", "x")).rejects.toThrow("does not lead where it should")
     root = tempRoot()
-    symlinkSync(outside, join(root, ".lasso-chat"))
+    symlinkSync(outside, join(root, ".throne-chat"))
     await expect(save(root, "m_2", "f.txt", "x")).rejects.toThrow("does not lead where it should")
     root = tempRoot()
-    mkdirSync(join(root, ".lasso-chat", "inbox"), { recursive: true })
-    symlinkSync(outside, join(root, ".lasso-chat", "inbox", "m_3"))
+    mkdirSync(join(root, ".throne-chat", "inbox"), { recursive: true })
+    symlinkSync(outside, join(root, ".throne-chat", "inbox", "m_3"))
     await expect(save(root, "m_3", "f.txt", "x")).rejects.toThrow("does not lead where it should")
     expect(readdirSync(outside, { recursive: true })).toEqual([])
   })
@@ -162,10 +163,10 @@ describe("the inbox", () => {
     const outside = tempRoot()
     const victim = join(outside, "victim.txt")
     mustWrite(victim, "untouched")
-    const dir = join(root, ".lasso-chat", "inbox", "m_1")
+    const dir = join(root, ".throne-chat", "inbox", "m_1")
     mkdirSync(dir, { recursive: true })
     symlinkSync(victim, join(dir, "f.txt"))
-    expect(await save(root, "m_1", "f.txt", "new")).toBe(".lasso-chat/inbox/m_1/1-f.txt")
+    expect(await save(root, "m_1", "f.txt", "new")).toBe(".throne-chat/inbox/m_1/1-f.txt")
     expect(readFileSync(victim, "utf8")).toBe("untouched")
   })
 })
@@ -174,8 +175,8 @@ describe("the outbox", () => {
   const outboxRoot = () => {
     const root = tempRoot()
     const outside = tempRoot()
-    mustWrite(join(root, ".lasso-chat", "outbox", "report.pdf"), "pdf")
-    mustWrite(join(root, ".lasso-chat", "outbox", "sub", "deep.txt"), "deep")
+    mustWrite(join(root, ".throne-chat", "outbox", "report.pdf"), "pdf")
+    mustWrite(join(root, ".throne-chat", "outbox", "sub", "deep.txt"), "deep")
     mustWrite(join(root, "secret.env"), "TOKEN=x")
     mustWrite(join(outside, "theirs.txt"), "theirs")
     return { root, outside }
@@ -183,11 +184,11 @@ describe("the outbox", () => {
 
   test("names a file however it is spelled", async () => {
     const { root } = outboxRoot()
-    const full = join(root, ".lasso-chat", "outbox", "report.pdf")
+    const full = join(root, ".throne-chat", "outbox", "report.pdf")
     for (const path of [
       "report.pdf",
-      ".lasso-chat/outbox/report.pdf",
-      "./.lasso-chat/outbox/report.pdf",
+      ".throne-chat/outbox/report.pdf",
+      "./.throne-chat/outbox/report.pdf",
       full,
       "sub/../report.pdf",
     ]) {
@@ -198,8 +199,8 @@ describe("the outbox", () => {
 
   test("refuses everything outside it, saying no more than it must", async () => {
     const { root, outside } = outboxRoot()
-    symlinkSync(join(root, "secret.env"), join(root, ".lasso-chat", "outbox", "link.env"))
-    symlinkSync(outside, join(root, ".lasso-chat", "outbox", "linkdir"))
+    symlinkSync(join(root, "secret.env"), join(root, ".throne-chat", "outbox", "link.env"))
+    symlinkSync(outside, join(root, ".throne-chat", "outbox", "linkdir"))
     for (const path of [
       "../../secret.env",
       "../outbox/../../secret.env",
@@ -209,7 +210,7 @@ describe("the outbox", () => {
       "/etc/passwd",
       "link.env",
       "linkdir/theirs.txt",
-      ".lasso-chat/outbox/../../secret.env",
+      ".throne-chat/outbox/../../secret.env",
       "secret.env",
       "sub",
       "",
@@ -228,10 +229,10 @@ describe("the outbox", () => {
 
   test("a missing outbox, or one that leads elsewhere, attaches nothing", async () => {
     const { root, outside } = outboxRoot()
-    rmSync(join(root, ".lasso-chat"), { recursive: true })
+    rmSync(join(root, ".throne-chat"), { recursive: true })
     await expect(read(root, "report.pdf")).rejects.toThrow("create it")
-    mkdirSync(join(root, ".lasso-chat"))
-    symlinkSync(outside, join(root, ".lasso-chat", "outbox"))
+    mkdirSync(join(root, ".throne-chat"))
+    symlinkSync(outside, join(root, ".throne-chat", "outbox"))
     await expect(read(root, "theirs.txt")).rejects.toThrow()
   })
 })
@@ -243,13 +244,13 @@ test("a file of 10 MiB goes in and comes out whole, past herdr-core's 8 MiB an e
   expect(bytes.length).toBeGreaterThan(CHUNK_BYTES)
   const path = await placeIn(root).saveInbox("m_big", "big.bin", bytes)
   expect(Buffer.compare(readFileSync(join(root, path)), bytes)).toBe(0)
-  mustWrite(join(root, ".lasso-chat", "outbox", "keep"), "")
-  writeFileSync(join(root, ".lasso-chat", "outbox", "big.bin"), bytes)
+  mustWrite(join(root, ".throne-chat", "outbox", "keep"), "")
+  writeFileSync(join(root, ".throne-chat", "outbox", "big.bin"), bytes)
   const back = await placeIn(root).readOutbox("big.bin", bytes.length)
   expect(Buffer.compare(back.bytes, bytes)).toBe(0)
 })
 
-test("a session started without lasso-chat's HTTP entry is typed nothing", async () => {
+test("a session started without throne-chat's HTTP entry is typed nothing", async () => {
   const calls: string[] = []
   const at = (labels: Record<string, string>) =>
     botPlace({
@@ -265,7 +266,7 @@ test("a session started without lasso-chat's HTTP entry is typed nothing", async
         return true
       },
     })
-  const old = at({ "lasso.kind": "bot" })
+  const old = at({ "throne.kind": "bot" })
   expect(old.hears).toBe(false)
   expect(await old.send("[chat x] hi", { id: 1 })).toBe(false)
   expect(calls).toEqual([])
@@ -297,12 +298,18 @@ describe("a watch's command", () => {
     expect(where).toBe(realpathSync(root))
     expect(stdin).toBe("no stdin")
     expect(env.map((line) => line.split("=")[0]).toSorted()).toEqual(
-      ["HOME", "LANG", "LASSO_BOT", "LASSO_JOB", "PATH", ...(process.env.TZ ? ["TZ"] : [])]
+      [
+        "HOME",
+        "LANG",
+        "PATH",
+        ...["THRONE_BOT", "THRONE_JOB"].flatMap((name) => [name, formerName(name)]),
+        ...(process.env.TZ ? ["TZ"] : []),
+      ]
         .filter((key) => key !== "LANG" || process.env.LANG)
         .toSorted(),
     )
-    expect(ran.output).toContain("LASSO_JOB=disk")
-    expect(ran.output).toContain("LASSO_BOT=jess")
+    expect(ran.output).toContain("THRONE_JOB=disk")
+    expect(ran.output).toContain("THRONE_BOT=jess")
     expect(ran.output).not.toContain("canary-value")
   })
 

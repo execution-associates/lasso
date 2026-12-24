@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Meeting } from "@lasso/protocol"
+import { Meeting } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { meetingSpan } from "../domain/meeting.ts"
 import { Button } from "../ui/Button.ts"
@@ -73,7 +73,7 @@ const isSet = (calendar: Calendar) =>
 
 /**
  * Settings › Connections › Calendar: the CalDAV calendar whose next meeting Now shows. The
- * password is typed into a masked field and kept in lasso's database, never
+ * password is typed into a masked field and kept in throne's database, never
  * shown again: the field says only that one is saved, and a new one replaces
  * it. Saved, the calendar is read at once and the panel says what came back:
  * the next meeting, none coming, or why it could not be read.
@@ -153,7 +153,7 @@ export const CalendarPanel = Html.component({
       return Setting(
         h,
         panel,
-        h.p.class("empty text-13 text-muted").children("Not available on this lasso."),
+        h.p.class("empty text-13 text-muted").children("Not available on this throne."),
       )
     if (model.calendar === null)
       return Setting(h, panel, error, model.error === null && Loading(h, "Loading the calendar…"))
@@ -176,7 +176,7 @@ export const CalendarPanel = Html.component({
             .attr("type", input.type)
             .attr("spellcheck", "false")
             .attr("autocapitalize", "off")
-            // Not lasso's own login: a browser's password manager is not to fill it.
+            // Not throne's own login: a browser's password manager is not to fill it.
             .attr("autocomplete", input.type === "password" ? "new-password" : "off")
             .attr("placeholder", input.placeholder)
             .value(draft[field])
@@ -210,7 +210,7 @@ export const CalendarPanel = Html.component({
             type: "password",
             placeholder: saved.passwordSet ? "Saved · type a new one to replace it" : "",
           },
-          "Kept in lasso's database and never shown again. An app password is best.",
+          "Kept in throne's database and never shown again. An app password is best.",
         ),
       ),
       h.div.class("flex flex-wrap items-center gap-3").children(

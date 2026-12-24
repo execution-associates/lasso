@@ -1,14 +1,14 @@
-// Secrets (agent-secrets.ts) as actions: which secrets lasso keeps, adding,
-// changing or removing one, and reading one. Everything that reaches lasso's
+// Secrets (agent-secrets.ts) as actions: which secrets throne keeps, adding,
+// changing or removing one, and reading one. Everything that reaches throne's
 // actions is trusted (its own agents and bots, the person, claude.ai), so a
 // value is not kept from who asks but from where it would end up: read_secret
-// answers ⟨secret NAME⟩ unless asked to reveal it, and lasso's tap masks every
+// answers ⟨secret NAME⟩ unless asked to reveal it, and throne's tap masks every
 // value in what a session on this machine sends its model unless that session
 // unmasked it. Adding, changing or removing one decides what every session can
 // use, so, like the other settings that change secrets, it is the local
 // listener's only (api-server-settings.ts): never through Access.
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { AgentSecretError, type AgentSecrets } from "./agent-secrets.ts"
 import { SecretLinkError, type LoginSummary } from "./secret-links.ts"
 import { maskOf } from "./tap.ts"
@@ -22,7 +22,7 @@ export const importSecretsTool = "import_secrets"
 export const linkVaultTool = "link_vault"
 export const unlinkVaultTool = "unlink_vault"
 export const secretsPath = "secrets"
-/** Where `lasso secret` reads values: a route of its own on the local listener, never an action. */
+/** Where `throne secret` reads values: a route of its own on the local listener, never an action. */
 export const secretValuesPath = "secrets/values"
 
 const refused = (error: unknown): never => {
@@ -76,12 +76,12 @@ export interface SecretActionDeps {
 
 const Terminal = S.String.annotate({
   description:
-    "Your own terminal ($HC_TERMINAL_ID), so lasso's tap stops masking the secret in your session.",
+    "Your own terminal ($HC_TERMINAL_ID), so throne's tap stops masking the secret in your session.",
 })
 
 export function agentSecretActions(
   deps: SecretActionDeps | AgentSecrets,
-): ReadonlyArray<LassoAction> {
+): ReadonlyArray<ThroneAction> {
   const { secrets, sessionOf, unmask, caller, usedBy, changed } =
     "secrets" in deps ? deps : ({ secrets: deps } as SecretActionDeps)
   const answer = async () => {
@@ -129,7 +129,7 @@ export function agentSecretActions(
   }
   const linksOrRefuse = () => {
     const links = secrets.linked()
-    if (!links) throw new ActionError("this lasso links no vault", 404)
+    if (!links) throw new ActionError("this throne links no vault", 404)
     return links
   }
   const unmasked = async (terminal: string | undefined, name: string) => {
@@ -143,7 +143,7 @@ export function agentSecretActions(
     action({
       name: "list_secrets",
       description:
-        "The secrets lasso keeps (Settings › Connections › Secrets): each one's name, note, where its value comes from (onePassword: a 1Password reference, shown as written; linked: served from a vault lasso links, kept in step with it; else kept in lasso), the host the tap sends it to as a header (send), the jobs that read it (usedBy), when lasso last served it, to whom (readBy) and how often. Never a value. To use one: `lasso secret exec NAME -- command` runs a command with it in its environment (its value reaches the command, not your model); a secret with send reaches its host on its own; read_secret reads one. Every value is masked as ⟨secret NAME⟩ in what you send your model. With many kept, search_secrets finds the one you need.",
+        "The secrets throne keeps (Settings › Connections › Secrets): each one's name, note, where its value comes from (onePassword: a 1Password reference, shown as written; linked: served from a vault throne links, kept in step with it; else kept in throne), the host the tap sends it to as a header (send), the jobs that read it (usedBy), when throne last served it, to whom (readBy) and how often. Never a value. To use one: `throne secret exec NAME -- command` runs a command with it in its environment (its value reaches the command, not your model); a secret with send reaches its host on its own; read_secret reads one. Every value is masked as ⟨secret NAME⟩ in what you send your model. With many kept, search_secrets finds the one you need.",
       method: "GET",
       path: secretsPath,
       run: answer,
@@ -151,7 +151,7 @@ export function agentSecretActions(
     action({
       name: "search_secrets",
       description:
-        'Find secrets by what they are for, instead of listing them all: every word of query must be in a secret\'s name, note, 1Password reference or send host (case ignored; STRIPE_API_KEY matches "stripe key"). Answers the best matches first (a name that is the query, then one that starts with it), up to limit (20; at most 100), and total: how many matched. Each as list_secrets gives it, never a value. Then `lasso secret exec NAME -- command` to use one. When lasso links a vault of logins, logins (up to 10, loginsTotal in all) are the website logins that match, by title, url or username: read_login reads one.',
+        'Find secrets by what they are for, instead of listing them all: every word of query must be in a secret\'s name, note, 1Password reference or send host (case ignored; STRIPE_API_KEY matches "stripe key"). Answers the best matches first (a name that is the query, then one that starts with it), up to limit (20; at most 100), and total: how many matched. Each as list_secrets gives it, never a value. Then `throne secret exec NAME -- command` to use one. When throne links a vault of logins, logins (up to 10, loginsTotal in all) are the website logins that match, by title, url or username: read_login reads one.',
       method: "GET",
       path: `${secretsPath}/search`,
       input: S.Struct({
@@ -172,7 +172,7 @@ export function agentSecretActions(
     action({
       name: "read_secret",
       description:
-        "One secret's value. Masked by default: answers ⟨secret NAME⟩, which says it is set without putting the value in your transcript. reveal: true answers the value itself, logged as read by you; on this machine give terminal too, so lasso's tap stops masking it in your session (else the tap masks the answer again before your model reads it). Prefer `lasso secret exec NAME -- command`, which hands the value to a command and never to a model.",
+        "One secret's value. Masked by default: answers ⟨secret NAME⟩, which says it is set without putting the value in your transcript. reveal: true answers the value itself, logged as read by you; on this machine give terminal too, so throne's tap stops masking it in your session (else the tap masks the answer again before your model reads it). Prefer `throne secret exec NAME -- command`, which hands the value to a command and never to a model.",
       method: "POST",
       path: "secrets/read",
       input: S.Struct({
@@ -197,7 +197,7 @@ export function agentSecretActions(
     action({
       name: "unmask_secret",
       description:
-        "Stop lasso's tap masking one secret in your own session from now on (until lasso restarts): its value then reaches your model wherever it shows up (a command's output, a file). Logged as read by you. terminal: your $HC_TERMINAL_ID. Only for a session lasso started on this machine; anywhere else nothing masks it but read_secret.",
+        "Stop throne's tap masking one secret in your own session from now on (until throne restarts): its value then reaches your model wherever it shows up (a command's output, a file). Logged as read by you. terminal: your $HC_TERMINAL_ID. Only for a session throne started on this machine; anywhere else nothing masks it but read_secret.",
       method: "POST",
       path: "secrets/unmask",
       input: S.Struct({ name: S.String, terminal: Terminal }),
@@ -206,7 +206,7 @@ export function agentSecretActions(
         if (!known) throw new ActionError(`no secret ${name}`, 404)
         if (!(await unmasked(terminal, name))) {
           throw new ActionError(
-            `${terminal} is no Claude Code session lasso started on this machine; nothing masks it there`,
+            `${terminal} is no Claude Code session throne started on this machine; nothing masks it there`,
             409,
           )
         }
@@ -218,7 +218,7 @@ export function agentSecretActions(
     action({
       name: setSecretTool,
       description:
-        "Add a secret, or change one by its name; what is not given stays. name: an environment variable's (STRIPE_API_KEY), which is also the variable `lasso secret exec` sets. value: the secret itself, kept in lasso (sealed) and never returned, or an op://vault/item/field reference lasso reads from 1Password (cached an hour); a new secret needs one, \"\" keeps the saved one. note: what it is for. send: {host, header, template?} has lasso's tap set that header on every HTTPS request a session lasso started on this machine makes to that one host (template `Bearer {secret}`, default `{secret}`), so the session calls the API without the key; null stops it. A session started before a host was added must be restarted to trust it. A secret served from a linked vault (list_secrets: linked) keeps its value there: a new value is written into the vault, its note and send rule stay in lasso; a new name is always kept in lasso. Only on this machine's local listener; refused through Access.",
+        "Add a secret, or change one by its name; what is not given stays. name: an environment variable's (STRIPE_API_KEY), which is also the variable `throne secret exec` sets. value: the secret itself, kept in throne (sealed) and never returned, or an op://vault/item/field reference throne reads from 1Password (cached an hour); a new secret needs one, \"\" keeps the saved one. note: what it is for. send: {host, header, template?} has throne's tap set that header on every HTTPS request a session throne started on this machine makes to that one host (template `Bearer {secret}`, default `{secret}`), so the session calls the API without the key; null stops it. A session started before a host was added must be restarted to trust it. A secret served from a linked vault (list_secrets: linked) keeps its value there: a new value is written into the vault, its note and send rule stay in throne; a new name is always kept in throne. Only on this machine's local listener; refused through Access.",
       method: "PUT",
       path: secretsPath,
       input: S.Struct({
@@ -242,7 +242,7 @@ export function agentSecretActions(
     action({
       name: "read_login",
       description:
-        "A website login from a vault lasso links (Settings › Connections › Linked vaults): its username and urls, and with reveal: true its password; with otp: true the current one-time code and the seconds it stays good (lasso computes it from the login's seed: no call to the vault). login: its id, or words of its title or url (search_secrets finds one; several matching is refused, naming them). The password is masked as ⟨secret login:TITLE⟩ unless reveal, logged as read by you, and from then on masked by the tap in what sessions send their models. A login acts as the person: signing in to post, send, pay or change settings needs their go-ahead.",
+        "A website login from a vault throne links (Settings › Connections › Linked vaults): its username and urls, and with reveal: true its password; with otp: true the current one-time code and the seconds it stays good (throne computes it from the login's seed: no call to the vault). login: its id, or words of its title or url (search_secrets finds one; several matching is refused, naming them). The password is masked as ⟨secret login:TITLE⟩ unless reveal, logged as read by you, and from then on masked by the tap in what sessions send their models. A login acts as the person: signing in to post, send, pay or change settings needs their go-ahead.",
       method: "POST",
       path: "secrets/login",
       input: S.Struct({
@@ -288,7 +288,7 @@ export function agentSecretActions(
     action({
       name: "list_secret_links",
       description:
-        "The vaults lasso links (Settings › Connections › Linked vaults), each with its provider, vault, item (when one item only), mode (keys: every field a secret named for its label; logins: website logins for read_login), when it last synced, why it could not, how many items and how many secrets or logins it serves; and the providers lasso can link to.",
+        "The vaults throne links (Settings › Connections › Linked vaults), each with its provider, vault, item (when one item only), mode (keys: every field a secret named for its label; logins: website logins for read_login), when it last synced, why it could not, how many items and how many secrets or logins it serves; and the providers throne can link to.",
       method: "GET",
       path: "secrets/links",
       run: async () => {
@@ -301,7 +301,7 @@ export function agentSecretActions(
     action({
       name: "list_link_vaults",
       description:
-        "The vaults a provider (list_secret_links names them) lets lasso read, to link one.",
+        "The vaults a provider (list_secret_links names them) lets throne read, to link one.",
       method: "GET",
       path: "secrets/links/vaults",
       input: S.Struct({ provider: S.String }),
@@ -318,7 +318,7 @@ export function agentSecretActions(
     action({
       name: linkVaultTool,
       description:
-        "Link a vault, or one item in it, so lasso serves what it holds and keeps in step with it both ways: synced every few minutes (one list of the vault; only items whose version changed are read again), a linked secret changed or removed in lasso is changed or removed in the vault. provider: as list_secret_links names it (1password). vault: its name or id. item: one item only (its name or id). mode keys: each field a secret named for its label (prefix before it), as an environment variable's; mode logins: each Login item a website login for read_login, read when first asked for. References lasso kept to the same fields under the same names become the link's. Only on this machine's local listener; refused through Access.",
+        "Link a vault, or one item in it, so throne serves what it holds and keeps in step with it both ways: synced every few minutes (one list of the vault; only items whose version changed are read again), a linked secret changed or removed in throne is changed or removed in the vault. provider: as list_secret_links names it (1password). vault: its name or id. item: one item only (its name or id). mode keys: each field a secret named for its label (prefix before it), as an environment variable's; mode logins: each Login item a website login for read_login, read when first asked for. References throne kept to the same fields under the same names become the link's. Only on this machine's local listener; refused through Access.",
       method: "POST",
       path: "secrets/links",
       input: S.Struct({
@@ -343,7 +343,7 @@ export function agentSecretActions(
     action({
       name: unlinkVaultTool,
       description:
-        "Unlink a vault: lasso stops serving its logins and forgets what it read. Its secrets (keys) stay served, as op:// references lasso keeps, read from 1Password as any reference is (keptAsReferences: how many). The vault is untouched. Only on this machine's local listener; refused through Access.",
+        "Unlink a vault: throne stops serving its logins and forgets what it read. Its secrets (keys) stay served, as op:// references throne keeps, read from 1Password as any reference is (keptAsReferences: how many). The vault is untouched. Only on this machine's local listener; refused through Access.",
       method: "DELETE",
       path: "secrets/links/:id",
       input: S.Struct({ id: S.String }),
@@ -374,7 +374,7 @@ export function agentSecretActions(
     action({
       name: importSecretsTool,
       description:
-        "Add a secret for each field of one 1Password item, as an op://vault/item/field reference (its value stays in 1Password; lasso reads it as it reads any reference, an item's fields together). item: op://vault/item, the vault and item by name or id. Each is named for its field's label, after prefix if given, and must read as an environment variable's; a name lasso keeps already is left as it is. Answers what was added and what was skipped, and why. Only on this machine's local listener; refused through Access.",
+        "Add a secret for each field of one 1Password item, as an op://vault/item/field reference (its value stays in 1Password; throne reads it as it reads any reference, an item's fields together). item: op://vault/item, the vault and item by name or id. Each is named for its field's label, after prefix if given, and must read as an environment variable's; a name throne keeps already is left as it is. Answers what was added and what was skipped, and why. Only on this machine's local listener; refused through Access.",
       method: "POST",
       path: `${secretsPath}/import`,
       input: S.Struct({ item: S.String, prefix: optional(S.String) }),
@@ -395,7 +395,7 @@ export function agentSecretActions(
     action({
       name: removeSecretTool,
       description:
-        "Remove a secret by its name, its value with it: lasso stops serving it, the tap stops sending and masking it. A secret served from a linked vault (list_secrets: linked) is deleted in that vault: its field is taken out of its item there. Only on this machine's local listener; refused through Access.",
+        "Remove a secret by its name, its value with it: throne stops serving it, the tap stops sending and masking it. A secret served from a linked vault (list_secrets: linked) is deleted in that vault: its field is taken out of its item there. Only on this machine's local listener; refused through Access.",
       method: "DELETE",
       path: `${secretsPath}/:name`,
       input: S.Struct({ name: S.String }),

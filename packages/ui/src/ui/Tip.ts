@@ -1,4 +1,4 @@
-// A tooltip: the ui-kit's headless Tooltip with lasso's look. Its popup
+// A tooltip: the ui-kit's headless Tooltip with throne's look. Its popup
 // sits in the top layer, so nothing it opens over (the main view beside
 // the rail, a footer's edge) can cover or clip it, and the kit keeps it on
 // screen. Hover waits a moment, keyboard focus opens it at once, and

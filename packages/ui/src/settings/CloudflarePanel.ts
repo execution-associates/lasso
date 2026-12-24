@@ -1,4 +1,4 @@
-import { shareErrors, shareErrorText } from "@lasso/protocol"
+import { shareErrors, shareErrorText } from "@throne/protocol"
 import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Stream, Schema } from "effect"
@@ -189,7 +189,7 @@ export const CloudflarePanel = Html.component({
             ? { label: $.model.choices.find((a) => a.id === value)?.name ?? "" }
             : {}),
       }),
-    // Lasso's own Cloudflare token was saved: the Access account may have changed with it.
+    // Throne's own Cloudflare token was saved: the Access account may have changed with it.
     Noticed: ($, { text }) =>
       $.run(Run.make({ ...empty, action: "load" })).emit(SettingsSectionEvents.Noticed({ text })),
     Submit: ($, { action, id, host }) => {
@@ -236,7 +236,7 @@ export const CloudflarePanel = Html.component({
         m.busy === "initial" && h.p.class("text-12 text-muted").children("Checking Cloudflare…"),
         m.local === false &&
           !m.busy &&
-          h.p.class("text-13 text-muted").children("Open lasso locally to manage accounts."),
+          h.p.class("text-13 text-muted").children("Open throne locally to manage accounts."),
         ...m.accounts.map((a) => {
           const report = m.reports[a.id]
           return h.div.class("flex flex-col gap-2 border-b border-line pb-3").children(

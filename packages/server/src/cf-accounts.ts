@@ -1,7 +1,7 @@
 import { removeRedirects } from "./share-redirect.ts"
 import { failure } from "./share-error.ts"
-import { shareErrors } from "@lasso/protocol"
-import type { Db } from "@lasso/chat-server/pg"
+import { shareErrors } from "@throne/protocol"
+import type { Db } from "@throne/chat-server/pg"
 import { readSecret, writeSecret, resolveRef } from "./secrets.ts"
 import { settingValue } from "./server-settings.ts"
 
@@ -22,7 +22,7 @@ export class CloudflareApi {
     private base = "https://api.cloudflare.com/client/v4",
   ) {}
   async request<T>(path: string, method = "GET", body?: FormData | object): Promise<T> {
-    if (method !== "GET" && process.env.LASSO_INFRA_READONLY === "1")
+    if (method !== "GET" && process.env.THRONE_INFRA_READONLY === "1")
       throw Error(shareErrors.readonly)
     const form = body instanceof FormData
     const response = await fetch(this.base + path, {
@@ -155,7 +155,7 @@ export class CfAccounts {
     readonly now = Date.now,
   ) {}
   async list(): Promise<Account[]> {
-    const access = await settingValue(this.db, "LASSO_CLOUDFLARE_ACCOUNT_ID")
+    const access = await settingValue(this.db, "THRONE_CLOUDFLARE_ACCOUNT_ID")
     const rows = await this.db.all<{ id: string; label: string }>(
       "SELECT id,label FROM cf_accounts ORDER BY label",
     )
@@ -177,7 +177,7 @@ export class CfAccounts {
     if (!account || !/^\w+$/.test(id)) throw Error(shareErrors.account)
     const token =
       (await readSecret(this.db, "cf:" + id)) ??
-      (account.access ? await settingValue(this.db, "LASSO_CLOUDFLARE_API_TOKEN") : "")
+      (account.access ? await settingValue(this.db, "THRONE_CLOUDFLARE_API_TOKEN") : "")
     if (!token) throw Error(shareErrors.token)
     return new CloudflareApi(await resolveRef(token), this.base)
   }

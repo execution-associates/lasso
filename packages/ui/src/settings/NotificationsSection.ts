@@ -2,7 +2,7 @@ import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
-import type { Kinds } from "@lasso/protocol"
+import type { Kinds } from "@throne/protocol"
 import {
   allowNotifications,
   desktopKinds,
@@ -51,7 +51,7 @@ export type NotificationsSectionMessage = typeof NotificationsSectionMessage.Typ
 const M = NotificationsSectionMessage
 
 /** Which device this browser is: the id the server gave its subscription, kept per browser. */
-const hereKey = "lasso.push.device"
+const hereKey = "throne.push.device"
 
 export const LoadPush = Command.make("settings/LoadPush", {}, () =>
   Effect.promise(async () => {
@@ -68,7 +68,7 @@ const desktopId = "desktop"
 export const TestDesktop = Command.make("settings/TestDesktop", {}, () =>
   Effect.promise(async () => {
     const allowed = await allowNotifications()
-    if (allowed) await raise({ title: "lasso", body: "Notifications reach this app." })
+    if (allowed) await raise({ title: "throne", body: "Notifications reach this app." })
     return M.CompletedDesktopTest({ allowed })
   }),
 )
@@ -94,8 +94,8 @@ const system = (): string =>
 
 const blockedText = (): string =>
   system() === "macOS"
-    ? "macOS blocks Lasso's notifications. Turn on Allow Notifications in System Settings › Notifications › Lasso."
-    : `${system()} blocks Lasso's notifications. Allow them in its notification settings.`
+    ? "macOS blocks Throne's notifications. Turn on Allow Notifications in System Settings › Notifications › Throne."
+    : `${system()} blocks Throne's notifications. Allow them in its notification settings.`
 
 export const SaveKinds = Command.make(
   "settings/SaveKinds",
@@ -167,7 +167,7 @@ const browserName = (): string => {
 }
 
 /**
- * Turns on Web Push here: asks the person, registers lasso's service worker,
+ * Turns on Web Push here: asks the person, registers throne's service worker,
  * subscribes with the server's key and gives the subscription to the server.
  */
 export const TurnOnPush = Command.make(
@@ -189,7 +189,7 @@ export const TurnOnPush = Command.make(
             device: null,
             reason:
               ios && !standalone
-                ? "On iPhone and iPad, notifications work only from lasso added to the Home Screen: Share, then Add to Home Screen, and turn them on there."
+                ? "On iPhone and iPad, notifications work only from throne added to the Home Screen: Share, then Add to Home Screen, and turn them on there."
                 : "This browser cannot take Web Push notifications.",
           })
         }
@@ -350,7 +350,7 @@ export const NotificationsSection = Html.component({
       const key = $.model.push?.public_key
       return key
         ? $.evolve({ turningOn: true, error: null }).run(TurnOnPush.make({ key }))
-        : $.evolve({ error: "this lasso has no push key yet" })
+        : $.evolve({ error: "this throne has no push key yet" })
     },
     TurnedOn: ($, { device, reason }) => {
       if (reason !== null || device === null) return $.evolve({ turningOn: false, error: reason })
@@ -374,7 +374,7 @@ export const NotificationsSection = Html.component({
       allowed
         ? $.evolve({ testing: null, blocked: false }).emit(
             SettingsSectionEvents.Noticed({
-              text: "Sent a test notification to this app. If nothing appears, check your system's notification settings for Lasso (and Focus or Do Not Disturb).",
+              text: "Sent a test notification to this app. If nothing appears, check your system's notification settings for Throne (and Focus or Do Not Disturb).",
             }),
           )
         : $.evolve({ testing: null, blocked: true, error: blockedText() }),
@@ -416,7 +416,7 @@ export const NotificationsSection = Html.component({
         panel,
         error,
         model.absent
-          ? Empty(h, "Not available yet: this lasso does not send Web Push.", true)
+          ? Empty(h, "Not available yet: this throne does not send Web Push.", true)
           : model.error === null && Skeleton(h, { label: "Loading the devices…", rows: 2 }),
       )
     }
@@ -488,7 +488,7 @@ export const NotificationsSection = Html.component({
           Button(h, {
             kind: "link",
             label: "Open settings",
-            ariaLabel: `Open ${system()}'s notification settings for Lasso`,
+            ariaLabel: `Open ${system()}'s notification settings for Throne`,
           }).on("click", M.ClickedOpenSettings()),
         device.id !== desktopId &&
           Button(h, { kind: "link", label: "Remove", ariaLabel: `Remove ${name(device)}` }).on(
@@ -504,7 +504,7 @@ export const NotificationsSection = Html.component({
       devices.length === 0
         ? Empty(
             h,
-            "No devices yet. Turn it on here, or open lasso on a phone and allow notifications.",
+            "No devices yet. Turn it on here, or open throne on a phone and allow notifications.",
           )
         : h.div
             .class("notif-grid-wrap table-wrap max-w-full overflow-x-auto @max-dialog/panel:hidden")
@@ -616,7 +616,7 @@ export const NotificationsSection = Html.component({
               State(
                 h,
                 push.key ? "running" : "error",
-                push.key ? "this lasso's key is set; it never changes" : "missing",
+                push.key ? "this throne's key is set; it never changes" : "missing",
               ),
             ),
           ),

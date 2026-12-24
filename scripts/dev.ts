@@ -1,13 +1,13 @@
 // `mise run dev`: the UI with hot reload, on this machine's tailnet name over
-// HTTPS, talking to a running lasso (by default the one installed here, on its
-// local listener 127.0.0.1:8390; LASSO_DEV_BACKEND=<port> picks another).
+// HTTPS, talking to a running throne (by default the one installed here, on its
+// local listener 127.0.0.1:8390; THRONE_DEV_BACKEND=<port> picks another).
 // The UI reloads as its files change; server changes need a deploy
 // (infra/deploy.ts), unless:
 //
-// `mise run dev -- --server` (or LASSO_DEV_SERVER=1) also runs this checkout's
+// `mise run dev -- --server` (or THRONE_DEV_SERVER=1) also runs this checkout's
 // server on the host, `bun --watch`, on the first free loopback port from 8291,
 // and points Vite at it: a server edit restarts it in about a second. It shares
-// production's database and herdr-core, so it runs with LASSO_RUNNER=0 and
+// production's database and herdr-core, so it runs with THRONE_RUNNER=0 and
 // never takes the runner lease (packages/server/src/lease.ts): the bot
 // supervisor, agent notifications, the trust answer and chat's loops stay
 // production's alone. It gets production's settings by name only (mod dir,
@@ -33,11 +33,12 @@ import { join } from "node:path"
 import type { Subprocess } from "bun"
 import { attempt, fail, main, root, sandboxEnv } from "../infra/src/checkout.ts"
 import { tryLock } from "../infra/src/lock.ts"
+import "../infra/src/former-name.ts"
 
 const env: Record<string, string> = { ...(process.env as Record<string, string>), ...sandboxEnv() }
-env.LASSO_DEV_CONTAINER = `${env.LASSO_SANDBOX}-web`
-env.LASSO_DEV_BACKEND ||= "8390"
-const container = env.LASSO_DEV_CONTAINER
+env.THRONE_DEV_CONTAINER = `${env.THRONE_SANDBOX}-web`
+env.THRONE_DEV_BACKEND ||= "8390"
+const container = env.THRONE_DEV_CONTAINER
 const files = ["-f", "isb.dev-web.yaml"]
 
 const isbQuiet = (args: Array<string>) =>
@@ -103,7 +104,7 @@ const child = (
 
 main(async () => {
   if (!Bun.which("tailscale")) fail("dev: tailscale is required")
-  let withServer = env.LASSO_DEV_SERVER ?? ""
+  let withServer = env.THRONE_DEV_SERVER ?? ""
   for (const arg of process.argv.slice(2)) {
     if (arg === "--server") withServer = "1"
     else fail(`dev: unknown argument ${arg} (--server runs the server with hot reload too)`, 2)
@@ -124,7 +125,7 @@ main(async () => {
   } catch {}
   if (!dns) fail("dev: no tailnet name: is tailscale up? (tailscale status)")
 
-  const lockDir = join(env.XDG_RUNTIME_DIR || "/tmp", `lasso-dev-${process.getuid?.()}`)
+  const lockDir = join(env.XDG_RUNTIME_DIR || "/tmp", `throne-dev-${process.getuid?.()}`)
   Bun.spawnSync(["mkdir", "-p", "-m", "700", lockDir])
   if (!tryLock(join(lockDir, `${container}.lock`)))
     fail(`dev: a dev server is already running for this worktree (${container})`)
@@ -132,29 +133,29 @@ main(async () => {
   if (withServer) {
     if (!Bun.which("bun")) fail("dev: --server needs bun on this machine")
     const port = freePort(8291, 8389) ?? fail("dev: no free loopback port in 8291-8389")
-    // Production's database: the Postgres server /etc/lasso.env names (the
+    // Production's database: the Postgres server /etc/throne.env names (the
     // password is in ~/.pgpass, not the URL).
     const serverEnv: Record<string, string> = { ...env }
-    if (!serverEnv.LASSO_DATABASE_URL && existsSync("/etc/lasso.env")) {
+    if (!serverEnv.THRONE_DATABASE_URL && existsSync("/etc/throne.env")) {
       try {
-        const line = readFileSync("/etc/lasso.env", "utf8")
+        const line = readFileSync("/etc/throne.env", "utf8")
           .split("\n")
-          .filter((l) => l.startsWith("LASSO_DATABASE_URL="))
+          .filter((l) => l.startsWith("THRONE_DATABASE_URL="))
           .at(-1)
-        const url = line?.slice("LASSO_DATABASE_URL=".length).replace(/^"|"$/g, "")
-        if (url) serverEnv.LASSO_DATABASE_URL = url
+        const url = line?.slice("THRONE_DATABASE_URL=".length).replace(/^"|"$/g, "")
+        if (url) serverEnv.THRONE_DATABASE_URL = url
       } catch {}
     }
-    // bun --watch restarts it on every server edit. LASSO_RUNNER=0: production
+    // bun --watch restarts it on every server edit. THRONE_RUNNER=0: production
     // keeps the bot supervisor, notifications and chat's loops (lease.ts), and
     // alone brings settings into the database; this one reads production's
     // settings from the database it shares.
-    delete serverEnv.LASSO_LISTEN_ACCESS
-    delete serverEnv.LASSO_LISTEN_BOTS
+    delete serverEnv.THRONE_LISTEN_ACCESS
+    delete serverEnv.THRONE_LISTEN_BOTS
     Object.assign(serverEnv, {
-      LASSO_PORT: String(port),
-      LASSO_RUNNER: "0",
-      LASSO_DEV_MOD_DIR: join(root, "mod"),
+      THRONE_PORT: String(port),
+      THRONE_RUNNER: "0",
+      THRONE_DEV_MOD_DIR: join(root, "mod"),
     })
     const server = child(["bun", "--watch", "packages/server/src/main.ts"], {
       env: serverEnv,
@@ -170,7 +171,7 @@ main(async () => {
       if (!up) await Bun.sleep(300)
     }
     if (!up) fail(`dev: the server did not answer on 127.0.0.1:${port} within 30 s`)
-    env.LASSO_DEV_BACKEND = String(port)
+    env.THRONE_DEV_BACKEND = String(port)
   }
 
   // What a run killed outright left behind; nothing else holds the lock.
@@ -183,7 +184,7 @@ main(async () => {
   })
   if (up.exitCode !== 0) return up.exitCode
   Bun.spawnSync(
-    ["isb", ...files, "exec", "web", "--", "bash", "-lc", "cd /home/dev/lasso && bun install"],
+    ["isb", ...files, "exec", "web", "--", "bash", "-lc", "cd /home/dev/throne && bun install"],
     {
       cwd: root,
       env,
@@ -236,8 +237,8 @@ main(async () => {
 
   console.log(
     withServer
-      ? `dev: https://${dns}:${port}/  (Vite in ${container}, this checkout's server with hot reload on 127.0.0.1:${env.LASSO_DEV_BACKEND})`
-      : `dev: https://${dns}:${port}/  (Vite in ${container}, lasso on 127.0.0.1:${env.LASSO_DEV_BACKEND})`,
+      ? `dev: https://${dns}:${port}/  (Vite in ${container}, this checkout's server with hot reload on 127.0.0.1:${env.THRONE_DEV_BACKEND})`
+      : `dev: https://${dns}:${port}/  (Vite in ${container}, throne on 127.0.0.1:${env.THRONE_DEV_BACKEND})`,
   )
 
   // In the foreground; the exit handler removes the devices once isb has stopped the sandbox.

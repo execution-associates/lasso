@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test"
 import * as Y from "yjs"
-import { toMarkdown, Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "@lasso/docs"
+import { toMarkdown, Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "@throne/docs"
 import { DocStore } from "../src/docs.ts"
 import { DocSockets, type DocSocketLike } from "../src/docs-socket.ts"
 import { ownerAccess } from "../src/doc-access.ts"
 import { docScope } from "../src/shares.ts"
 import { DocShareLink } from "../src/doc-share-link.ts"
 import { shareRoute } from "../src/api-shares.ts"
-import { shareErrors } from "@lasso/protocol"
+import { shareErrors } from "@throne/protocol"
 import type { Edge } from "../src/share-edge.ts"
 import { closeShares, cleanups, harness, host, email, tls, wait } from "./share-fixture.ts"
 afterEach(closeShares)
@@ -159,7 +159,7 @@ test("local workerd and Postgres converge with two invited editors, an owner and
   expect((await new DocStore(db, { writer: false }).read(id)).text).toBe(content(owner))
 }, 60000)
 
-test("lasso refuses a stamped edit when its local grant conflicts and accepts subsequent valid edits", async () => {
+test("throne refuses a stamped edit when its local grant conflicts and accepts subsequent valid edits", async () => {
   const { a, b, db, id, docs } = await room()
   await db.run("UPDATE share_people SET role='view' WHERE email=?", a.name)
   a.ws.send(append(a.doc, " refused"))
@@ -264,7 +264,7 @@ test("a guest edit and its client binding commit before any local editor sees th
   expect((await crashed.read(id)).text).toBe("Start")
   await crashed.apply(id, first, email, undefined, async () => true)
   expect(content(owner)).toBe("Start A")
-  // Lasso stops before its timed flush. The owner's browser reconnects first
+  // Throne stops before its timed flush. The owner's browser reconnects first
   // and sends back everything the new process lacks.
   const docs = new DocStore(db)
   cleanups.push(() => docs.close())
@@ -404,7 +404,7 @@ test("Doc sharing changes only on the Docs writer, and the relay follows every c
   })
 })
 
-test("lasso upgrades its own Worker that predates Docs before it invites anyone or reports live", async () => {
+test("throne upgrades its own Worker that predates Docs before it invites anyone or reports live", async () => {
   const { db, shares, mail, calls } = await harness()
   const docs = (shares.docs = new DocStore(db))
   shares.docSockets = new DocSockets(docs, ownerAccess)
@@ -414,7 +414,7 @@ test("lasso upgrades its own Worker that predates Docs before it invites anyone 
   })
   const uploads = () =>
     calls.filter((c) => /^PUT .*\/workers\/scripts\/lasso-share-/.test(c)).length
-  // The deployed Worker accepts a Doc's access but cannot serve it, until lasso
+  // The deployed Worker accepts a Doc's access but cannot serve it, until throne
   // uploads its own bundle again.
   let outdated = () => uploads() < 2
   const internals = shares as unknown as {

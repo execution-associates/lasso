@@ -237,7 +237,7 @@ test("Doc offline queue fans out edits, pauses at capacity and replays until dur
   assert.equal((await again.next("doc")).email, other)
 })
 
-test("Doc negative acknowledgement discards rejected state and reloads from lasso", async (t) => {
+test("Doc negative acknowledgement discards rejected state and reloads from throne", async (t) => {
   const { x, link, guest, doc } = await room(t)
   const cookie = await x.login("doc"),
     a = await guest(cookie)
@@ -438,7 +438,7 @@ test("a public Doc never shows an invited guest's address to other guests", asyn
   const anonymous = await guest("", "view")
   invited.send(cursor())
   const packet = await link.next("doc")
-  // Lasso's owner link keeps the authenticated address.
+  // Throne's owner link keeps the authenticated address.
   assert.equal(packet.email, email)
   const { bytes } = await anonymous.next("cursor")
   const d = decoding.createDecoder(bytes)
@@ -450,12 +450,12 @@ test("a public Doc never shows an invited guest's address to other guests", asyn
   assert.match(JSON.parse(text).user.name, /^Guest \d+$/)
 })
 
-test("guests take fresh replicas when lasso returns with less than they were sent", async (t) => {
+test("guests take fresh replicas when throne returns with less than they were sent", async (t) => {
   const { x, link, guest, doc } = await room(t)
   const cookie = await x.login("doc"),
     a = await guest(cookie)
   const before = Y.encodeStateAsUpdate(doc)
-  // An owner edit reaches guests, then lasso stops before saving it.
+  // An owner edit reaches guests, then throne stops before saving it.
   link.send({ type: "doc", data: insert(doc, "lost").toString("base64") })
   Y.applyUpdate(a.replica, (await a.next("update")).bytes)
   link.close()

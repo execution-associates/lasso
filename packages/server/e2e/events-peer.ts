@@ -1,5 +1,5 @@
-// A separate MCP server, reached by Lasso's normal stdio gateway. The test
-// publishes an incident to the peer; it never writes Lasso's database.
+// A separate MCP server, reached by Throne's normal stdio gateway. The test
+// publishes an incident to the peer; it never writes Throne's database.
 import { appendFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
@@ -61,7 +61,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       data: { detail: "push" },
       cursor: "end",
     })
-    // A server that stays: the stream ends only when lasso ends it.
+    // A server that stays: the stream ends only when throne ends it.
     if (!existsSync(join(dir, "steady")))
       send("terminated", { error: { code: -32024, message: "Ended" } })
   } else if (method === "events/subscribe") {

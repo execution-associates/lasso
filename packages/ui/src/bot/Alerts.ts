@@ -96,7 +96,7 @@ export const LoadBotAlerts = Command.make(
           }),
         })
       } catch {
-        return M.FailedLoad({ reason: "lasso's answer made no sense" })
+        return M.FailedLoad({ reason: "throne's answer made no sense" })
       }
     }),
 )
@@ -138,7 +138,7 @@ const withRouting = (row: Row, mode: string, channels: ReadonlyArray<number>) =>
 }
 
 /**
- * A bot's Alerts tab: its health as lasso last judged it, where its down
+ * A bot's Alerts tab: its health as throne last judged it, where its down
  * alerts go (the defaults in Settings › Notifications, channels chosen for it,
  * or nowhere), its heartbeats, its hold, and what was last sent about it.
  */
@@ -218,7 +218,7 @@ export const BotAlerts = Html.component({
     }
     const row = data.row
     if (row === null)
-      return Panel(h, { title: "Alerts" }, error, Hint(h, "Lasso does not judge this bot yet."))
+      return Panel(h, { title: "Alerts" }, error, Hint(h, "Throne does not judge this bot yet."))
     const state = row.health?.state
     const routable = data.channels.filter((c) => c.kind !== "heartbeat")
     const chosen = (row.alerts.channels as ReadonlyArray<number> | undefined) ?? []
@@ -308,7 +308,7 @@ export const BotAlerts = Html.component({
       ),
       Hint(
         h,
-        "A hold is a deliberate outage: lasso does not bring the bot back and its being gone alerts nobody, but a bot that is up and deaf still alerts. hold_bot can hold for minutes or until a time.",
+        "A hold is a deliberate outage: throne does not bring the bot back and its being gone alerts nobody, but a bot that is up and deaf still alerts. hold_bot can hold for minutes or until a time.",
       ),
     )
     const recent = Panel(

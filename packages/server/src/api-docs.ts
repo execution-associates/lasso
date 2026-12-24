@@ -1,6 +1,6 @@
 import { Schema as S } from "effect"
 import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import type { DocAccess, DocLevel } from "./doc-access.ts"
 import { DocError, type DocMeta, type DocStore } from "./docs.ts"
 import { gatewayContext } from "./gateway/http.ts"
@@ -40,7 +40,7 @@ export function docActions({
   docs: DocStore
   access: DocAccess
   caller?: () => string
-}): readonly LassoAction[] {
+}): readonly ThroneAction[] {
   function reach(id: string, least: DocLevel) {
     const level = access.levelOf(caller(), id)
     if (level === "none") throw new ActionError("no such doc", 404)

@@ -3,10 +3,10 @@
 // seconds; the calendar is read at most once a minute, a failure included, so
 // a calendar that is down or refuses the login is not asked again and again.
 // A change to the settings reads it afresh. The password is taken, kept in
-// lasso's secrets and used; no action ever returns it.
-import type { Meeting } from "@lasso/protocol"
+// throne's secrets and used; no action ever returns it.
+import type { Meeting } from "@throne/protocol"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { type CalendarSettings, calendarSet, calendarUrl, nextMeeting } from "./calendar.ts"
 import { SecretError } from "./secrets.ts"
 
@@ -33,7 +33,7 @@ const shown = ({ url, user, password }: CalendarSettings) => ({
   passwordSet: password !== "",
 })
 
-export function calendarActions(deps: CalendarDeps): ReadonlyArray<LassoAction> {
+export function calendarActions(deps: CalendarDeps): ReadonlyArray<ThroneAction> {
   const read = deps.read ?? ((settings, now) => nextMeeting(settings, now))
   const clock = deps.clock ?? Date.now
   let kept: Kept | undefined
@@ -72,7 +72,7 @@ export function calendarActions(deps: CalendarDeps): ReadonlyArray<LassoAction> 
     action({
       name: "set_calendar",
       description:
-        'Set up the calendar Now shows the next meeting from; what is not given stays, "" clears. url: the CalDAV calendar collection (https, e.g. https://mail.example.com/dav/cal/me@example.com/default/). user: the login name. password: the password (an app password is best), kept in lasso\'s secrets and never returned; an op://vault/item/field or env:NAME reference in its place is read when it is used. Answers what get_calendar does.',
+        'Set up the calendar Now shows the next meeting from; what is not given stays, "" clears. url: the CalDAV calendar collection (https, e.g. https://mail.example.com/dav/cal/me@example.com/default/). user: the login name. password: the password (an app password is best), kept in throne\'s secrets and never returned; an op://vault/item/field or env:NAME reference in its place is read when it is used. Answers what get_calendar does.',
       method: "PUT",
       path: "calendar",
       input: S.Struct({

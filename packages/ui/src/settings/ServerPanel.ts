@@ -20,7 +20,7 @@ import { ErrorLine } from "./parts.ts"
 import { settingsRowOf } from "./rows.ts"
 import { count, OpenRow, Setting, SettingRows, unread } from "./Setting.ts"
 
-/** The parts lasso's own settings are drawn in, each with its fields and its Save. */
+/** The parts throne's own settings are drawn in, each with its fields and its Save. */
 const Part = Schema.Literals([
   "remote",
   "admins",
@@ -90,7 +90,7 @@ interface PartOf {
   /** Where its row is; none for the fields another setting draws among its own. */
   readonly at?: { readonly section: SettingsSection; readonly row: string }
   readonly names: ReadonlyArray<string>
-  /** Who reaches lasso: saved through the door only this machine's own lasso has. */
+  /** Who reaches throne: saved through the door only this machine's own throne has. */
   readonly access?: true
   readonly description?: string
 }
@@ -98,67 +98,67 @@ interface PartOf {
 const parts: Readonly<Record<Part, PartOf>> = {
   remote: {
     at: { section: "server", row: "remote" },
-    names: ["LASSO_PUBLIC_HOSTNAME"],
+    names: ["THRONE_PUBLIC_HOSTNAME"],
     access: true,
-    description: "How lasso is reached from outside, through Cloudflare Access.",
+    description: "How throne is reached from outside, through Cloudflare Access.",
   },
   admins: {
     at: { section: "server", row: "admins" },
-    names: ["LASSO_ACCESS_EMAILS"],
+    names: ["THRONE_ACCESS_EMAILS"],
     access: true,
   },
   process: {
     at: { section: "server", row: "process" },
     names: [],
     description:
-      "Where this lasso listens: set in /etc/lasso.env, read when lasso starts, never changed here.",
+      "Where this throne listens: set in /etc/throne.env, read when throne starts, never changed here.",
   },
   access: {
     at: { section: "server", row: "advanced" },
     names: [
-      "LASSO_ACCESS_TEAM",
-      "LASSO_ACCESS_AUD",
-      "LASSO_ACCESS_PORT",
-      "LASSO_ACCESS_SERVICE_TOKENS",
-      "LASSO_HOSTNAMES",
+      "THRONE_ACCESS_TEAM",
+      "THRONE_ACCESS_AUD",
+      "THRONE_ACCESS_PORT",
+      "THRONE_ACCESS_SERVICE_TOKENS",
+      "THRONE_HOSTNAMES",
     ],
     access: true,
     description:
       "Cloudflare Access by hand. Set up with Cloudflare, in Remote access, fills in most of it.",
   },
   cloudflare: {
-    names: ["LASSO_CLOUDFLARE_API_TOKEN", "LASSO_CLOUDFLARE_ACCOUNT_ID"],
+    names: ["THRONE_CLOUDFLARE_API_TOKEN", "THRONE_CLOUDFLARE_ACCOUNT_ID"],
     access: true,
   },
   typing: {
     at: { section: "notifications", row: "typing" },
-    names: ["LASSO_ASK_PUSH", "LASSO_PAGE_PUSH", "LASSO_PAGE_QUIET_SECONDS"],
+    names: ["THRONE_ASK_PUSH", "THRONE_PAGE_PUSH", "THRONE_PAGE_QUIET_SECONDS"],
   },
   plan: {
     at: { section: "notifications", row: "plan" },
     names: [
-      "LASSO_PLAN_BRIEFS",
-      "LASSO_PLAN_BRIEF_TIME",
-      "LASSO_PLAN_UPDATE_TIME",
-      "LASSO_PLAN_TIME_ZONE",
+      "THRONE_PLAN_BRIEFS",
+      "THRONE_PLAN_BRIEF_TIME",
+      "THRONE_PLAN_UPDATE_TIME",
+      "THRONE_PLAN_TIME_ZONE",
     ],
   },
   notifications: {
     at: { section: "notifications", row: "advanced" },
     names: [
-      "LASSO_VAPID_SUBJECT",
-      "LASSO_APNS_KEY_P8",
-      "LASSO_APNS_KEY_ID",
-      "LASSO_APNS_TEAM_ID",
-      "LASSO_APNS_TOPIC",
-      "LASSO_ASK_EVENT_LOG",
+      "THRONE_VAPID_SUBJECT",
+      "THRONE_APNS_KEY_P8",
+      "THRONE_APNS_KEY_ID",
+      "THRONE_APNS_TEAM_ID",
+      "THRONE_APNS_TOPIC",
+      "THRONE_ASK_EVENT_LOG",
     ],
   },
   agents: {
     at: { section: "agents", row: "advanced" },
-    names: ["LASSO_LAUNCH_SHELL", "LASSO_MOD_DIR", "LASSO_ADMIN_PERSON"],
+    names: ["THRONE_LAUNCH_SHELL", "THRONE_MOD_DIR", "THRONE_ADMIN_PERSON"],
   },
-  naming: { names: ["LASSO_NAMING_CLAUDE_MODEL"] },
+  naming: { names: ["THRONE_NAMING_CLAUDE_MODEL"] },
 }
 
 /** What a part is set to now, for its row. */
@@ -169,26 +169,26 @@ const summaryOf = (loaded: ServerSettings, part: Part): string => {
     case "remote": {
       const status = loaded.accessListener
       if (status?.problem) return status.problem
-      const host = value("LASSO_PUBLIC_HOSTNAME")
+      const host = value("THRONE_PUBLIC_HOSTNAME")
       return status?.listening ? `On${host === "" ? "" : `, ${host}`}` : "Off"
     }
     case "admins":
       return count(
-        value("LASSO_ACCESS_EMAILS")
+        value("THRONE_ACCESS_EMAILS")
           .split(",")
           .filter((one) => one.trim() !== "").length,
         "person",
         "people",
       )
     case "process": {
-      const port = loaded.process.find((one) => one.name === "LASSO_PORT")?.value ?? ""
+      const port = loaded.process.find((one) => one.name === "THRONE_PORT")?.value ?? ""
       return port === "" ? "Read only" : `Port ${port}, read only`
     }
     case "typing":
-      return `Answers ${on("LASSO_ASK_PUSH")}, page events ${on("LASSO_PAGE_PUSH")}`
+      return `Answers ${on("THRONE_ASK_PUSH")}, page events ${on("THRONE_PAGE_PUSH")}`
     case "plan":
-      return isOn(value("LASSO_PLAN_BRIEFS"))
-        ? `Weekdays ${value("LASSO_PLAN_BRIEF_TIME") || "08:00"}, Fridays ${value("LASSO_PLAN_UPDATE_TIME") || "15:00"}`
+      return isOn(value("THRONE_PLAN_BRIEFS"))
+        ? `Weekdays ${value("THRONE_PLAN_BRIEF_TIME") || "08:00"}, Fridays ${value("THRONE_PLAN_UPDATE_TIME") || "15:00"}`
         : "Off"
     default:
       return loaded.settings
@@ -204,7 +204,7 @@ const draftsOf = (loaded: ServerSettings): Record<string, string> =>
     loaded.settings.map((one) => [one.name, one.kind === "secret" ? "" : (one.value ?? "")]),
   )
 
-/** The drafts after a save: what was sent as lasso has it now, the rest as typed. */
+/** The drafts after a save: what was sent as throne has it now, the rest as typed. */
 const mergeDrafts = (
   drafts: Readonly<Record<string, string>>,
   loaded: ServerSettings,
@@ -231,7 +231,7 @@ const listenerLine = (
 ): { readonly tone: "good" | "bad" | "muted"; readonly text: string } => {
   const fromEnv =
     status.from === "environment"
-      ? " Set by LASSO_LISTEN_ACCESS in /etc/lasso.env, which wins over the port here."
+      ? " Set by THRONE_LISTEN_ACCESS in /etc/throne.env, which wins over the port here."
       : ""
   if (status.listening && status.address !== null)
     return {
@@ -241,7 +241,7 @@ const listenerLine = (
   if (status.problem !== null) return { tone: "bad", text: `${status.problem}${fromEnv}` }
   return {
     tone: "muted",
-    text: "No Access listener: set its port to reach lasso through a Cloudflare Tunnel.",
+    text: "No Access listener: set its port to reach throne through a Cloudflare Tunnel.",
   }
 }
 
@@ -265,12 +265,12 @@ const changesOf = (
   )
 
 /**
- * Lasso's own settings, kept in lasso's database, in the parts Settings shows
+ * Throne's own settings, kept in throne's database, in the parts Settings shows
  * them in: the rows of `open`'s section, or bare fields inside another
  * setting's row. A switch is saved as it is flipped, typed fields with their
  * part's Save. A secret is typed into a masked field and never shown again. A
- * setting that is not read live says it applies when lasso restarts. Who
- * reaches lasso changes only from this machine: elsewhere those fields are
+ * setting that is not read live says it applies when throne restarts. Who
+ * reaches throne changes only from this machine: elsewhere those fields are
  * locked and say so.
  */
 export const ServerPanel = Html.component({
@@ -284,7 +284,7 @@ export const ServerPanel = Html.component({
     /** Why a part's save was refused, by part. */
     refused: Schema.Record(Schema.String, Schema.String),
     saving: Schema.NullOr(Part),
-    /** Setting up lasso's own Access application (connect_access). */
+    /** Setting up throne's own Access application (connect_access). */
     connecting: Schema.Boolean,
   }),
   message: ServerPanelMessage,
@@ -364,7 +364,7 @@ export const ServerPanel = Html.component({
           loaded.settings.filter((one) => one.localOnly).map((one) => one.name),
         ),
         connecting: false,
-      }).emit(SettingsSectionEvents.Noticed({ text: "Connected lasso's Access application." })),
+      }).emit(SettingsSectionEvents.Noticed({ text: "Connected throne's Access application." })),
   },
   view: (h, model) => {
     const loaded = model.loaded
@@ -400,17 +400,17 @@ export const ServerPanel = Html.component({
             model.absent ? "Not available" : unread(model.error),
             false,
             model.absent
-              ? h.p.class("empty text-13 text-muted").children("Not available on this lasso.")
+              ? h.p.class("empty text-13 text-muted").children("Not available on this throne.")
               : model.error !== null
                 ? ErrorLine(h, model.error)
-                : Loading(h, "Loading lasso's settings…"),
+                : Loading(h, "Loading throne's settings…"),
           ),
         ),
       )
     const field = (one: ServerSetting, part: Part) => {
       const locked = one.localOnly && loaded.local === false
       const id = h.id(`server-${one.name}`)
-      const hint = one.live ? one.hint : `${one.hint} Applies when lasso restarts.`
+      const hint = one.live ? one.hint : `${one.hint} Applies when throne restarts.`
       if (one.kind === "switch")
         return Switch(h, {
           on: isOn(model.drafts[one.name] ?? ""),
@@ -477,7 +477,7 @@ export const ServerPanel = Html.component({
             h.p
               .class("setting-locked text-13 text-warn")
               .children(
-                "Locked here: who reaches lasso changes only from lasso on its own machine, never through Cloudflare.",
+                "Locked here: who reaches throne changes only from throne on its own machine, never through Cloudflare.",
               ),
           (part === "remote" || part === "access") && listener !== null && listener,
           ...own.filter((one) => one.kind === "switch").map((one) => field(one, part)),

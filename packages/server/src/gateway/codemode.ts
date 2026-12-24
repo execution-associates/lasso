@@ -1,5 +1,5 @@
 import { bounded, limit, type SandboxResult, type FromWorker } from "./codemode-messages.ts"
-import type { GatewayCodeMode } from "@lasso/protocol"
+import type { GatewayCodeMode } from "@throne/protocol"
 import type { Gateway } from "./catalog.ts"
 import type { Caller } from "./registry.ts"
 import { object, type Fields, RpcError } from "./protocol.ts"

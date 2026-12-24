@@ -1103,7 +1103,7 @@ export const JobPage = Html.component({
     const deps = dependenciesOf(job)
     const depsSummary = () =>
       deps.length === 0
-        ? h.p.class("text-13 text-muted").children("Only Bun and lasso/jobs.")
+        ? h.p.class("text-13 text-muted").children("Only Bun and throne/jobs.")
         : h.div.class("flex flex-col gap-1").children(
             deps.map((one) =>
               h.div
@@ -1410,7 +1410,7 @@ export const JobPage = Html.component({
               h.p
                 .class("text-12 text-muted")
                 .children(
-                  `Runs on this machine as lasso's user · made by ${job.owner_kind === "person" ? "you" : `${job.owner_kind} ${job.owner}`}.`,
+                  `Runs on this machine as throne's user · made by ${job.owner_kind === "person" ? "you" : `${job.owner_kind} ${job.owner}`}.`,
                 ),
             ),
           ),
@@ -1634,7 +1634,7 @@ export const JobPage = Html.component({
               ? h.p
                   .class("text-12 text-muted")
                   .children(
-                    "Nothing to build: lasso fires the bot itself, without running this script.",
+                    "Nothing to build: throne fires the bot itself, without running this script.",
                   )
               : job.build === null || job.build === undefined
                 ? h.p.class("text-12 text-muted").children("Not built yet: a save builds it.")
@@ -1740,7 +1740,7 @@ export const JobPage = Html.component({
               h.p
                 .class("text-12 text-muted")
                 .children(
-                  "Its UI tab: a json-render spec ({root, elements, state}) drawn with lasso's components, or a whole HTML document (starting with <). Empty: no UI tab. It saves with the script, as one revision.",
+                  "Its UI tab: a json-render spec ({root, elements, state}) drawn with throne's components, or a whole HTML document (starting with <). Empty: no UI tab. It saves with the script, as one revision.",
                 ),
           ),
           side,
@@ -1756,7 +1756,7 @@ export const JobPage = Html.component({
             h.p
               .class("text-muted")
               .children(
-                "⌘S saves a new revision, its packages installed and pinned. sleep, waitFor, bot, agent, run and map come from lasso/jobs; Bun's $ runs commands.",
+                "⌘S saves a new revision, its packages installed and pinned. sleep, waitFor, bot, agent, run and map come from throne/jobs; Bun's $ runs commands.",
               ),
           ),
       )

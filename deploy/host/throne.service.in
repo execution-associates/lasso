@@ -1,11 +1,11 @@
-# lasso, the compiled binary the deploy puts in ~/.local/share/lasso.
+# throne, the compiled binary the deploy puts in ~/.local/share/throne.
 # Rendered and installed by infra/alchemy.run.ts
-# (its placeholders are the user lasso runs as, that home and uid). /etc/lasso.env
+# (its placeholders are the user throne runs as, that home and uid). /etc/throne.env
 # (root-owned, not world-readable, never in this repository) holds where it listens;
 # its other settings live in lasso.db (Settings › Server), and a line for one of them
 # there is brought in on start when it is new.
 [Unit]
-Description=lasso: the cockpit over herdr-core
+Description=throne: the cockpit over herdr-core
 Wants=network-online.target user@@UID@.service
 After=network-online.target user@@UID@.service
 
@@ -14,14 +14,14 @@ User=@USER@
 Environment=HOME=@HOME@
 Environment=XDG_RUNTIME_DIR=/run/user/@UID@
 Environment=PATH=@HOME@/.local/bin:@HOME@/.local/share/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-EnvironmentFile=/etc/lasso.env
-ExecStart=@HOME@/.local/share/lasso/lasso
+EnvironmentFile=/etc/throne.env
+ExecStart=@HOME@/.local/share/throne/throne
 Restart=on-failure
 RestartSec=2
-# A stop signals lasso alone, not its whole control group: the job scripts it
-# runs (each its own process group) keep going while lasso lets running steps
-# finish, and die with it (each one's pipe to lasso closes; systemd kills what
-# is left). Signalled together with lasso, a script would end before lasso
+# A stop signals throne alone, not its whole control group: the job scripts it
+# runs (each its own process group) keep going while throne lets running steps
+# finish, and die with it (each one's pipe to throne closes; systemd kills what
+# is left). Signalled together with throne, a script would end before throne
 # knew it was stopping.
 KillMode=mixed
 

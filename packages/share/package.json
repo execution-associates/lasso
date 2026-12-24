@@ -1,5 +1,5 @@
 {
-  "name": "@lasso/share",
+  "name": "@throne/share",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "test": "bun run build && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@lasso/docs": "workspace:*",
+    "@throne/docs": "workspace:*",
     "lib0": "0.2.121",
     "yjs": "13.6.33"
   },

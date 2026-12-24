@@ -1,11 +1,11 @@
-// What a bot's session does with lasso's chat, as the fake Claude Code and
-// the fake omp both do it: read back the lines lasso types into the terminal
-// (bot-door.ts chatLine), and call lasso-chat's tools over HTTP with the entry
+// What a bot's session does with throne's chat, as the fake Claude Code and
+// the fake omp both do it: read back the lines throne types into the terminal
+// (bot-door.ts chatLine), and call throne-chat's tools over HTTP with the entry
 // Connect wrote into the folder's .mcp.json.
 import assert from "node:assert/strict"
 import { appendFileSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { mcpHeaders, modernParams } from "@lasso/protocol"
+import { mcpHeaders, modernParams } from "@throne/protocol"
 
 export interface ChatEvent {
   readonly content: string
@@ -21,13 +21,13 @@ function words(head: string): string[] {
   return out
 }
 
-/** Whether a line is one of lasso's chat lines. */
+/** Whether a line is one of throne's chat lines. */
 export const isChatLine = (line: string) => /^\[(chat|webhook) /.test(line)
 
 /** A typed line back into what it carries: its mark's attributes and its body, a file's when it points at one. */
 export function parseLine(line: string, cwd = process.cwd()): ChatEvent {
   const m = /^\[([^\]]*)\] ?(.*)$/s.exec(line)
-  assert.ok(m, `not a line of lasso's: ${line}`)
+  assert.ok(m, `not a line of throne's: ${line}`)
   const head = m[1]!
   const body = m[2]!
   const meta: Record<string, string> = {}
@@ -59,10 +59,10 @@ export function logEvent(event: ChatEvent) {
   appendFileSync(join(process.env.HOME!, "bot-events.jsonl"), `${JSON.stringify(event)}\n`)
 }
 
-/** lasso-chat's tools, called over HTTP with the bot's own token, as Claude Code and omp call them. */
+/** throne-chat's tools, called over HTTP with the bot's own token, as Claude Code and omp call them. */
 export async function botChat(clientInfo = { name: "journey", version: "1" }) {
   const config = await Bun.file(".mcp.json").json()
-  const entry = config.mcpServers["lasso-chat"] as {
+  const entry = config.mcpServers["throne-chat"] as {
     type: string
     url: string
     headers: Record<string, string>

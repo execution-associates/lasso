@@ -27,7 +27,7 @@ const git = async (cwd: string, ...args: Array<string>) => {
 }
 
 beforeAll(async () => {
-  dir = await mkdtemp(join(tmpdir(), "lasso-checkouts-"))
+  dir = await mkdtemp(join(tmpdir(), "throne-checkouts-"))
   repo = join(dir, "repo")
   root = join(dir, "checkouts")
   await git(dir, "init", "-q", "-b", "main", repo)

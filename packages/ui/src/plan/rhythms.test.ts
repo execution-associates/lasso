@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { RhythmView } from "@lasso/protocol"
+import type { RhythmView } from "@throne/protocol"
 import { fixtureNeedsMe, fixturePlan, fixtureReview } from "./fixtures.ts"
 import { countsOf } from "./fixtures.ts"
 import { tasksGroups, tasksShown, noFilter } from "./lens.ts"

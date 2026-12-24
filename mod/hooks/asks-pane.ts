@@ -1,11 +1,11 @@
 // /asks: this session's open asks in a pane, answered where the person is.
-// An agent's asks are lasso's own; a bot's are chat's, and lasso lists both
+// An agent's asks are throne's own; a bot's are chat's, and throne lists both
 // for the session that asks (`GET /api/agent-asks/mine/open`). An answer here
 // is the person's, as one in the Inbox is, and reaches the asker the same way.
 // Pure (no `$`): the list's shape, the routes, and the drawing. register.ts
 // does the I/O.
 
-export const ASKS_PANE = "lasso-asks"
+export const ASKS_PANE = "throne-asks"
 export const ASKS_COMMAND = "asks"
 
 export interface PaneAsk {
@@ -21,8 +21,8 @@ const AGENT_ASK = /^aask_[A-Za-z0-9_-]{1,40}$/
 const ANY_ASK = /^[A-Za-z0-9_-]{1,64}$/
 
 /**
- * The asks lasso listed, as the pane draws them, newest first: the band shows
- * the first, so the person is always answering the latest ask. Lasso lists an
+ * The asks throne listed, as the pane draws them, newest first: the band shows
+ * the first, so the person is always answering the latest ask. Throne lists an
  * agent's asks oldest first with its bot's after them, so they are sorted here
  * by `created_at`; one without a time keeps its place after those with one.
  * What is not an ask is left out.
@@ -50,11 +50,11 @@ export function paneAsks(listed: unknown): PaneAsk[] {
     })
   }
   const time = (at: number) => (Number.isNaN(at) ? Number.NEGATIVE_INFINITY : at)
-  // Array.prototype.sort is stable: equal times, and asks without one, keep lasso's order.
+  // Array.prototype.sort is stable: equal times, and asks without one, keep throne's order.
   return out.sort((a, b) => time(b.at) - time(a.at) || 0).map(({ ask }) => ask)
 }
 
-/** Where the person's answer or dismissal of an ask goes: lasso's own, or chat's for a bot's. */
+/** Where the person's answer or dismissal of an ask goes: throne's own, or chat's for a bot's. */
 export const askRoute = (id: string, verb: "answer" | "drop"): string =>
   AGENT_ASK.test(id) ? `/api/agent-asks/${id}/${verb}` : `/api/chat/asks/${id}/${verb}`
 
@@ -62,13 +62,13 @@ export const askRoute = (id: string, verb: "answer" | "drop"): string =>
 export const asksLine = (count: number, placed: boolean): string =>
   count === 0
     ? "No open asks from this session."
-    : `${count} open ${count === 1 ? "ask" : "asks"}${placed ? ", in the Asks pane." : ". The pane has no room to show yet: widen the terminal, or answer in lasso's Inbox."}`
+    : `${count} open ${count === 1 ? "ask" : "asks"}${placed ? ", in the Asks pane." : ". The pane has no room to show yet: widen the terminal, or answer in throne's Inbox."}`
 
 export interface AsksView {
   readonly asks: ReadonlyArray<PaneAsk>
   /** What went wrong with the last answer or reload, shown at the top. */
   readonly error: string
-  /** Whether a page of lasso shows these asks in its Asks tab: the band is then one line. */
+  /** Whether a page of throne shows these asks in its Asks tab: the band is then one line. */
   readonly viewed?: boolean
 }
 
@@ -160,7 +160,7 @@ export const HEADS_UP_PLUGIN = "cc-plugin-you-should-know"
 /**
  * The band's rows once the ask yields to a "Heads up" note: both use the
  * digits, and two plugins on one digit press neither, so the note goes first.
- * The ask comes back when the note closes; lasso's Inbox and `/asks` still have it.
+ * The ask comes back when the note closes; throne's Inbox and `/asks` still have it.
  */
 export function bandRows<Row extends { readonly plugin: string }>(
   rows: ReadonlyArray<Row>,
@@ -171,7 +171,7 @@ export function bandRows<Row extends { readonly plugin: string }>(
 }
 
 /** The box for the person's own words to one ask: it opens focused, so typing lands there. */
-export const WORDS_PANE = "lasso-ask-words"
+export const WORDS_PANE = "throne-ask-words"
 
 /**
  * The band above the prompt: the newest open ask, inline and not in the way. A
@@ -180,7 +180,7 @@ export const WORDS_PANE = "lasso-ask-words"
  * presses; where the ask takes the person's own words, the next digit opens a
  * box for them, headed with this ask's question. The turn goes on under it. A
  * button opens the pane: `/asks`, or with older asks their count.
- * While a page of lasso shows the asks in its Asks tab, the band is one line:
+ * While a page of throne shows the asks in its Asks tab, the band is one line:
  * the ask's question and that button, and the digits are left to the prompt.
  */
 export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
@@ -205,7 +205,7 @@ export function drawBand(ui: any, view: AsksView, on: BandHandlers): unknown {
           { wrap: "truncate-end", dimColor: true },
           h(Text, { color: "claude" }, "Ask "),
           `${ask.blocking ? "(blocking) " : ""}${ask.question}`,
-          " · open in lasso",
+          " · open in throne",
         ),
       ),
       more,

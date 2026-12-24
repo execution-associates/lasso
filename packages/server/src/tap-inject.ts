@@ -1,6 +1,6 @@
 // Network secrets, the tap's side: a request an agent or bot sends to a host
 // the person allow-listed (Settings › Connections › Secrets › Network secrets) goes on to
-// that host with the rule's header set to the credential, which lasso hands
+// that host with the rule's header set to the credential, which throne hands
 // the tap in memory (network-secrets.ts). The session never holds the
 // credential: not in its environment, its transcript or its requests. Whatever
 // value of that header the client sent is dropped first, so a session cannot
@@ -38,7 +38,7 @@ const hopHeaders = [
 /** Response headers that no longer hold once the body is passed on as read. */
 const spentHeaders = ["content-encoding", "content-length", "transfer-encoding", "connection"]
 
-/** A host lasso may name in a rule: a DNS name with a dot, never an address or a wildcard. */
+/** A host throne may name in a rule: a DNS name with a dot, never an address or a wildcard. */
 export const ruleHost =
   /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/
 /** An HTTP header name (RFC 9110 token). */
@@ -86,7 +86,7 @@ export async function forwardInjected(
   const unread = rules.find((rule) => rule.value === undefined)
   if (unread) {
     return new Response(
-      `lasso's tap: the credential for ${host} (${unread.header}) could not be read: ${unread.error ?? "unknown"}\n`,
+      `throne's tap: the credential for ${host} (${unread.header}) could not be read: ${unread.error ?? "unknown"}\n`,
       { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } },
     )
   }
@@ -102,7 +102,7 @@ export async function forwardInjected(
       redirect: "manual",
     })
   } catch {
-    return new Response(`lasso's tap could not reach ${host}\n`, {
+    return new Response(`throne's tap could not reach ${host}\n`, {
       status: 502,
       headers: { "content-type": "text/plain; charset=utf-8" },
     })

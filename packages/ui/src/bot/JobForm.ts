@@ -58,7 +58,7 @@ export const JobFormEvents = UiSchema.TaggedEnum({
   Closed: {},
 })
 
-const nonsense = "lasso's answer made no sense"
+const nonsense = "throne's answer made no sense"
 const decodePreview = Schema.decodeUnknownSync(PreviewAnswer)
 const decodeJob = Schema.decodeUnknownSync(Schema.Struct({ job: JobRow }))
 
@@ -369,7 +369,7 @@ export const JobForm = Html.component({
             : kept && job?.once_at
               ? `Once, ${clockIn(job.once_at, job.time_zone)}, then never again.`
               : preview === null
-                ? "Once, asking lasso…"
+                ? "Once, asking throne…"
                 : preview.reason !== null
                   ? `Once: ${preview.reason}`
                   : preview.times[0] === undefined
@@ -474,7 +474,7 @@ export const JobForm = Html.component({
                           ask === null
                             ? ", once the time zone is one this browser knows"
                             : preview === null
-                              ? ", asking lasso…"
+                              ? ", asking throne…"
                               : preview.reason !== null
                                 ? `: ${preview.reason}`
                                 : preview.times[0] === undefined

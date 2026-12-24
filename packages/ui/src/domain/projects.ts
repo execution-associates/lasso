@@ -1,4 +1,4 @@
-import { Project } from "@lasso/protocol"
+import { Project } from "@throne/protocol"
 
 export { Project }
 

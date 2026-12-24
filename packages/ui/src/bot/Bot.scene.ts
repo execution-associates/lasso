@@ -1,7 +1,7 @@
 import { Router } from "@effect/ui"
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
-import type { Bot } from "@lasso/protocol"
+import type { Bot } from "@throne/protocol"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { terminal } from "../domain/fleet.fixtures.ts"

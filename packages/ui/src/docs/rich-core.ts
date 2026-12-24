@@ -1,4 +1,4 @@
-import { richExtensions } from "@lasso/docs"
+import { richExtensions } from "@throne/docs"
 import Collaboration from "@tiptap/extension-collaboration"
 import CollaborationCaret from "@tiptap/extension-collaboration-caret"
 import type { Awareness } from "y-protocols/awareness"

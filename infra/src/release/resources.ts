@@ -3,13 +3,13 @@
 // published version again changes nothing, and a version a run left half
 // done is finished.
 //
-// - Lasso.MacApp: the Mac app of lasso <version>, built, signed and notarized
+// - Lasso.MacApp: the Mac app of throne <version>, built, signed and notarized
 //   on the Mac (desktop.ts) into desktop/dist, unless release v<version>
 //   already carries it.
 // - Lasso.GitHubRelease: release v<version> carrying the Mac app (its DMG,
 //   update archive and latest.json entry), and marked Latest once every
 //   download the README links to is attached (github.ts).
-// - Lasso.IosBuild: a processed TestFlight build of lasso <version> (ios.ts).
+// - Lasso.IosBuild: a processed TestFlight build of throne <version> (ios.ts).
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { isResolved } from "alchemy/Diff"
@@ -57,7 +57,7 @@ const builtAlready = (source: string, version: string) => {
   const marker = join(dist, builtTree)
   const now = tree(source)
   return now !== undefined &&
-    existsSync(join(dist, `Lasso-${version}.dmg`)) &&
+    existsSync(join(dist, `Throne-${version}.dmg`)) &&
     existsSync(marker) &&
     readFileSync(marker, "utf8") === now
     ? dist

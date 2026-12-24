@@ -1,15 +1,15 @@
 /**
  * A bot as Chat reaches it, standing in for Claude Code in its terminal: the
- * lines lasso types are read back into their attributes, the bot answers with
+ * lines throne types are read back into their attributes, the bot answers with
  * the tools of `/mcp` over HTTP with its own token, and its folder is the
  * real `botPlace` (packages/server/src/bot-place.ts) with herdr-core's
  * `machine.exec` run here, so the inbox, the outbox and the watches are the
  * scripts that run beside a real bot.
  */
 import { readFileSync } from "node:fs"
-import { mcpHeaders, modernParams } from "@lasso/protocol"
-import type { BotPlace } from "@lasso/chat-server"
-import type { Terminal } from "@lasso/protocol"
+import { mcpHeaders, modernParams } from "@throne/protocol"
+import type { BotPlace } from "@throne/chat-server"
+import type { Terminal } from "@throne/protocol"
 import { botPlace, chatByLines, chatLabel } from "../../../server/src/bot-place.ts"
 
 export interface ChannelEvent {
@@ -34,7 +34,7 @@ function words(head: string): string[] {
 /** A typed line back into what it carries: its mark's attributes and its body. */
 export function parseLine(line: string, read: (path: string) => string): ChannelEvent {
   const m = /^\[([^\]]*)\] ?(.*)$/s.exec(line)
-  if (!m) throw new Error(`not a line of lasso's: ${line}`)
+  if (!m) throw new Error(`not a line of throne's: ${line}`)
   const head = m[1]!
   const body = m[2]!
   const meta: Record<string, string> = {}

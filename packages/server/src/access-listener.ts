@@ -1,8 +1,8 @@
 // The Access listener: the loopback port a Cloudflare Tunnel points at, where
 // every request needs a verified Access assertion (main.ts). Its port is a
-// setting in lasso's database (LASSO_ACCESS_PORT, Settings › Server › Advanced), so it opens,
-// moves and closes while lasso runs. LASSO_LISTEN_ACCESS in the process's
-// environment, where it is set, wins over the setting. A lasso beside
+// setting in throne's database (THRONE_ACCESS_PORT, Settings › Server › Advanced), so it opens,
+// moves and closes while throne runs. THRONE_LISTEN_ACCESS in the process's
+// environment, where it is set, wins over the setting. A throne beside
 // production (a dev server) opens it only from its own environment, never
 // from the shared database, so it never takes production's port.
 //
@@ -50,7 +50,7 @@ export class AccessListener {
     const ready = key !== null && want.configured
     if (this.opened && this.opened.key !== (ready ? key : null)) {
       this.opened.server.stop(true)
-      this.log(`lasso stopped listening for Cloudflare Access on ${this.opened.key}`)
+      this.log(`throne stopped listening for Cloudflare Access on ${this.opened.key}`)
       this.opened = undefined
     }
     let problem: string | null = null
@@ -58,13 +58,13 @@ export class AccessListener {
       try {
         const server = this.open(want.at.hostname, want.at.port)
         this.opened = { key, server }
-        this.log(`lasso listening for Cloudflare Access on http://${key}`)
+        this.log(`throne listening for Cloudflare Access on http://${key}`)
       } catch (error) {
         const why = error instanceof Error ? error.message : String(error)
         problem = /in use|EADDRINUSE/i.test(why)
           ? `Port ${want.at.port} is in use by another program.`
           : `Could not listen on ${key}: ${why}`
-        this.log(`lasso could not listen for Cloudflare Access on ${key}: ${why}`)
+        this.log(`throne could not listen for Cloudflare Access on ${key}: ${why}`)
       }
     }
     if (key !== null && !want.configured) {
@@ -78,7 +78,7 @@ export class AccessListener {
     return this.current
   }
 
-  /** Stops the listener now, as lasso shuts down. */
+  /** Stops the listener now, as throne shuts down. */
   close(): void {
     if (!this.opened) return
     this.opened.server.stop(true)
@@ -91,7 +91,7 @@ export class AccessListener {
 export const loopback = (address: string): { hostname: string; port: number } => {
   const [hostname, portText] = address.includes(":") ? address.split(":") : ["127.0.0.1", address]
   if (hostname !== "127.0.0.1" && hostname !== "localhost") {
-    throw new Error(`lasso listens on loopback only, not ${hostname}`)
+    throw new Error(`throne listens on loopback only, not ${hostname}`)
   }
   return { hostname: "127.0.0.1", port: Number(portText) }
 }
@@ -100,12 +100,12 @@ export const loopback = (address: string): { hostname: string; port: number } =>
 export function accessListenerWant(
   env: Record<string, string | undefined>,
   configured: boolean,
-  /** False for a lasso beside production: only its own environment opens one. */
+  /** False for a throne beside production: only its own environment opens one. */
   fromSettings: boolean,
 ): AccessListenerWant {
-  const listen = env.LASSO_LISTEN_ACCESS?.trim()
+  const listen = env.THRONE_LISTEN_ACCESS?.trim()
   if (listen) return { at: loopback(listen), from: "environment", configured }
-  const port = env.LASSO_ACCESS_PORT?.trim()
+  const port = env.THRONE_ACCESS_PORT?.trim()
   if (fromSettings && port) {
     return { at: { hostname: "127.0.0.1", port: Number(port) }, from: "settings", configured }
   }

@@ -21,7 +21,7 @@ test("bech32 matches BIP 173's own vector", () => {
 })
 
 test("a bot's key is made once, readable by its owner only", async () => {
-  const dir = join(await mkdtemp(join(tmpdir(), "lasso-keys-")), "bot-keys")
+  const dir = join(await mkdtemp(join(tmpdir(), "throne-keys-")), "bot-keys")
   const keys = new BotKeys(dir)
   const first = await keys.ensure("jess")
   expect(first.identity).toMatch(/^AGE-SECRET-KEY-1[0-9A-Z]{58}$/)
@@ -33,7 +33,7 @@ test("a bot's key is made once, readable by its owner only", async () => {
 })
 
 async function store() {
-  const root = await mkdtemp(join(tmpdir(), "lasso-fnox-"))
+  const root = await mkdtemp(join(tmpdir(), "throne-fnox-"))
   const folder = join(root, "bot")
   await Bun.$`mkdir -p ${folder}`.quiet()
   const keys = new BotKeys(join(root, "keys"))
@@ -45,32 +45,35 @@ async function store() {
   return { root, folder, env, key }
 }
 
-test.skipIf(!fnox)("a store lasso makes keeps secrets encrypted to the bot's own key", async () => {
-  const { folder, env, key } = await store()
-  expect(await env.list()).toEqual([])
-  expect(await env.exists()).toBe(false)
-  // The value goes in on stdin, never in an argument; fnox trims surrounding whitespace.
-  await env.set("ISB_TOKEN", "  s3cret value\n")
-  await env.set("MODE", "quiet", false)
-  const file = await readFile(join(folder, "fnox.toml"), "utf8")
-  expect(file).toContain(key.recipient)
-  expect(file).not.toContain("s3cret")
-  expect(file).toContain('value = "quiet"')
-  expect((await stat(join(folder, "fnox.toml"))).mode & 0o777).toBe(0o600)
-  expect(await env.list()).toEqual([
-    { name: "ISB_TOKEN", secret: true, provider: "lasso" },
-    // A plain value is shown; a secret never is.
-    { name: "MODE", secret: false, provider: "plain", value: "quiet" },
-  ])
-  expect(await env.get("ISB_TOKEN")).toBe("s3cret value")
-  // A value that was plain becomes a secret when it is set again as one.
-  await env.set("MODE", "loud")
-  expect((await env.list()).find((one) => one.name === "MODE")?.secret).toBe(true)
-  await env.remove("MODE")
-  expect((await env.list()).map((one) => one.name)).toEqual(["ISB_TOKEN"])
-  await expect(env.get("MODE")).rejects.toMatchObject({ status: 404 })
-  await expect(env.set("BAD NAME", "x")).rejects.toMatchObject({ status: 400 })
-})
+test.skipIf(!fnox)(
+  "a store throne makes keeps secrets encrypted to the bot's own key",
+  async () => {
+    const { folder, env, key } = await store()
+    expect(await env.list()).toEqual([])
+    expect(await env.exists()).toBe(false)
+    // The value goes in on stdin, never in an argument; fnox trims surrounding whitespace.
+    await env.set("ISB_TOKEN", "  s3cret value\n")
+    await env.set("MODE", "quiet", false)
+    const file = await readFile(join(folder, "fnox.toml"), "utf8")
+    expect(file).toContain(key.recipient)
+    expect(file).not.toContain("s3cret")
+    expect(file).toContain('value = "quiet"')
+    expect((await stat(join(folder, "fnox.toml"))).mode & 0o777).toBe(0o600)
+    expect(await env.list()).toEqual([
+      { name: "ISB_TOKEN", secret: true, provider: "throne" },
+      // A plain value is shown; a secret never is.
+      { name: "MODE", secret: false, provider: "plain", value: "quiet" },
+    ])
+    expect(await env.get("ISB_TOKEN")).toBe("s3cret value")
+    // A value that was plain becomes a secret when it is set again as one.
+    await env.set("MODE", "loud")
+    expect((await env.list()).find((one) => one.name === "MODE")?.secret).toBe(true)
+    await env.remove("MODE")
+    expect((await env.list()).map((one) => one.name)).toEqual(["ISB_TOKEN"])
+    await expect(env.get("MODE")).rejects.toMatchObject({ status: 404 })
+    await expect(env.set("BAD NAME", "x")).rejects.toMatchObject({ status: 400 })
+  },
+)
 
 test.skipIf(!fnox)(
   "the session runs under fnox exec with the bot's own key, whatever the login shell sets",
@@ -102,7 +105,7 @@ test.skipIf(!fnox)(
       join(folder, "fnox.toml"),
       `root = true\n[providers]\nage = { type = "age", recipients = ["${other.recipient}"], key_file = "/elsewhere/age.txt" }\n`,
     )
-    // No default provider: fnox would keep a secret in plain text, so lasso refuses.
+    // No default provider: fnox would keep a secret in plain text, so throne refuses.
     await expect(env.set("A", "x")).rejects.toMatchObject({ status: 409 })
     await expect(env.set("A", "x")).rejects.toBeInstanceOf(FnoxError)
   },
@@ -116,7 +119,7 @@ test.skipIf(!fnox)("a bot with no store starts with no environment", async () =>
 test.skipIf(!fnox)(
   "on another machine the store is driven there: fnox found on its PATH, the bot's key installed once as fnox's default",
   async () => {
-    const root = await mkdtemp(join(tmpdir(), "lasso-fnox-remote-"))
+    const root = await mkdtemp(join(tmpdir(), "throne-fnox-remote-"))
     const folder = join(root, "bot")
     const home = join(root, "home")
     await Bun.$`mkdir -p ${folder} ${home}`.quiet()

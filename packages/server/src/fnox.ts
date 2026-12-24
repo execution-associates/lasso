@@ -1,11 +1,11 @@
 // A bot's environment is its folder's fnox store (https://fnox.jdx.dev):
-// `fnox.toml` names every variable and the provider that holds it. Lasso
+// `fnox.toml` names every variable and the provider that holds it. Throne
 // drives it only through the fnox CLI, with values on stdin and never in an
 // argument, so whatever provider the file configures (age, 1Password, a
 // vault) is the one used. A bot is launched under `fnox exec`, which is how
 // its process gets the values.
 //
-// When a bot has no store, lasso makes one on fnox's own local provider,
+// When a bot has no store, throne makes one on fnox's own local provider,
 // age, encrypted to the bot's OWN key: `<stateDir>/bot-keys/<bot>.txt`, made
 // for that bot alone. A key decrypts one bot's store and nothing else, so
 // handing it to the machine the bot runs on exposes nothing the bot does not
@@ -15,7 +15,7 @@ import { generateKeyPairSync } from "node:crypto"
 import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { BotEnvEntry } from "@lasso/protocol"
+import type { BotEnvEntry } from "@throne/protocol"
 import type { BotFolder } from "./folder.ts"
 
 export class FnoxError extends Error {
@@ -88,7 +88,7 @@ export function newAgeKey(): AgeKey {
   }
 }
 
-/** Each bot's own age key, kept by lasso (0600 in a 0700 folder). */
+/** Each bot's own age key, kept by throne (0600 in a 0700 folder). */
 export class BotKeys {
   constructor(private readonly dir: string) {}
 
@@ -103,14 +103,14 @@ export class BotKeys {
       const text = await readFile(path, "utf8")
       const identity = text.match(/^AGE-SECRET-KEY-1[0-9A-Z]+$/m)?.[0]
       const recipient = text.match(/^# public key: (age1[0-9a-z]+)$/m)?.[1]
-      if (!identity || !recipient) throw new FnoxError(`${path} is not an age key lasso made`)
+      if (!identity || !recipient) throw new FnoxError(`${path} is not an age key throne made`)
       return { identity, recipient, path }
     }
     await mkdir(this.dir, { recursive: true, mode: 0o700 })
     const key = newAgeKey()
     await writeFile(
       path,
-      `# created: ${new Date().toISOString()} by lasso, for the bot ${bot}\n# public key: ${key.recipient}\n${key.identity}\n`,
+      `# created: ${new Date().toISOString()} by throne, for the bot ${bot}\n# public key: ${key.recipient}\n${key.identity}\n`,
       { mode: 0o600, flag: "wx" },
     )
     await chmod(path, 0o600)
@@ -163,26 +163,26 @@ const lastLine = (text: string): string =>
     .filter((line) => line !== "" && !line.startsWith("help:"))
     .at(-1) ?? ""
 
-/** A store file lasso writes for a bot that has none. */
+/** A store file throne writes for a bot that has none. */
 export const storeFile = (
   recipient: string,
 ): string => `# This bot's environment, kept by fnox (https://fnox.jdx.dev).
-# Lasso adds and removes entries through the fnox CLI. Secrets go to
-# default_provider: "lasso" encrypts them to this bot's own age key, which
-# lasso keeps. To keep them somewhere else, add a provider (fnox provider add)
+# Throne adds and removes entries through the fnox CLI. Secrets go to
+# default_provider: "throne" encrypts them to this bot's own age key, which
+# throne keeps. To keep them somewhere else, add a provider (fnox provider add)
 # and make it the default.
 root = true
-default_provider = "lasso"
+default_provider = "throne"
 
 [providers]
-lasso = { type = "age", recipients = ["${recipient}"] }
+throne = { type = "age", recipients = ["${recipient}"] }
 plain = { type = "plain" }
 `
 
 export class BotEnvironment {
   constructor(
     private readonly place: FnoxPlace,
-    /** The bot's own age key's recipient, for a store lasso makes. */
+    /** The bot's own age key's recipient, for a store throne makes. */
     private readonly recipient: () => Promise<string>,
   ) {}
 
@@ -224,7 +224,7 @@ export class BotEnvironment {
     try {
       keys = (JSON.parse(described.stdout) as { keys?: typeof keys }).keys ?? []
     } catch {
-      throw new FnoxError("fnox described the store in a way lasso does not read")
+      throw new FnoxError("fnox described the store in a way throne does not read")
     }
     const fallback = typeof toml.default_provider === "string" ? toml.default_provider : null
     return keys
@@ -320,7 +320,7 @@ export class BotEnvironment {
 export function hostPlace(options: {
   folder: string
   keyFile: string
-  /** An empty folder, so fnox loads no global config of the person who runs lasso. */
+  /** An empty folder, so fnox loads no global config of the person who runs throne. */
   configDir: string
   fnox?: string
 }): FnoxPlace {
@@ -361,7 +361,7 @@ export function hostPlace(options: {
   }
 }
 
-/** Finds fnox on a machine: on its PATH, else where `mise use -g fnox` and lasso put it. */
+/** Finds fnox on a machine: on its PATH, else where `mise use -g fnox` and throne put it. */
 const findFnox = 'f=$(command -v fnox || echo "$HOME/.local/bin/fnox"); exec "$f" "$@"'
 
 /**

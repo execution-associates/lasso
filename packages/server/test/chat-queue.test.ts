@@ -1,5 +1,5 @@
-import type { Terminal } from "@lasso/protocol"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Terminal } from "@throne/protocol"
+import type { Db } from "@throne/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
 import { ChatQueue, QueueDelivery, queuedText } from "../src/chat-queue.ts"
 import { memoryStore } from "../src/store.ts"
@@ -89,7 +89,7 @@ test("omp takes queued steering in order while working, never through a dialog",
   expect(sent).toEqual(["first\n\nsecond"])
 })
 
-test("lasso types an idle terminal's queue in as one message, and leaves a working one's", async () => {
+test("throne types an idle terminal's queue in as one message, and leaves a working one's", async () => {
   const queue = new ChatQueue(await fresh())
   const sent: Array<[string, string]> = []
   const delivery = new QueueDelivery(queue, async (address, text) => {

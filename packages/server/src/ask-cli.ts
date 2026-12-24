@@ -1,20 +1,21 @@
-// `lasso ask` (also run as `lasso-ask`) and `lasso ask wait` (also run as
-// `lasso-ask-wait`): an agent's or a bot's way to ask the person through
-// lasso's Inbox from any harness that can run a command, and to wait for the
+import { presentName } from "@throne/protocol/former-name"
+// `throne ask` (also run as `throne-ask`) and `throne ask wait` (also run as
+// `throne-ask-wait`): an agent's or a bot's way to ask the person through
+// throne's Inbox from any harness that can run a command, and to wait for the
 // answer. The asker is this terminal ($HC_TERMINAL_ID, which herdr-core sets);
-// lasso is $LASSO_URL, else this machine's (127.0.0.1:8390).
+// throne is $THRONE_URL, else this machine's (127.0.0.1:8390).
 //
 // The routes are agent-asks-http.ts's: an ask is a form to
-// `POST /api/agent-asks/mine` with `X-Lasso-Terminal`, the waits hold up to
+// `POST /api/agent-asks/mine` with `X-Throne-Terminal`, the waits hold up to
 // 50 seconds and answer one line per settled ask, and each line printed is
 // acknowledged, so a wait that is stopped and started loses nothing.
 
-export const askUsage = `Asks the person something through lasso's Inbox, from any agent or bot in one
-of lasso's terminals, on any harness that can run a command. The asker is
-this terminal ($HC_TERMINAL_ID, which herdr-core sets); lasso is $LASSO_URL,
+export const askUsage = `Asks the person something through throne's Inbox, from any agent or bot in one
+of throne's terminals, on any harness that can run a command. The asker is
+this terminal ($HC_TERMINAL_ID, which herdr-core sets); throne is $THRONE_URL,
 else this machine's.
 
-  lasso-ask "<question>" [--why <context>] [--option <label>]...
+  throne-ask "<question>" [--why <context>] [--option <label>]...
             [--option-url "<label>=<link>"]...
             [--blocking] [--quiet] [--no-other] [--key <dedupe key>] [--expires <minutes>]
       files the ask and prints it (ask_id, delivery). Give the options you
@@ -23,44 +24,44 @@ else this machine's.
       mailto: or https: (wa.me is https), up to 4096 characters, e.g.
       --option-url "Send to Curtis=sms:+15551234567&body=Running%2010%20late"
       --blocking only when you cannot go on at all without the answer.
-  lasso-ask get <ask_id>         the ask as it stands: state, choice, text
-  lasso-ask withdraw <ask_id>    takes it back: it leaves the Inbox
-  lasso-ask list [--state <state>]
+  throne-ask get <ask_id>         the ask as it stands: state, choice, text
+  throne-ask withdraw <ask_id>    takes it back: it leaves the Inbox
+  throne-ask list [--state <state>]
 
-There is nothing to wait on: once the person answers, lasso types one line
-into this terminal, "[lasso inbox] <ask_id> answered <choice> <text>" (choice
+There is nothing to wait on: once the person answers, throne types one line
+into this terminal, "[throne inbox] <ask_id> answered <choice> <text>" (choice
 "-" for their own words), or "<ask_id> dismissed" / "expired". Where the
-answer says delivery: pull, wait with: lasso-ask-wait <ask_id>
+answer says delivery: pull, wait with: throne-ask-wait <ask_id>
 Never put a secret in an ask.
 `
 
-export const askWaitUsage = `Waits for the person's answer to an agent's ask (lasso's ask_user): it prints
-one line per settled ask and nothing while it waits. Lasso holds each request
-up to 50 seconds; this asks again, and rides out a lasso restart.
+export const askWaitUsage = `Waits for the person's answer to an agent's ask (throne's ask_user): it prints
+one line per settled ask and nothing while it waits. Throne holds each request
+up to 50 seconds; this asks again, and rides out a throne restart.
 
-Lasso also types the same line into the asking agent's own terminal
-("[lasso inbox] <line>"), so an agent in a lasso terminal needs no wait at
-all. Lasso records which asks have reached their agent, by either way: each
+Throne also types the same line into the asking agent's own terminal
+("[throne inbox] <line>"), so an agent in a throne terminal needs no wait at
+all. Throne records which asks have reached their agent, by either way: each
 line is handed over once, and starting this again never loses or repeats one.
 
-  lasso-ask-wait <ask_id>
+  throne-ask-wait <ask_id>
       one line once that ask is settled, then exits:
       <ask_id> answered <choice> <text>   (choice is "-" for their own words)
       <ask_id> dismissed | expired | withdrawn
-  lasso-ask-wait --mine
+  throne-ask-wait --mine
       keeps running: one line as each of this agent's asks is settled,
       starting with any settled before and not yet delivered.
       (--new is accepted and changes nothing: what was delivered is not
       printed again, and what was not is never skipped.)
 
-The asking agent is $HC_TERMINAL_ID; lasso is $LASSO_URL, else this machine's.
+The asking agent is $HC_TERMINAL_ID; throne is $THRONE_URL, else this machine's.
 `
 
 type Env = Record<string, string | undefined>
 
-/** Lasso's address: $LASSO_URL, else this machine's, without a trailing slash. */
+/** Throne's address: $THRONE_URL, else this machine's, without a trailing slash. */
 export const askBase = (env: Env = process.env): string =>
-  (env.LASSO_URL || "http://127.0.0.1:8390").replace(/\/$/, "")
+  (env.THRONE_URL || "http://127.0.0.1:8390").replace(/\/$/, "")
 
 /** A failure the command reports on stderr and exits with. */
 class Stop extends Error {
@@ -104,17 +105,17 @@ export function askForm(question: string, args: ReadonlyArray<string>): URLSearc
     const flag = askFlags[args[at]!]
     if (!flag) {
       throw new Stop(
-        `lasso-ask: unknown argument ${args[at]} (the question is one quoted argument; lasso-ask --help)`,
+        `throne-ask: unknown argument ${args[at]} (the question is one quoted argument; throne-ask --help)`,
         2,
       )
     }
     if (flag.value !== undefined) form.append(flag.field, flag.value)
-    else form.append(flag.field, needed(args[++at], `lasso-ask: ${flag.why}`))
+    else form.append(flag.field, needed(args[++at], `throne-ask: ${flag.why}`))
   }
   return form
 }
 
-/** One request as this terminal: prints lasso's answer, and fails when lasso refused. */
+/** One request as this terminal: prints throne's answer, and fails when throne refused. */
 async function call(
   env: Env,
   method: string,
@@ -125,7 +126,7 @@ async function call(
   const terminal = env.HC_TERMINAL_ID
   if (!terminal) {
     throw new Stop(
-      "lasso-ask: HC_TERMINAL_ID: lasso-ask runs in one of lasso terminals: no HC_TERMINAL_ID here",
+      "throne-ask: HC_TERMINAL_ID: throne-ask runs in one of throne terminals: no HC_TERMINAL_ID here",
       2,
     )
   }
@@ -137,7 +138,7 @@ async function call(
     answer = await fetch(`${base}${path}${search}`, {
       method,
       headers: {
-        "x-lasso-terminal": terminal,
+        "x-throne-terminal": terminal,
         ...(form ? { "content-type": "application/x-www-form-urlencoded" } : {}),
       },
       ...(form ? { body: form.toString() } : {}),
@@ -145,13 +146,13 @@ async function call(
     })
     text = await answer.text()
   } catch {
-    throw new Stop(`lasso-ask: lasso does not answer at ${base}`, 1)
+    throw new Stop(`throne-ask: throne does not answer at ${base}`, 1)
   }
   await write(process.stdout, `${text}\n`)
   return answer.ok ? 0 : 1
 }
 
-/** `lasso ask …` / `lasso-ask …`: files, reads, withdraws or lists this terminal's asks. */
+/** `throne ask …` / `throne-ask …`: files, reads, withdraws or lists this terminal's asks. */
 export async function runAsk(args: ReadonlyArray<string>, env: Env = process.env): Promise<number> {
   try {
     const [first, ...rest] = args
@@ -160,20 +161,20 @@ export async function runAsk(args: ReadonlyArray<string>, env: Env = process.env
       return 2
     }
     if (first === "get") {
-      const id = needed(rest[0], "lasso-ask: lasso-ask get needs an ask id")
+      const id = needed(rest[0], "throne-ask: throne-ask get needs an ask id")
       return await call(env, "GET", `/api/agent-asks/mine/${id}`)
     }
     if (first === "withdraw") {
-      const id = needed(rest[0], "lasso-ask: lasso-ask withdraw needs an ask id")
+      const id = needed(rest[0], "throne-ask: throne-ask withdraw needs an ask id")
       return await call(env, "POST", `/api/agent-asks/mine/${id}/withdraw`)
     }
     if (first === "list") {
       const query = new URLSearchParams()
       for (let at = 0; at < rest.length; at += 2) {
         if (rest[at] !== "--state") {
-          throw new Stop(`lasso-ask list: unknown argument ${rest[at]}`, 2)
+          throw new Stop(`throne-ask list: unknown argument ${rest[at]}`, 2)
         }
-        query.append("state", needed(rest[at + 1], "lasso-ask: --state needs a state"))
+        query.append("state", needed(rest[at + 1], "throne-ask: --state needs a state"))
       }
       return await call(env, "GET", "/api/agent-asks/mine", undefined, query)
     }
@@ -185,7 +186,7 @@ export async function runAsk(args: ReadonlyArray<string>, env: Env = process.env
   }
 }
 
-/** One wait, as the scripts' curl made it: its status (0 when lasso did not answer) and body. */
+/** One wait, as the scripts' curl made it: its status (0 when throne did not answer) and body. */
 async function hold(url: string, ms: number): Promise<{ status: number; text: string }> {
   try {
     const answer = await fetch(url, { signal: AbortSignal.timeout(ms) })
@@ -195,7 +196,7 @@ async function hold(url: string, ms: number): Promise<{ status: number; text: st
   }
 }
 
-/** Tells lasso a line was printed: that ask has reached its agent. Tried three times. */
+/** Tells throne a line was printed: that ask has reached its agent. Tried three times. */
 async function ack(base: string, id: string) {
   for (let tries = 0; tries < 3; tries++) {
     try {
@@ -212,7 +213,7 @@ async function ack(base: string, id: string) {
   }
 }
 
-/** `lasso ask wait …` / `lasso-ask-wait …`: prints each settled ask's line once. */
+/** `throne ask wait …` / `throne-ask-wait …`: prints each settled ask's line once. */
 export async function runAskWait(
   args: ReadonlyArray<string>,
   env: Env = process.env,
@@ -228,11 +229,11 @@ export async function runAskWait(
     if (!terminal) {
       await write(
         process.stderr,
-        "lasso-ask-wait: HC_TERMINAL_ID: lasso-ask-wait --mine runs in the asking agent own terminal\n",
+        "throne-ask-wait: HC_TERMINAL_ID: throne-ask-wait --mine runs in the asking agent own terminal\n",
       )
       return 2
     }
-    // Only a lasso that does not keep deliveries reads the cursor.
+    // Only a throne that does not keep deliveries reads the cursor.
     let after = "0"
     for (;;) {
       const query = new URLSearchParams({ terminal, undelivered: "1", after, timeout: "50" })
@@ -269,14 +270,14 @@ export async function runAskWait(
 }
 
 /** The name this program was run by, when it was a link named for one of its commands. */
-export type LinkName = "lasso-ask" | "lasso-ask-wait"
+export type LinkName = "throne-ask" | "throne-ask-wait"
 
 /**
  * The command a link's name stands for. A link to the binary named
- * `lasso-ask` runs `lasso ask`, and `lasso-ask-wait` runs `lasso ask wait`;
+ * `throne-ask` runs `throne ask`, and `throne-ask-wait` runs `throne ask wait`;
  * `invoked` is the name the program was started by (process.argv0).
  */
 export function linkCommand(invoked: string): LinkName | undefined {
-  const name = invoked.slice(invoked.lastIndexOf("/") + 1)
-  return name === "lasso-ask" || name === "lasso-ask-wait" ? name : undefined
+  const name = presentName(invoked.slice(invoked.lastIndexOf("/") + 1))
+  return name === "throne-ask" || name === "throne-ask-wait" ? name : undefined
 }

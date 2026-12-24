@@ -3,7 +3,7 @@
 // nothing stored), and its stream coming back as Anthropic's events, or
 // gathered into one message for a caller that did not ask to stream.
 import { createHash } from "node:crypto"
-import type { ProviderModel } from "@lasso/protocol"
+import type { ProviderModel } from "@throne/protocol"
 import { type Failure, failureFor, isObject, type Json, list } from "./anthropic.ts"
 import { estimateTokens, reasoningEffort, type StreamEvent, type Usage } from "./openai.ts"
 
@@ -340,7 +340,7 @@ const streamFailureOf = (error: unknown): { type: string; message: string } => {
     return { type: "invalid_request_error", message: `prompt is too long${detail}` }
   }
   if (/rate[ _-]?limit|too many requests/i.test(`${code} ${said}`)) {
-    return { type: "rate_limit_error", message: `codex is rate limiting lasso${detail}` }
+    return { type: "rate_limit_error", message: `codex is rate limiting throne${detail}` }
   }
   return { type: "overloaded_error", message: `codex failed while answering${detail}` }
 }

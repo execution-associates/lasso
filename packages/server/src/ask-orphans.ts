@@ -1,6 +1,6 @@
-// Takes back the asks of agents that are gone. Lasso's own close and archive
+// Takes back the asks of agents that are gone. Throne's own close and archive
 // withdraw a terminal's asks (api.ts), but a terminal can leave by other roads:
-// removed in herdr, `hc rm`, another lasso on the same herdr-core. Its ask
+// removed in herdr, `hc rm`, another throne on the same herdr-core. Its ask
 // would then sit in the Inbox with nobody left to read the answer.
 //
 // The rules:
@@ -13,7 +13,7 @@
 // - Another machine's ask is judged only while that machine has terminals in
 //   the fleet: an unreachable machine's terminals are not gone.
 // - An ask with no terminal (claude.ai and other MCP callers) is never one.
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import type { AgentAsks } from "./agent-asks.ts"
 import { type AskSession, inherited } from "./ask-delivery.ts"
 

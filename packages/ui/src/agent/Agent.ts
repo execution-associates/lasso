@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import type { Changes as FolderChanges, Terminal } from "@lasso/protocol"
+import type { Changes as FolderChanges, Terminal } from "@throne/protocol"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { endLabel, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
@@ -80,7 +80,7 @@ const Diff = (h: Html.H<AppMessage>, change: FileChange) =>
 
 /**
  * The Changes tab: the files the agent changed, each a row that unfolds its
- * diff beneath it (several at once), as lasso 8 had them. They start folded;
+ * diff beneath it (several at once), as throne 8 had them. They start folded;
  * Expand all and Collapse all act on every one.
  */
 export const Changes = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) => {
@@ -214,7 +214,7 @@ export const AgentView = (
   const id = idOf(terminal)
   const folder = model.world.changes[terminal.address]
   const machine = machineOf(terminal.address) ?? (model.world.core || "this machine")
-  const branch = terminal.labels["lasso.branch"] ?? folder?.branch ?? undefined
+  const branch = terminal.labels["throne.branch"] ?? folder?.branch ?? undefined
   const meta = [projectOf(terminal).split(" · ")[0] ?? "", ...(branch ? [branch] : []), machine]
   const changed = model.world.changes[terminal.address]
   const hasChanges = paneHasChanges(model, id, terminal)
@@ -309,7 +309,7 @@ export const AgentView = (
           ),
       ],
     }),
-    // Other mods' panes, mirrored by the lasso mod, above the chat (the terminal draws its own).
+    // Other mods' panes, mirrored by the throne mod, above the chat (the terminal draws its own).
     viewOf(model, terminal) === "chat" &&
       h.section
         .key(`panes-${terminal.address}`)

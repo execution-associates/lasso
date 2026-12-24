@@ -1,5 +1,5 @@
 import type { Html } from "@effect/ui/html"
-import { claudeColourKeys, claudeColourRoles, lassoThemeFonts } from "@lasso/protocol"
+import { claudeColourKeys, claudeColourRoles, throneThemeFonts } from "@throne/protocol"
 import {
   ansiPairs,
   claudeLabels,
@@ -344,8 +344,8 @@ const shapeTab = (h: H, theme: ThemeDef) => {
   const reset = (key: string, isSet: boolean) =>
     isSet &&
     Button(h, { kind: "quiet", label: "↺" })
-      .attr("aria-label", `Back to lasso's own ${key}`)
-      .attr("title", "Back to lasso's own")
+      .attr("aria-label", `Back to throne's own ${key}`)
+      .attr("title", "Back to throne's own")
       .on("click", AppMessage.EditedThemeShape({ id: theme.id, key, value: "" }))
   const choice = <K extends string>(
     key: string,
@@ -473,7 +473,7 @@ const shapeTab = (h: H, theme: ThemeDef) => {
   ]
 }
 
-/** Lasso's own controls drawn in the theme's shape. */
+/** Throne's own controls drawn in the theme's shape. */
 const ShapeSample = (h: H, theme: ThemeDef) =>
   h.div
     .key("shape-sample")
@@ -542,7 +542,7 @@ const claudeTab = (h: H, theme: ThemeDef, mention: boolean) => {
           h,
           fromTheme
             ? "Each of Claude Code's colours comes from one of this theme's roles. Pick one to set it by hand; ↺ gives it back to its role."
-            : "Claude Code paints with the terminal's 16 colours alone, and lasso's prompt border.",
+            : "Claude Code paints with the terminal's 16 colours alone, and throne's prompt border.",
         ),
       ),
     fromTheme &&
@@ -601,8 +601,8 @@ const typeTab = (h: H, theme: ThemeDef) => [
         h.input
           .id(`font-${row.key}`)
           .class(fieldClass("max-w-field font-mono text-12"))
-          .attr("placeholder", lassoThemeFonts[row.key])
-          .value(theme.fonts[row.key] === lassoThemeFonts[row.key] ? "" : theme.fonts[row.key])
+          .attr("placeholder", throneThemeFonts[row.key])
+          .value(theme.fonts[row.key] === throneThemeFonts[row.key] ? "" : theme.fonts[row.key])
           .on("change", ({ value }) =>
             AppMessage.EditedThemeFont({ id: theme.id, key: row.key, value }),
           ),
@@ -845,7 +845,7 @@ export const ThemeEditor = (h: H, model: AppModel, theme: ThemeDef) => {
       : h.div
           .class("theme-builtin flex flex-wrap items-center gap-3 text-13 text-muted")
           .children(
-            "One of lasso's own themes: its colours stay as they are. Its backdrop and texture here are yours.",
+            "One of throne's own themes: its colours stay as they are. Its backdrop and texture here are yours.",
             Button(h, { label: "Duplicate and edit" }).on(
               "click",
               AppMessage.DuplicatedTheme({ id: theme.id }),

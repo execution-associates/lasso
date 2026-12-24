@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { runAction } from "../src/actions.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
 import { type Caller, owner } from "../src/gateway/registry.ts"
@@ -456,17 +456,17 @@ test("a bot asking from its own terminal is that bot, and an unknown terminal se
 
 test("an agent a bot started is the bot's, however far down; one whose parent is gone is nobody's", () => {
   const at = (address: string, labels: Record<string, string>) =>
-    ({ address, live: true, name: null, labels: { "lasso.kind": "agent", ...labels } }) as never
+    ({ address, live: true, name: null, labels: { "throne.kind": "agent", ...labels } }) as never
   const all = [
-    at("t1", { "lasso.kind": "bot", "lasso.bot": "ops" }),
-    at("t2", { "lasso.parent": "bot:ops" }),
-    at("t3", { "lasso.parent": "t2" }),
+    at("t1", { "throne.kind": "bot", "throne.bot": "ops" }),
+    at("t2", { "throne.parent": "bot:ops" }),
+    at("t3", { "throne.parent": "t2" }),
     at("t4", {}),
-    at("t5", { "lasso.parent": "t4" }),
-    at("t6", { "lasso.parent": "t99" }),
-    at("t7", { "lasso.parent": "t1" }),
+    at("t5", { "throne.parent": "t4" }),
+    at("t6", { "throne.parent": "t99" }),
+    at("t7", { "throne.parent": "t1" }),
     // Moved to the top (move_agent): its parent is empty.
-    at("t8", { "lasso.parent": "" }),
+    at("t8", { "throne.parent": "" }),
   ]
   const of = (address: string) => botOfTerminal(all, address)
   expect(["t1", "t2", "t3", "t7"].map(of)).toEqual(["ops", "ops", "ops", "ops"])

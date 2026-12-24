@@ -31,7 +31,7 @@ export interface AccessOptions {
   readonly emails?: ReadonlyArray<string> | (() => ReadonlyArray<string>)
   /**
    * Service tokens admitted beside those people, by client id
-   * (LASSO_ACCESS_SERVICE_TOKENS): how an agent's headless browser verifies the
+   * (THRONE_ACCESS_SERVICE_TOKENS): how an agent's headless browser verifies the
    * deployed UI. Only read while `emails` limits who is admitted.
    */
   readonly serviceTokens?: ReadonlyArray<string>
@@ -180,18 +180,18 @@ export function accessFromEnv(
   env: Record<string, string | undefined>,
   emails?: () => ReadonlyArray<string>,
 ): AccessVerifier | undefined {
-  const team = env.LASSO_ACCESS_TEAM?.trim()
+  const team = env.THRONE_ACCESS_TEAM?.trim()
   const list = (value: string | undefined) =>
     (value ?? "")
       .split(",")
       .map((one) => one.trim())
       .filter((one) => one !== "")
-  const audiences = list(env.LASSO_ACCESS_AUD)
+  const audiences = list(env.THRONE_ACCESS_AUD)
   if (!team || audiences.length === 0) return undefined
   return new AccessVerifier({
     team,
     audiences,
-    emails: emails ?? list(env.LASSO_ACCESS_EMAILS),
-    serviceTokens: list(env.LASSO_ACCESS_SERVICE_TOKENS),
+    emails: emails ?? list(env.THRONE_ACCESS_EMAILS),
+    serviceTokens: list(env.THRONE_ACCESS_SERVICE_TOKENS),
   })
 }

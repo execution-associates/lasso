@@ -1,26 +1,26 @@
-// `lasso tap`: the proxy a Claude Code agent lasso starts sends its traffic
+// `throne tap`: the proxy a Claude Code agent throne starts sends its traffic
 // through (HTTPS_PROXY), so its Chat can stream (tap.ts). It is its own
-// process under its own unit (deploy/host/lasso-tap.service.in), so a lasso
+// process under its own unit (deploy/host/throne-tap.service.in), so a throne
 // restart or deploy never cuts an agent's reply or its network.
 //
 // Claude Code's base URL stays Anthropic's: under any other its feature
 // flags, and with them Remote Control, are off. Instead:
 //
 // - CONNECT to api.anthropic.com:443 is decrypted, with a certificate from
-//   lasso's own authority, which may sign for api.anthropic.com and nothing
-//   else (an X.509 name constraint). Only agents lasso starts trust it
+//   throne's own authority, which may sign for api.anthropic.com and nothing
+//   else (an X.509 name constraint). Only agents throne starts trust it
 //   (NODE_EXTRA_CA_CERTS); its key never leaves this folder.
 // - CONNECT to a host the person allow-listed for a network secret (Settings
 //   › Server, network-secrets.ts) is decrypted too, with a certificate from
 //   that host's own authority, which may sign for that one name. Its requests
-//   go on to the host with the rule's header set to the credential lasso
+//   go on to the host with the rule's header set to the credential throne
 //   handed the tap (tap-inject.ts). Agents and bots trust these authorities
 //   through one file, trust.pem, which holds api.anthropic.com's and every
 //   allow-listed host's.
 // - CONNECT anywhere else is a tunnel: bytes both ways, never read.
 // - A plain http:// request (absolute-form) is passed on as it came.
 //
-// It listens on loopback only. lasso reads it on a socket in its state folder
+// It listens on loopback only. throne reads it on a socket in its state folder
 // (tap.sock): whether it is up, and each session's live events; and hands it
 // the network secrets' rules there, credentials included, kept in memory only.
 import {
@@ -39,19 +39,19 @@ import { stateDir } from "./store.ts"
 import { Tap } from "./tap.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
 
-/** The proxy's loopback port: `LASSO_TAP_PORT`, else this. */
+/** The proxy's loopback port: `THRONE_TAP_PORT`, else this. */
 export const defaultTapPort = 8380
 
 export const tapDir = () => join(stateDir(), "tap")
-/** The socket lasso reads the tap on. */
+/** The socket throne reads the tap on. */
 export const tapSocket = () => join(tapDir(), "tap.sock")
 
 /**
  * What the tap says of itself: where agents reach it, the authorities they
  * trust (`ca`, for NODE_EXTRA_CA_CERTS), and, while any host is allow-listed,
- * the system's authorities with lasso's (`bundle`, for clients that take one
+ * the system's authorities with throne's (`bundle`, for clients that take one
  * file in place of the system's). `hosts` are the allow-listed hosts it
- * decrypts, and `generation` names the rules lasso last handed it.
+ * decrypts, and `generation` names the rules throne last handed it.
  */
 export interface TapStatus {
   readonly proxy: string
@@ -95,7 +95,7 @@ export function ensureCertificates(
       "distinguished_name=dn",
       "prompt=no",
       "[dn]",
-      host === anthropic ? "CN=lasso tap" : `CN=lasso tap for ${host}`,
+      host === anthropic ? "CN=throne tap" : `CN=throne tap for ${host}`,
       "[ca]",
       "basicConstraints=critical,CA:TRUE,pathlen:0",
       "keyUsage=critical,keyCertSign,cRLSign",
@@ -191,10 +191,10 @@ const replace = (path: string, text: string) => {
 }
 
 /**
- * The files agents and bots are told to trust: trust.pem, lasso's
+ * The files agents and bots are told to trust: trust.pem, throne's
  * authorities (api.anthropic.com's and each allow-listed host's), and, while
  * a host is allow-listed, system-trust.pem, the system's authorities then
- * lasso's, for clients (curl, Python, Go) whose setting replaces the system's.
+ * throne's, for clients (curl, Python, Go) whose setting replaces the system's.
  * That file is never taken away: it is offered to new sessions only while a
  * host is listed, but rewritten from then on, since running ones still read it.
  */
@@ -316,7 +316,7 @@ export function routeOf(
  * The allow-listed hosts the tap decrypts: each its own authority and a TLS
  * server on loopback with that host's certificate, whose requests go on with
  * the host's rules (tap-inject.ts). The rules, credentials and all, live
- * here in memory only; lasso hands them over again whenever the tap's
+ * here in memory only; throne hands them over again whenever the tap's
  * generation is not its own (a restart, a change in Settings).
  */
 export class NetworkHosts {
@@ -331,7 +331,7 @@ export class NetworkHosts {
     /** Where a host's requests go; a test points it elsewhere. */
     private readonly origin?: (host: string) => string,
   ) {
-    // Until lasso hands the rules over, the authorities kept from before are
+    // Until throne hands the rules over, the authorities kept from before are
     // trusted and nothing is decrypted: those hosts are tunnels meanwhile.
     this.trust = writeTrust(dir, keptHosts(dir), system)
   }
@@ -347,7 +347,7 @@ export class NetworkHosts {
   }
 
   /**
-   * Takes lasso's rules: a host no rule names any more loses its authority,
+   * Takes throne's rules: a host no rule names any more loses its authority,
    * its key with it. Every host's authority and server is made first; only
    * when all are up do the rules change, so a failure leaves the tap as it was.
    */
@@ -395,7 +395,7 @@ export class NetworkHosts {
   }
 }
 
-/** The rules lasso hands the tap, as it hands them, or undefined when they are not that. */
+/** The rules throne hands the tap, as it hands them, or undefined when they are not that. */
 export function rulesOf(body: unknown):
   | {
       generation: string
@@ -441,12 +441,12 @@ export function rulesOf(body: unknown):
   return { generation, rules: kept, masks: keptMasks, unmasked: keptUnmasked }
 }
 
-/** The process `lasso tap` runs: until it is stopped. */
+/** The process `throne tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
   const dir = tapDir()
   const certs = ensureCertificates(dir)
   const tap = new Tap()
-  const port = Number(process.env.LASSO_TAP_PORT ?? defaultTapPort)
+  const port = Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
   const control = tapSocket()
   rmSync(control, { force: true })
 
@@ -460,7 +460,7 @@ export async function runTap(): Promise<void> {
     fetch: (request) => tap.serve(request, new URL(request.url).pathname),
   })
 
-  // The hosts allow-listed for network secrets, once lasso hands their rules over.
+  // The hosts allow-listed for network secrets, once throne hands their rules over.
   const network = new NetworkHosts(dir)
   const status = (): TapStatus => ({
     proxy: `http://127.0.0.1:${port}`,
@@ -474,7 +474,7 @@ export async function runTap(): Promise<void> {
     fetch: async (request) => {
       const url = new URL(request.url)
       if (url.pathname === "/healthz") return Response.json(status())
-      // The network secrets' rules, from lasso (network-secrets.ts): never logged, never kept on disk.
+      // The network secrets' rules, from throne (network-secrets.ts): never logged, never kept on disk.
       if (url.pathname === "/rules" && request.method === "PUT") {
         const given = rulesOf(await request.json().catch(() => undefined))
         if (!given) return new Response("bad rules", { status: 400 })
@@ -577,7 +577,7 @@ export async function runTap(): Promise<void> {
       },
     },
   })
-  console.log(`lasso tap: proxy on 127.0.0.1:${port}, control on ${control}`)
+  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${control}`)
   // The listeners keep the process alive.
   await new Promise(() => {})
 }

@@ -4,7 +4,7 @@
 // stale todo at once, and Mark reviewed says it was read through.
 import { Command, Router, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { PlanSnapshot, Review, type RhythmView, type TaskView } from "@lasso/protocol"
+import { PlanSnapshot, Review, type RhythmView, type TaskView } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, planRoute, projectRoute } from "../routes.ts"
 import { buttonClass } from "../ui/Button.ts"

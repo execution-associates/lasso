@@ -1,4 +1,4 @@
-// Every modal: the ui-kit's headless Dialog with lasso's look. The kit owns
+// Every modal: the ui-kit's headless Dialog with throne's look. The kit owns
 // what a hand-rolled <dialog> got wrong: a press outside the popup, Escape and
 // Android's back each ask to close, focus moves in on open and back to where
 // it was on close, and Tab stays inside. The caller owns whether it is open,

@@ -9,6 +9,7 @@ import {
   queuePageState,
   type StateRequest,
 } from "./page-bridge.ts"
+import { FORMER_NAME } from "@throne/protocol"
 
 it("only the mounted frame can announce readiness and emit small JSON events", () => {
   const frame = document.createElement("iframe")
@@ -27,26 +28,26 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
   const send = (data: unknown, from: Window = source) =>
     window.dispatchEvent(new MessageEvent("message", { source: from, data }))
   try {
-    send({ lasso: 1, type: "ready" }, window)
-    send({ lasso: 2, type: "ready" })
+    send({ throne: 1, type: "ready" }, window)
+    send({ throne: 2, type: "ready" })
     expect(post).not.toHaveBeenCalled()
     const port = { postMessage: post, close: vi.fn() }
-    send({ lasso: 1, type: "ready", port })
-    send({ lasso: 1, type: "ready", secret: "bad", port })
+    send({ throne: 1, type: "ready", port })
+    send({ throne: 1, type: "ready", secret: "bad", port })
     expect(post).not.toHaveBeenCalled()
-    send({ lasso: 1, type: "ready", secret: "good", port })
+    send({ throne: 1, type: "ready", secret: "good", port })
     expect(post).toHaveBeenCalledWith({
       secret: "good",
-      lasso: 1,
+      throne: 1,
       type: "hello",
       viewer: { role: "owner", name: "person@example.org" },
       page: { id: "abc", title: "Report" },
     })
-    const event = { secret: "good", lasso: 1, type: "event", name: "pick", data: 1 }
+    const event = { secret: "good", throne: 1, type: "event", name: "pick", data: 1 }
     send({ ...event, secret: "bad" })
     send({ ...event, secret: undefined })
     send(event, window)
-    send({ ...event, lasso: 0 })
+    send({ ...event, throne: 0 })
     send({ ...event, data: "é".repeat(4096) })
     send({ ...event, data: 1n })
     send({ ...event, name: "x".repeat(9 * 1024) })
@@ -58,7 +59,7 @@ it("only the mounted frame can announce readiness and emit small JSON events", (
     expect(emit).toHaveBeenCalledWith(JSON.stringify({ name: "pick", data: 1 }))
     expect(sendToPage("someone-else", "abc", 42)).toBe(0)
     expect(sendToPage("agent", "abc", 42)).toBe(1)
-    expect(post).toHaveBeenLastCalledWith({ secret: "good", lasso: 1, type: "message", data: 42 })
+    expect(post).toHaveBeenLastCalledWith({ secret: "good", throne: 1, type: "message", data: 42 })
   } finally {
     stop()
   }
@@ -84,16 +85,16 @@ it("the page script delegates clicks, clips values and submits form fields as da
     { on: "submit", selector: "form", name: "save", pick: ["row", "pass"] },
   ]
   // Use the same source the server embeds, with a stand-in for the parent.
-  new Function("window", "document", "rules", `${script}\nwindow.lasso.forward(rules)`)(
+  new Function("window", "document", "rules", `${script}\nwindow.throne.forward(rules)`)(
     page,
     doc,
     rules,
   )
-  expect(postMessage).toHaveBeenCalledWith({ lasso: 1, type: "ready" }, "*")
+  expect(postMessage).toHaveBeenCalledWith({ throne: 1, type: "ready" }, "*")
   doc.querySelector("span")!.dispatchEvent(new Event("click", { bubbles: true }))
   expect(postMessage).toHaveBeenLastCalledWith(
     {
-      lasso: 1,
+      throne: 1,
       type: "event",
       name: "pick",
       data: { "dataset.id": "one", textContent: "OK", value: "z".repeat(4000) },
@@ -104,7 +105,7 @@ it("the page script delegates clicks, clips values and submits form fields as da
   doc.querySelector("form")!.dispatchEvent(submit)
   expect(submit.defaultPrevented).toBe(true)
   expect(postMessage).toHaveBeenLastCalledWith(
-    { lasso: 1, type: "event", name: "save", data: { fields: { size: "2", row: "a" } } },
+    { throne: 1, type: "event", name: "save", data: { fields: { size: "2", row: "a" } } },
     "*",
   )
 })
@@ -134,7 +135,7 @@ it("the shell binds state requests and responses to one frame and skips it for c
           source,
           origin: "https://example.test",
           data: {
-            lasso: 1,
+            throne: 1,
             type: "state",
             id: 42,
             op: "set",
@@ -161,14 +162,14 @@ it("the shell binds state requests and responses to one frame and skips it for c
     })
     pageStateResult(req, { ok: true, rev: 1 })
     expect(origin.postMessage).toHaveBeenCalledWith(
-      { lasso: 1, type: "state.result", id: 42, ok: true, rev: 1 },
+      { throne: 1, [FORMER_NAME]: 1, type: "state.result", id: 42, ok: true, rev: 1 },
       "https://example.test",
     )
     expect(peer.postMessage).not.toHaveBeenCalled()
     const change = { scope: "shared", key: "count", value: 1, rev: 1, by: "owner" }
     pageStateChange({ ...change, page: "agent", id: "app", origin: req.frame })
     expect(peer.postMessage).toHaveBeenCalledWith(
-      { ...change, lasso: 1, type: "state.change" },
+      { ...change, throne: 1, [FORMER_NAME]: 1, type: "state.change" },
       "https://example.test",
     )
     expect(origin.postMessage).toHaveBeenCalledTimes(1)
@@ -180,7 +181,7 @@ it("the shell binds state requests and responses to one frame and skips it for c
     await pageStateChange(hint, load)
     expect(load).toHaveBeenCalledTimes(1)
     expect(peer.postMessage).toHaveBeenLastCalledWith(
-      { ...change, value: 2, rev: 2, lasso: 1, type: "state.change" },
+      { ...change, value: 2, rev: 2, throne: 1, [FORMER_NAME]: 1, type: "state.change" },
       "https://example.test",
     )
     await pageStateChange({ ...hint, rev: 1 }, load)
@@ -196,7 +197,7 @@ type TestPage = {
   name: string
   localStorage: Storage
   sessionStorage: Storage
-  lasso: {
+  throne: {
     state: {
       get: (key: string) => Promise<unknown>
       keys: (prefix?: string) => Promise<string[]>
@@ -241,7 +242,7 @@ const sandbox = async () => {
         if (msg.op === "set" && msg.scope === "mine") stored.set(msg.key!, msg.value!)
         if (msg.op === "delete" && msg.scope === "mine") stored.delete(msg.key!)
         const keys = [...stored.keys()].filter((key) => key.startsWith(msg.prefix ?? ""))
-        const data = { lasso: 1, type: "state.result", id: msg.id, ok: true, keys, rev: ++rev }
+        const data = { throne: 1, type: "state.result", id: msg.id, ok: true, keys, rev: ++rev }
         const reply = () => receive({ source: parent, data })
         if (hold) replies.push(reply)
         else reply()
@@ -256,7 +257,7 @@ const sandbox = async () => {
       addEventListener: (_type: string, fn: typeof receive) => {
         receive = fn
       },
-      __lassoStorage: {
+      __throneStorage: {
         entries: [...stored].filter(([k]) => !omitted.includes(k)).map(([k, v]) => [k, v, rev]),
         omitted: omitted.map((k) => [k, 10, rev]),
       },
@@ -273,7 +274,7 @@ const sandbox = async () => {
       change: (key: string, value: string | undefined, version: number) =>
         receive({
           source: parent,
-          data: { lasso: 1, type: "state.change", scope: "mine", key, value, rev: version },
+          data: { throne: 1, type: "state.change", scope: "mine", key, value, rev: version },
         }),
     }
   }
@@ -303,14 +304,14 @@ it("sandbox storage preloads synchronously, keeps session data per tab and imple
   page.sessionStorage.temp = "x"
   expect(Object.keys(local)).toEqual(["second", "third"])
   expect(JSON.parse(JSON.stringify(local))).toEqual({ second: "2", third: "3" })
-  expect(await page.lasso.state.keys("ls:")).toEqual(["ls:second", "ls:third"])
+  expect(await page.throne.state.keys("ls:")).toEqual(["ls:second", "ls:third"])
   const reload = load(page.name).page
   expect(reload.localStorage.second).toBe("2")
   expect(reload.localStorage.third).toBe("3")
   expect(reload.sessionStorage.getItem("temp")).toBe("x")
   expect(load().page.sessionStorage.getItem("temp")).toBeNull()
   const listener = vi.fn()
-  const unsubscribe = page.lasso.state.on(listener)
+  const unsubscribe = page.throne.state.on(listener)
   change("ls:third", "older", 1)
   expect(local.third).toBe("3")
   change("ls:third", "4", 6)
@@ -333,7 +334,7 @@ it("sandbox storage preloads synchronously, keeps session data per tab and imple
   expect(partial.localStorage.length).toBe(1)
   partial.localStorage.clear()
   expect(partial.localStorage.length).toBe(0)
-  expect(await partial.lasso.state.keys()).toEqual([])
+  expect(await partial.throne.state.keys()).toEqual([])
 })
 
 it("storage posts all writes immediately, and rejects oversized keys and data synchronously", async () => {
@@ -361,7 +362,7 @@ it("storage posts all writes immediately, and rejects oversized keys and data sy
 it("nested frames keep storage in memory and state rejects immediately", async () => {
   const { load } = await sandbox()
   const { page, post } = load("", true)
-  await expect(page.lasso.state.get("k")).rejects.toThrow(/nested frame/)
+  await expect(page.throne.state.get("k")).rejects.toThrow(/nested frame/)
   page.localStorage.setItem("k", "v")
   expect(page.localStorage.k).toBe("v")
   expect(post.mock.calls.filter(([msg]) => msg.type === "state")).toEqual([])
@@ -380,7 +381,7 @@ it("address pages keep native storage and a missing state response times out", a
   expect(page.sessionStorage).toBe(window.sessionStorage)
   vi.useFakeTimers()
   try {
-    const request = (page as unknown as TestPage).lasso.state.get("missing")
+    const request = (page as unknown as TestPage).throne.state.get("missing")
     const failure = expect(request).rejects.toThrow(/timed out/)
     await vi.advanceTimersByTimeAsync(16000)
     await failure
@@ -394,7 +395,7 @@ it("the injected bridge rejects unsigned or incorrect replies", async () => {
   const page = {
     addEventListener: vi.fn(),
     parent: { postMessage: vi.fn() },
-    __lassoBridge: "right",
+    __throneBridge: "right",
   }
   const port = { onmessage: vi.fn() }
   const doc = document.implementation.createHTMLDocument()
@@ -408,16 +409,16 @@ it("the injected bridge rejects unsigned or incorrect replies", async () => {
   )
   page.addEventListener.mock.calls[0]![1]({
     source: page.parent,
-    data: { lasso: 1, type: "hello" },
+    data: { throne: 1, type: "hello" },
   })
-  expect(doc.body.textContent).toContain("Reload the lasso tab")
+  expect(doc.body.textContent).toContain("Reload the throne tab")
   const receive = vi.fn()
-  ;(page as unknown as { lasso: { on: (type: string, fn: typeof receive) => void } }).lasso.on(
+  ;(page as unknown as { throne: { on: (type: string, fn: typeof receive) => void } }).throne.on(
     "message",
     receive,
   )
   for (const secret of [undefined, "bad", "right"])
-    port.onmessage({ data: { lasso: 1, type: "message", secret, data: secret } })
+    port.onmessage({ data: { throne: 1, type: "message", secret, data: secret } })
   expect(receive.mock.calls).toEqual([["right"]])
 })
 
@@ -444,8 +445,8 @@ it("emit resolves matching parent replies out of order and times out without one
   const parent = { postMessage: vi.fn() }
   const page = { parent, addEventListener: vi.fn() }
   new Function("window", script)(page)
-  const { emit } = (page as unknown as { lasso: { emit: (name: string) => Promise<unknown> } })
-    .lasso
+  const { emit } = (page as unknown as { throne: { emit: (name: string) => Promise<unknown> } })
+    .throne
   const receive = page.addEventListener.mock.calls[0]![1]
   vi.useFakeTimers()
   try {
@@ -456,7 +457,7 @@ it("emit resolves matching parent replies out of order and times out without one
       receive({
         source,
         data: {
-          lasso: 1,
+          throne: 1,
           type: "event.result",
           id: parent.postMessage.mock.calls[n]![0].id,
           accepted,
@@ -492,7 +493,7 @@ it("the shell returns only the sending frame's outcome, even for identical Page 
         new MessageEvent("message", {
           source,
           origin: "https://example.test",
-          data: { lasso: 1, type: "event", id: "1", name: "pick", data },
+          data: { throne: 1, type: "event", id: "1", name: "pick", data },
         }),
       )
     const post = async () => {
@@ -510,7 +511,7 @@ it("the shell returns only the sending frame's outcome, even for identical Page 
     b.send(2)
     const check = (result: object) =>
       expect(a.postMessage).toHaveBeenLastCalledWith(
-        { lasso: 1, type: "event.result", id: "1", ...result },
+        { throne: 1, [FORMER_NAME]: 1, type: "event.result", id: "1", ...result },
         "https://example.test",
       )
     a.send("é".repeat(4096))
@@ -554,10 +555,16 @@ it("an address Page receives only the role even if its caller supplies a name", 
   )
   try {
     window.dispatchEvent(
-      new MessageEvent("message", { source, origin, data: { lasso: 1, type: "ready" } }),
+      new MessageEvent("message", { source, origin, data: { throne: 1, type: "ready" } }),
     )
     expect(postMessage).toHaveBeenCalledWith(
-      { lasso: 1, type: "hello", viewer: { role: "owner" }, page: { id: "app", title: "App" } },
+      {
+        throne: 1,
+        [FORMER_NAME]: 1,
+        type: "hello",
+        viewer: { role: "owner" },
+        page: { id: "app", title: "App" },
+      },
       origin,
     )
   } finally {

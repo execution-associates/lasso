@@ -2,9 +2,9 @@ import type { DocStore } from "./docs.ts"
 import type { DocSockets } from "./docs-socket.ts"
 import { DocShareLink } from "./doc-share-link.ts"
 import { failure } from "./share-error.ts"
-import { docShareProtocol } from "@lasso/docs"
-import { shareErrors, shareErrorText } from "@lasso/protocol"
-import type { Db } from "@lasso/chat-server/pg"
+import { docShareProtocol } from "@throne/docs"
+import { shareErrors, shareErrorText } from "@throne/protocol"
+import type { Db } from "@throne/chat-server/pg"
 import type { PageState } from "./page-state.ts"
 import type { PageEvents } from "./page-events.ts"
 import type { PageMessages } from "./page-messages.ts"
@@ -95,7 +95,7 @@ function metadata(value: string) {
 // Reserved outside the terminal and bot pane namespaces. Doc ownership survives the requesting agent.
 export const docScope = "@docs"
 /**
- * The person, as the owner of a share they made from lasso's own pages of a
+ * The person, as the owner of a share they made from throne's own pages of a
  * page whose agent has ended (the Library). Outside every agent's and bot's
  * identity. Its agent, opening the page again, takes the share back (reclaim).
  */
@@ -242,7 +242,7 @@ export class Shares {
   }
   /**
    * Who owns a share of this page: its agent or bot while it is there. For the
-   * person in lasso's own pages (person), a page the Library keeps whose agent
+   * person in throne's own pages (person), a page the Library keeps whose agent
    * has ended is theirs, and so is such a page's share its ended agent left.
    */
   private async ownerFor(page: string, id: string, person: boolean, row?: Row) {
@@ -419,7 +419,7 @@ export class Shares {
         return
       if (!(await this.access(r, edge, titleOf(source))) && r.page === docScope) {
         // A Worker deployed before Docs accepts a Doc's access but serves only
-        // the Page shell. Upgrade lasso's own Worker (setup checks INSTALL_ID)
+        // the Page shell. Upgrade throne's own Worker (setup checks INSTALL_ID)
         // and ask again. Page shares on it keep their storage through the update.
         try {
           await setup(
@@ -457,14 +457,14 @@ export class Shares {
       )
     })
   }
-  /** True when the Worker confirms it speaks this lasso's Doc protocol. */
+  /** True when the Worker confirms it speaks this throne's Doc protocol. */
   private async access(r: Row, edge: Edge, title: string) {
     const { visibility, people, anonymousWrite } = config(r)
     const reply = await edge.post<{ protocol?: unknown } | null>("access", {
       base: base(r),
       ...(r.page === docScope ? { kind: "doc" } : {}),
       title,
-      owner: "Lasso",
+      owner: "Throne",
       visibility,
       people,
       anonymousWrite,
@@ -490,7 +490,7 @@ export class Shares {
     local = false,
     approval?: Proposal,
     expected?: string | null,
-    /** Asked by the person in lasso's own pages, who may share a page whose agent has ended. */
+    /** Asked by the person in throne's own pages, who may share a page whose agent has ended. */
     person = false,
   ) {
     this.writable(page)
@@ -604,8 +604,8 @@ export class Shares {
         `The link will be ${base({ host: c.host, slug })} on the Cloudflare account “${plain(account?.label) || "Shared Pages"}”.`,
         c.visibility === "private"
           ? doc
-            ? "Only you can open this Doc in lasso."
-            : "Only you can open this Page in lasso."
+            ? "Only you can open this Doc in throne."
+            : "Only you can open this Page in throne."
           : c.visibility === "public"
             ? doc
               ? "Anyone with the link can view this Doc."
@@ -614,7 +614,7 @@ export class Shares {
         ...(c.visibility === "private"
           ? []
           : Object.entries(c.people).map(([email, role]) => `${email} can ${role}.`)),
-        mail.length ? `Lasso will email ${mail.join(", ")}.` : "No one will get an email.",
+        mail.length ? `Throne will email ${mail.join(", ")}.` : "No one will get an email.",
         c.visibility === "public" && c.anonymousWrite && "Anyone can change or delete shared data.",
         c.visibility === "public" &&
           c.pushAnonymous &&
@@ -622,7 +622,7 @@ export class Shares {
         doc
           ? false
           : skipped.length
-            ? `Lasso will skip ${skipped.map((name) => `“${plain(name)}”`).join(", ")}.`
+            ? `Throne will skip ${skipped.map((name) => `“${plain(name)}”`).join(", ")}.`
             : "No files will be skipped.",
       ]
         .filter(Boolean)
@@ -1004,7 +1004,7 @@ export class Shares {
       if (r.retry_at <= Date.now()) this.background("delete:" + r.slug, () => this.erase(r))
       return
     }
-    // Recover a deletion even if lasso stopped between the Doc commit and its change callback.
+    // Recover a deletion even if throne stopped between the Doc commit and its change callback.
     const doc =
       r.page === docScope
         ? await this.db.get<{ title: string }>(

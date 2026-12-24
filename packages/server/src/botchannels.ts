@@ -4,18 +4,19 @@
 // --dangerously-load-development-channels (the bot's `channel` and
 // `channels`), and which declares the `claude/channel` capability: it pushes
 // messages INTO the session, so people and jobs reach the bot through it, and
-// the bot answers with its tools. lasso-chat is one whenever the bot is
-// connected to lasso's chat. Every other server of its .mcp.json only offers
+// the bot answers with its tools. throne-chat is one whenever the bot is
+// connected to throne's chat. Every other server of its .mcp.json only offers
 // tools the bot may call; nothing reaches the bot through it.
 //
 // The launch is what decides (authoritative). Whether a server declares the
 // capability is read cheaply where it can be: its script or program, when its
 // .mcp.json names one by path, is searched for `claude/channel`. Whether each
 // one is up now is read from the processes under the bot's claude (or omp).
-import type { BotConnection, BotMcpServer, BotSpec } from "@lasso/protocol"
+import type { BotConnection, BotMcpServer, BotSpec } from "@throne/protocol"
 import { channelsOf } from "./bots.ts"
 import type { BotFolder } from "./folder.ts"
 import { chatServer } from "./provision.ts"
+import { formerName } from "@throne/protocol"
 
 /** What one look at the bot's machine found. */
 export interface Probe {
@@ -26,8 +27,8 @@ export interface Probe {
   /** The command lines of the processes under the bot's claude (or omp), or null when unknown. */
   readonly children: ReadonlyArray<string> | null
   /**
-   * The same processes with their pid and the LASSO_URL they run with (null:
-   * none), in the same order; absent where lasso could not read them.
+   * The same processes with their pid and the THRONE_URL they run with (null:
+   * none), in the same order; absent where throne could not read them.
    */
   readonly processes?: ReadonlyArray<ChildProcess>
 }
@@ -36,9 +37,9 @@ export interface Probe {
 export interface ChildProcess {
   readonly pid: number
   readonly args: string
-  /** The LASSO_URL in its environment: where it pushes; null when it has none or it cannot be read. */
+  /** The THRONE_URL in its environment: where it pushes; null when it has none or it cannot be read. */
   readonly pushUrl: string | null
-  /** The LASSO_BOT of the session it runs under: whose session it is; null when that has none. */
+  /** The THRONE_BOT of the session it runs under: whose session it is; null when that has none. */
   readonly session?: string | null
   /** Its descendants' pids: a server started through a wrapper (uv run, sh -c) checks in as one of them. */
   readonly descendants?: ReadonlyArray<number>
@@ -68,7 +69,7 @@ export const runsIn = (server: BotMcpServer, children: ReadonlyArray<string>): b
 
 /** What a channel carries, guessed from its name and what it runs. */
 export const carriesOf = (name: string, server: BotMcpServer | null): string | null => {
-  if (name === chatServer) return "lasso's chat: people, conversations, asks and jobs"
+  if (name === chatServer) return "throne's chat: people, conversations, asks and jobs"
   const said =
     `${name} ${server ? [server.command ?? "", ...server.args, server.url ?? ""].join(" ") : ""}`.toLowerCase()
   const known: ReadonlyArray<[RegExp, string]> = [
@@ -141,8 +142,8 @@ export function classify(
     if (name === chatServer && isLaunched && running) {
       notes.push(
         chatAge === null
-          ? "lasso has not reached its terminal"
-          : `lasso reached its terminal ${Math.round(chatAge / 1000)} s ago`,
+          ? "throne has not reached its terminal"
+          : `throne reached its terminal ${Math.round(chatAge / 1000)} s ago`,
       )
     }
     if (live === "down") notes.push("not running under the bot's session")
@@ -157,7 +158,7 @@ export function classify(
       server,
     }
   })
-  // lasso-chat, the channels launched, those that are off, then the tool servers.
+  // throne-chat, the channels launched, those that are off, then the tool servers.
   const rank = (one: BotConnection) =>
     one.name === chatServer ? 0 : one.role === "tools" ? 3 : one.launched ? 1 : 2
   return rows
@@ -183,10 +184,10 @@ if [ -d /proc/self ]; then
   table=$(ps -eo pid=,ppid=,comm=,args= 2>/dev/null)
   for p in $(printf '%s\n' "$table" | awk '$3 == "claude" || $3 == "omp" { print $1 }'); do
     if [ "$(readlink /proc/$p/cwd 2>/dev/null)" = "$here" ]; then
-      bot=$(tr '\\0' '\\n' <"/proc/$p/environ" 2>/dev/null | sed -n 's/^LASSO_BOT=//p' | head -n 1)
+      bot=$(tr '\\0' '\\n' <"/proc/$p/environ" 2>/dev/null | sed -n -e 's/^THRONE_BOT=//p' -e 's/^${formerName("THRONE_BOT")}=//p' | head -n 1)
       for c in $(printf '%s\n' "$table" | awk -v p="$p" '$2 == p { print $1 }'); do
         args=$(printf '%s\n' "$table" | awk -v c="$c" '$1 == c { $1 = ""; $2 = ""; $3 = ""; sub(/^ +/, ""); print; exit }')
-        url=$(tr '\\0' '\\n' <"/proc/$c/environ" 2>/dev/null | sed -n 's/^LASSO_URL=//p' | head -n 1)
+        url=$(tr '\\0' '\\n' <"/proc/$c/environ" 2>/dev/null | sed -n -e 's/^THRONE_URL=//p' -e 's/^${formerName("THRONE_URL")}=//p' | head -n 1)
         under=$(printf '%s\n' "$table" | awk -v c="$c" '{ parent[$1] = $2 } END { for (x in parent) { y = x; for (i = 0; i < 16 && y in parent; i++) { y = parent[y]; if (y == c) { printf "%s,", x; break } } } }')
         echo "child $args"
         echo "proc $c \${url:--} \${bot:--} \${under:--} $args"

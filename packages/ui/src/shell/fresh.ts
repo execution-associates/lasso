@@ -1,6 +1,6 @@
 // A page left open across a deploy keeps running the build it loaded: a phone's
 // home-screen app above all, which iOS keeps alive for hours and never
-// reloads. So when the page comes back into view, it asks for lasso's page
+// reloads. So when the page comes back into view, it asks for throne's page
 // again and compares the build that page names (its hashed entry script) with
 // its own; a newer one is loaded at once, unless something is being typed.
 
@@ -40,7 +40,7 @@ export const followDeploys = (): void => {
       const theirs = entryOf(await response.text())
       if (theirs !== null && theirs !== mine && idle()) window.location.reload()
     } catch {
-      // Offline or lasso restarting: the next return looks again.
+      // Offline or throne restarting: the next return looks again.
     }
   }
   document.addEventListener("visibilitychange", () => void check())

@@ -1,5 +1,5 @@
-import { scratchDb } from "@lasso/chat-server/pg"
-import { mcpHeaders, modernParams } from "@lasso/protocol"
+import { scratchDb } from "@throne/chat-server/pg"
+import { mcpHeaders, modernParams } from "@throne/protocol"
 import { Context, Effect, Layer } from "effect"
 import { mkdtemp, mkdir, readdir, rm, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -62,34 +62,34 @@ export async function installCli(home: string, kind: "agent" | "bot") {
   )
 }
 
-/** lasso's binary as it ships, built once per run (journeys.test.ts). */
-export const lassoBinary = resolve(root, ".dev/e2e/bin/lasso")
+/** throne's binary as it ships, built once per run (journeys.test.ts). */
+export const throneBinary = resolve(root, ".dev/e2e/bin/throne")
 
-/** Builds lasso's binary as a release does: one program, every command in it. */
-export const buildLasso = () =>
-  Bun.$`bun scripts/compile-server.ts ${lassoBinary}`
+/** Builds throne's binary as a release does: one program, every command in it. */
+export const buildThrone = () =>
+  Bun.$`bun scripts/compile-server.ts ${throneBinary}`
     .cwd(root)
     .quiet()
     .then(() => undefined)
 
 /**
- * lasso on the PATH of everything the journey starts, as install.sh puts it:
- * `lasso`, and `lasso-ask` and `lasso-ask-wait`, links to it named for its commands.
+ * throne on the PATH of everything the journey starts, as install.sh puts it:
+ * `throne`, and `throne-ask` and `throne-ask-wait`, links to it named for its commands.
  */
-export async function installLasso(home: string) {
-  for (const name of ["lasso", "lasso-ask", "lasso-ask-wait"]) {
+export async function installThrone(home: string) {
+  for (const name of ["throne", "throne-ask", "throne-ask-wait"]) {
     await rm(join(home, "bin", name), { force: true })
-    await symlink(lassoBinary, join(home, "bin", name))
+    await symlink(throneBinary, join(home, "bin", name))
   }
 }
 
-/** A command on the journey's PATH (installLasso), as lasso's own terminals run it. */
-export async function lasso(s: System, argv: string[], env: Record<string, string> = {}) {
+/** A command on the journey's PATH (installThrone), as throne's own terminals run it. */
+export async function throne(s: System, argv: string[], env: Record<string, string> = {}) {
   const [name, ...args] = argv as [string, ...string[]]
   const program = Bun.which(name, { PATH: s.env.PATH! })
   if (!program) throw new Error(`${name} is not on the journey's PATH`)
   const child = Bun.spawn([program, ...args], {
-    env: { ...s.env, LASSO_URL: s.base, ...env },
+    env: { ...s.env, THRONE_URL: s.base, ...env },
     cwd: s.home,
     stdout: "pipe",
     stderr: "pipe",
@@ -146,7 +146,7 @@ function command(env: Record<string, string>, ...cmd: string[]) {
   if (!result.success) throw new Error(`${cmd.join(" ")}: ${result.stderr.toString()}`)
 }
 
-const App = Context.Service<System>("lasso/e2e/System")
+const App = Context.Service<System>("throne/e2e/System")
 
 // The application runs as its own process so a restart is a genuine cold start.
 // Only the database and core outlive it. The owning scope also cleans up a
@@ -155,7 +155,7 @@ const live = Layer.effect(
   App,
   Effect.gen(function* () {
     const home = yield* Effect.acquireRelease(
-      Effect.promise(() => mkdtemp(join(homedir(), "lasso-e2e-"))),
+      Effect.promise(() => mkdtemp(join(homedir(), "throne-e2e-"))),
       (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
     )
     const { address } = yield* Effect.acquireRelease(
@@ -178,16 +178,16 @@ const live = Layer.effect(
         "/usr/bin",
         "/bin",
       ].join(":"),
-      LASSO_HC_SOCKET: join(home, "herdr-core/default.sock"),
-      LASSO_STATE_DIR: join(home, "state"),
-      LASSO_CHECKOUTS_DIR: join(home, "checkouts"),
-      LASSO_PROJECT_ROOTS: join(home, "projects"),
-      LASSO_TAP: "0",
-      LASSO_UI_DIR: resolve(root, ".dev/e2e/ui"),
-      LASSO_DEV_MOD_DIR: join(root, "mod"),
-      LASSO_RUNNER: "1",
-      LASSO_PORT: "0",
-      LASSO_LISTEN_BOTS: `${host}:0`,
+      THRONE_HC_SOCKET: join(home, "herdr-core/default.sock"),
+      THRONE_STATE_DIR: join(home, "state"),
+      THRONE_CHECKOUTS_DIR: join(home, "checkouts"),
+      THRONE_PROJECT_ROOTS: join(home, "projects"),
+      THRONE_TAP: "0",
+      THRONE_UI_DIR: resolve(root, ".dev/e2e/ui"),
+      THRONE_DEV_MOD_DIR: join(root, "mod"),
+      THRONE_RUNNER: "1",
+      THRONE_PORT: "0",
+      THRONE_LISTEN_BOTS: `${host}:0`,
     }
     // Agents start from a login shell, whose profile resets PATH.
     yield* Effect.promise(() =>
@@ -232,7 +232,7 @@ const live = Layer.effect(
       // The previous process announced these same ports; never use its readiness.
       await Bun.write(log, "")
       const child = Bun.spawn([process.execPath, join(root, "packages/server/src/main.ts")], {
-        env: { ...env, LASSO_DATABASE_URL: address },
+        env: { ...env, THRONE_DATABASE_URL: address },
         cwd: root,
         stdout: Bun.file(log),
         stderr: "inherit",
@@ -240,13 +240,13 @@ const live = Layer.effect(
       processHandle = child
       const listeners = await until(async () => {
         const text = await readFile(log, "utf8")
-        if (child.exitCode !== null) throw new Error(`Lasso exited during startup: ${text}`)
-        const base = /lasso listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+        if (child.exitCode !== null) throw new Error(`Throne exited during startup: ${text}`)
+        const base = /throne listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
         const bots = /listening for bots on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
         if (base && bots) return { base, bots }
-      }, "Lasso listeners")
-      env.LASSO_PORT = new URL(listeners.base).port
-      env.LASSO_LISTEN_BOTS = new URL(listeners.bots).host
+      }, "Throne listeners")
+      env.THRONE_PORT = new URL(listeners.base).port
+      env.THRONE_LISTEN_BOTS = new URL(listeners.bots).host
       await until(async () => {
         const response = await fetch(`${listeners.base}/api/fleet`, {
           signal: AbortSignal.timeout(5000),
@@ -302,7 +302,7 @@ const live = Layer.effect(
         await start()
       },
       async tool<T>(name: string, args: Record<string, unknown>) {
-        const params = modernParams({ name, arguments: args }, { name: "lasso-e2e", version: "1" })
+        const params = modernParams({ name, arguments: args }, { name: "throne-e2e", version: "1" })
         const response = await fetch(`${base}/mcp`, {
           method: "POST",
           headers: mcpHeaders("tools/call", params),

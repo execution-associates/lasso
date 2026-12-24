@@ -48,7 +48,7 @@ describe("Plan's lenses", () => {
       "Personal",
       "norm.game",
       "OCAI",
-      "lasso",
+      "throne",
       "52 Labs",
     ])
     // Personal counts: an overdue errand puts it at risk like anything else.
@@ -151,7 +151,7 @@ describe("Plan's lenses", () => {
     const map = areaOfRepo(plan)
     expect(map.get("portal")?.name).toBe("EXA")
     expect(map.get("marketing-site")?.name).toBe("EXA")
-    expect(map.get("lasso")?.name).toBe("lasso")
+    expect(map.get("throne")?.name).toBe("throne")
     expect(map.get("nothing")).toBeUndefined()
   })
 

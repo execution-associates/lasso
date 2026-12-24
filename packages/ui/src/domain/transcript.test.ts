@@ -23,7 +23,7 @@ describe("a session's transcript as a chat", () => {
   it("steers a working omp session directly unless older messages are in line", () => {
     const agent = { ...working("t1"), program: "omp" }
     expect(shouldQueueChat(agent)).toBe(false)
-    expect(shouldQueueChat({ ...agent, program: null, labels: { "lasso.harness": "omp" } })).toBe(
+    expect(shouldQueueChat({ ...agent, program: null, labels: { "throne.harness": "omp" } })).toBe(
       false,
     )
     expect(shouldQueueChat({ ...agent, queued: [{ id: "q", text: "first", at: 3 }] })).toBe(true)
@@ -79,7 +79,7 @@ describe("a session's transcript as a chat", () => {
     const img = (ref: string) => ({
       type: "image",
       source: { type: "base64", media_type: "image/png", data: "…" },
-      lasso_image: ref,
+      throne_image: ref,
     })
     const src = (ref: string) => `/img?ref=${ref}`
     const chat = chatOfRecords(
@@ -186,7 +186,7 @@ describe("a session's transcript as a chat", () => {
         {
           type: "tool_result",
           tool_use_id: "t",
-          lasso_todos: [
+          throne_todos: [
             { content: "Read", status: "completed", phase: "Plan" },
             { content: "Fix", status: "in_progress", phase: "Build" },
             { content: "Check", status: "pending", phase: "Build" },
@@ -224,13 +224,13 @@ describe("a session's transcript as a chat", () => {
         {
           type: "tool_result",
           tool_use_id: "t",
-          lasso_agents: [
+          throne_agents: [
             { id: "Web-2", text: "Edit page" },
             { id: "Check", text: "Test" },
           ],
         },
       ]),
-      { type: "lasso-agent-end", id: "Check", status: "failed" },
+      { type: "throne-agent-end", id: "Check", status: "failed" },
     ]
     const chat = chatOfRecords(records)
     expect(chat.map((event) => [event.name, event.summary])).toEqual([
@@ -238,7 +238,7 @@ describe("a session's transcript as a chat", () => {
       ["Check", "failed"],
     ])
     expect(chat[1]?.done).toBe(true)
-    expect(withNewer({ records }, [{ type: "lasso-agents-end" }], null).events[0]?.done).toBe(true)
+    expect(withNewer({ records }, [{ type: "throne-agents-end" }], null).events[0]?.done).toBe(true)
   })
 
   it("runs a Claude subagent again when SendMessage resumes it, until its new notice", () => {
@@ -251,7 +251,7 @@ describe("a session's transcript as a chat", () => {
         type: "tool_use",
         id: "one",
         name: "Agent",
-        input: { subagent_type: "lasso:astra", description: "Port stores" },
+        input: { subagent_type: "throne:astra", description: "Port stores" },
       }),
       user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
         toolUseResult: { status: "async_launched", agentId: "a1" },
@@ -276,12 +276,12 @@ describe("a session's transcript as a chat", () => {
     ]
     const running = (chat: ReadonlyArray<ChatEvent>) =>
       chat.filter((event) => event.kind === "task" && !event.done).map((e) => [e.name, e.text])
-    expect(running(chatOfRecords(records))).toEqual([["lasso:astra", "Rerun the smoke test"]])
+    expect(running(chatOfRecords(records))).toEqual([["throne:astra", "Rerun the smoke test"]])
     expect(chatOfRecords(records).find((e) => e.id === "three")?.kind).toBe("tool")
     expect(running(chatOfRecords([...records, notice("two", "completed")]))).toEqual([])
     // The earlier run's notice, recorded late, leaves the resumed run running.
     expect(running(chatOfRecords([...records, notice("one", "completed")]))).toEqual([
-      ["lasso:astra", "Rerun the smoke test"],
+      ["throne:astra", "Rerun the smoke test"],
     ])
     // The resume's result read again after its notice does not reopen it.
     expect(running(chatOfRecords([...records, notice("two", "completed"), records[4]]))).toEqual([])
@@ -446,9 +446,9 @@ describe("a message sent while the agent worked", () => {
     attachment: { type: "queued_command", prompt, commandMode, origin },
   })
 
-  it("reads as the person's words, typed or sent through lasso as them", () => {
+  it("reads as the person's words, typed or sent through throne as them", () => {
     const chat = chatOfRecords([
-      queued("use the README", { kind: "plugin", name: "lasso", asUser: true }),
+      queued("use the README", { kind: "plugin", name: "throne", asUser: true }),
       queued("and close yourself after", { kind: "human" }),
     ])
     expect(chat).toEqual([

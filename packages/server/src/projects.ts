@@ -1,15 +1,15 @@
 // The folders an agent can be started in: every repository found under the
 // folders the person names (the roots), one or two levels down. The roots are
-// the whole of the configuration, as in today's lasso.
-import type { Db } from "@lasso/chat-server/pg"
+// the whole of the configuration, as in today's throne.
+import type { Db } from "@throne/chat-server/pg"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
-import type { Project } from "@lasso/protocol"
+import type { Project } from "@throne/protocol"
 
-/** The roots a lasso that was never told starts with: LASSO_PROJECT_ROOTS, else ~/projects. */
+/** The roots a throne that was never told starts with: THRONE_PROJECT_ROOTS, else ~/projects. */
 export const defaultRoots = (): ReadonlyArray<string> =>
-  (process.env.LASSO_PROJECT_ROOTS ?? join(homedir(), "projects"))
+  (process.env.THRONE_PROJECT_ROOTS ?? join(homedir(), "projects"))
     .split(":")
     .map((root) => root.trim())
     .filter((root) => root !== "")

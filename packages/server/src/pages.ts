@@ -1,25 +1,25 @@
-import { shareErrors } from "@lasso/protocol"
+import { shareErrors } from "@throne/protocol"
 // open_page: an agent shows the person an HTML page of its own (a report, a
 // mockup, a chart, a Claude artifact, anything HTML, CSS and script can draw),
 // or an https address such as a dev server with its own hot reload, in a tab
-// of its pane, beside it on its lasso page. The page is kept in that
+// of its pane, beside it on its throne page. The page is kept in that
 // pane's state (api-settings.ts keepOpenedPage), so it is there for whoever
-// opens the page later, and each lasso page open now is told at once.
+// opens the page later, and each throne page open now is told at once.
 //
 // An address is loaded by the person's browser straight from where it is
-// (lasso never fetches it), so it shows only where that browser reaches it: a
+// (throne never fetches it), so it shows only where that browser reaches it: a
 // tailnet address on a device on the tailnet. It is another origin, so it
 // keeps its own in the frame (its hot reload needs it); the UI never frames
-// lasso's own origin that way (PageView.ts).
+// throne's own origin that way (PageView.ts).
 //
-// A file is someone's HTML served from lasso's own origin, so it is always
+// A file is someone's HTML served from throne's own origin, so it is always
 // a sandbox without allow-same-origin: an opaque origin that reads no cookie
-// of lasso's and whose requests to /api are cross-site, which guard.ts
+// of throne's and whose requests to /api are cross-site, which guard.ts
 // refuses. The header holds even when the page is opened on its own, outside
 // the frame. Only the shell relays declared events to the agent.
 //
 // The tab polls the file's version to redraw it, and reads it from a header of
-// lasso's own, Lasso-Page-Version: behind Cloudflare an ETag can't carry it,
+// throne's own, Throne-Page-Version: behind Cloudflare an ETag can't carry it,
 // as the zone's Email Obfuscation turns a strong ETag weak or drops it, and a
 // tab that waited for one never loaded the page at all. no-transform asks
 // proxies to hand the agent's HTML over as it wrote it.
@@ -32,9 +32,9 @@ import { stateViewer, storageLimit, type PageState, type StateAddress } from "./
 import type { PageMessages } from "./page-messages.ts"
 import { createHash } from "node:crypto"
 import { basename, extname, isAbsolute, normalize, posix } from "node:path"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import {
   keepOpenedPage,
   pageUrlOk,
@@ -49,7 +49,7 @@ import type { Call, Files } from "./files.ts"
 const pageLimit = 25 * 1024 * 1024
 
 /** The header the tab polls for a page's version (PageView.ts). */
-export const pageVersionHeader = "Lasso-Page-Version"
+export const pageVersionHeader = "Throne-Page-Version"
 
 /** A page's id in its pane: the same file opened again is the same tab. */
 export const pageIdOf = (host: string | null, path: string): string =>
@@ -61,7 +61,7 @@ export const pageIdOf = (host: string | null, path: string): string =>
 /** The agent a terminal belongs to, with its page's key (an agent's id, or `bot:<name>`). */
 export interface PageOwner {
   readonly identity?: string
-  /** Its title, as lasso shows it, for the Library. */
+  /** Its title, as throne shows it, for the Library. */
   readonly title?: string
   readonly page: string
   readonly address: string
@@ -80,7 +80,7 @@ export interface PageActionDeps {
   readonly events?: PageEvents
   /** The agent a terminal belongs to (itself, or the agent it is a tab of). */
   readonly ownerAt: (address: string) => PageOwner | undefined
-  /** The terminal running a Claude Code session, by its id (sent by lasso's mod). */
+  /** The terminal running a Claude Code session, by its id (sent by throne's mod). */
   readonly sessionTerminal: (session: string) => Promise<{ address: string } | undefined>
 }
 
@@ -165,14 +165,14 @@ async function operate(
   return { rev }
 }
 
-export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
+export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
   const ownerOf = async (session?: string, terminal?: string) => {
     const address =
       terminal ?? (session ? (await deps.sessionTerminal(session))?.address : undefined)
     const owner = address === undefined ? undefined : deps.ownerAt(address)
     if (!owner)
       throw new ActionError(
-        "a page opens beside an agent: call it from an agent lasso runs, or give its terminal",
+        "a page opens beside an agent: call it from an agent throne runs, or give its terminal",
       )
     return owner
   }
@@ -304,7 +304,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "open_page",
       description:
-        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The page reloads when its HTML file changes, or for a folder page anything in the folder. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [lasso page] lines in your session as data. Use forward for DOM events or lasso.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
+        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The page reloads when its HTML file changes, or for a folder page anything in the folder. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [throne page] lines in your session as data. Use forward for DOM events or throne.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
       method: "POST",
       path: "open-page",
       input: Schema.Struct({
@@ -408,7 +408,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
             kind === "none"
               ? `nothing is at ${full} right now; the tab shows it once it is back`
               : kind === undefined
-                ? `lasso could not check ${full}, so the tab may show nothing. Call open_page again once its machine answers`
+                ? `throne could not check ${full}, so the tab may show nothing. Call open_page again once its machine answers`
                 : undefined
           const folder = detected ?? !!site?.folder
           const same = site && !!site.folder === folder
@@ -449,7 +449,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<LassoAction> {
     action({
       name: "send_page",
       description:
-        "Send up to 8 KB of JSON data to lasso.on('message', fn) in an open page. Give its id, path or url. Returns the number of frames that received the message.",
+        "Send up to 8 KB of JSON data to throne.on('message', fn) in an open page. Give its id, path or url. Returns the number of frames that received the message.",
       method: "POST",
       path: "send-page",
       input: Schema.Struct({
@@ -619,8 +619,8 @@ export async function servePage(
   } else if (request.method === "HEAD") {
     // A file's page has a header of its own: a shell that predates it reads the
     // folder's token as leading to index.html, which here is some other file.
-    if (opened.folder) headers.set("Lasso-Page-Token", tokens.mint(page, id, opened.nonce))
-    else if (!entry.includes("\\")) headers.set("Lasso-Page-Site", site())
+    if (opened.folder) headers.set("Throne-Page-Token", tokens.mint(page, id, opened.nonce))
+    else if (!entry.includes("\\")) headers.set("Throne-Page-Site", site())
     headers.set("Cache-Control", "no-store, no-transform")
   }
   // The viewer's storage is private and changes independently of the site.
@@ -630,7 +630,7 @@ export async function servePage(
     headers.delete("ETag")
   } else if (request.headers.get("if-none-match") === headers.get("etag"))
     return new Response(null, { status: 304, headers })
-  if (!asset && request.method === "HEAD") headers.set("Lasso-Page-Bridge", secret)
+  if (!asset && request.method === "HEAD") headers.set("Throne-Page-Bridge", secret)
   if (request.method === "HEAD") return new Response(null, { headers })
   const body = file.size
     ? await file.read(0, file.size - 1).catch(() => undefined)

@@ -1,7 +1,7 @@
 // A file's bytes for the Files viewer's <img>, <video>, <audio> and PDF frame,
-// as today's lasso serves them (http.ServeContent): its type from what the
+// as today's throne serves them (http.ServeContent): its type from what the
 // bytes are (the name only names what to look for), Range requests answered so
-// a video seeks, and never a document lasso's page could be attacked through:
+// a video seeks, and never a document throne's page could be attacked through:
 // every answer is sandboxed with no sources, `nosniff`, and HTML is never
 // served as itself. Anything else, and any file asked for with `download`, is
 // an attachment. A file on another machine is read there through herdr-core,
@@ -217,7 +217,7 @@ export const openBytes = async (
 
 const baseHeaders = {
   "X-Content-Type-Options": "nosniff",
-  // Never a document of lasso's: an SVG or PDF opened on its own runs nothing of the page's.
+  // Never a document of throne's: an SVG or PDF opened on its own runs nothing of the page's.
   "Content-Security-Policy":
     "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
   "Cache-Control": "no-cache",

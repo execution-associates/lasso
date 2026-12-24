@@ -3,15 +3,15 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-// A command lasso does not have must not start a whole second server on the
+// A command throne does not have must not start a whole second server on the
 // user's state: it refuses and leaves the state folder untouched.
 test("an unknown command exits without starting a server", async () => {
-  const state = mkdtempSync(join(tmpdir(), "lasso-cli-"))
+  const state = mkdtempSync(join(tmpdir(), "throne-cli-"))
   try {
     const child = Bun.spawn(
       [process.execPath, join(import.meta.dir, "../src/cli.ts"), "create_agent", "--title", "x"],
       {
-        env: { ...process.env, LASSO_STATE_DIR: state, LASSO_PORT: "1", LASSO_DATABASE_URL: "" },
+        env: { ...process.env, THRONE_STATE_DIR: state, THRONE_PORT: "1", THRONE_DATABASE_URL: "" },
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -26,13 +26,13 @@ test("an unknown command exits without starting a server", async () => {
   }
 }, 30000)
 
-// The panes skill's canvas is built into lasso: `lasso pane …` runs it.
-test("lasso pane runs the panes skill's command", async () => {
-  const panes = mkdtempSync(join(tmpdir(), "lasso-panes-"))
+// The panes skill's canvas is built into throne: `throne pane …` runs it.
+test("throne pane runs the panes skill's command", async () => {
+  const panes = mkdtempSync(join(tmpdir(), "throne-panes-"))
   try {
     const child = Bun.spawn(
       [process.execPath, join(import.meta.dir, "../src/cli.ts"), "pane", "dir", "build"],
-      { env: { ...process.env, LASSO_PANES_DIR: panes }, stdout: "pipe", stderr: "pipe" },
+      { env: { ...process.env, THRONE_PANES_DIR: panes }, stdout: "pipe", stderr: "pipe" },
     )
     expect(await child.exited).toBe(0)
     expect(await new Response(child.stdout).text()).toBe(`${join(panes, "build")}\n`)

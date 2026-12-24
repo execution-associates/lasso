@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { FORMER_NAME } from "@throne/protocol"
 import { mkdtempSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -20,13 +21,13 @@ test("a picture is told by its bytes: PNG, JPEG, WebP and GIF, never an SVG", ()
   expect(sniffImage(svg)).toBeUndefined()
 })
 
-test("it lives in the folder as .lasso/avatar.<ext>, one at a time, and is served revalidated", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-avatar-"))
+test("it lives in the folder as .throne/avatar.<ext>, one at a time, and is served revalidated", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-avatar-"))
   const folder = localFolder(dir)
   expect(await readAvatar(folder)).toBeUndefined()
   await writeAvatar(folder, png)
   await writeAvatar(folder, gif)
-  expect(await readdir(join(dir, ".lasso"))).toEqual(["avatar.gif"])
+  expect(await readdir(join(dir, ".throne"))).toEqual(["avatar.gif"])
   const got = await serveAvatar(new Request("http://x/api/bots/b/avatar"), folder)
   expect(got.status).toBe(200)
   expect(got.headers.get("content-type")).toBe("image/gif")
@@ -49,4 +50,15 @@ test("it lives in the folder as .lasso/avatar.<ext>, one at a time, and is serve
   )
   expect(removed.status).toBe(200)
   expect((await serveAvatar(new Request("http://x/api/bots/b/avatar"), folder)).status).toBe(404)
+})
+
+test("a picture set before throne had its name is still the bot's, and goes when it is replaced", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "former-name-avatar-"))
+  const folder = localFolder(dir)
+  const before = `.${FORMER_NAME}/avatar.png`
+  await folder.write(before, png, 0o644)
+  expect((await readAvatar(folder))?.mime).toBe("image/png")
+  await writeAvatar(folder, gif)
+  expect((await readAvatar(folder))?.mime).toBe("image/gif")
+  expect(await folder.read(before)).toBeUndefined()
 })

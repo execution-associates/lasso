@@ -2,9 +2,9 @@
 // task with its history, and the writes. The fleet stream carries
 // `planRevision`; a change of it reads the snapshot again (planRevisions).
 //
-// A dev server whose lasso has no /api/plan yet (404) answers from the
+// A dev server whose throne has no /api/plan yet (404) answers from the
 // design's sample business instead, kept in this page's memory, so the
-// screens can be seen and tried. A built lasso never does.
+// screens can be seen and tried. A built throne never does.
 import {
   leadYou,
   type Mark,
@@ -16,7 +16,7 @@ import {
   TaskStatus,
   TaskView,
   type PlanSnapshot as Snapshot,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { parseCapture, placeOf } from "./capture.ts"
@@ -49,11 +49,11 @@ const decoded = async <A>(
   try {
     return { ok: true, value: read(got.body) }
   } catch {
-    return { ok: false, status: 0, reason: "lasso answered with something this page cannot read" }
+    return { ok: false, status: 0, reason: "throne answered with something this page cannot read" }
   }
 }
 
-/** The sample business, while this dev page's lasso has no Plan. */
+/** The sample business, while this dev page's throne has no Plan. */
 let sample: Snapshot | null = null
 const sampleOn = (status: number) => import.meta.env.DEV && status === 404
 
@@ -164,20 +164,20 @@ export const updateTask = async (id: string, change: TaskChange): Promise<Reply<
 }
 
 /**
- * The page shows the design's sample Plan: its lasso has no Plan, so
+ * The page shows the design's sample Plan: its throne has no Plan, so
  * nothing about these tasks may leave the page (a message to Duet, a bot or
  * an agent would reach real ones about made-up tasks).
  */
 export const showingSample = (): boolean => sample !== null
 
 /**
- * A message to Stephan's Duet coordinator (send_to_duet), from lasso. On the
+ * A message to Stephan's Duet coordinator (send_to_duet), from throne. On the
  * sample Plan it goes nowhere and says so.
  */
 export const sendToDuet = async (message: string): Promise<Reply<Said>> => {
   if (showingSample())
     return { ok: true, value: { said: "Sample Plan: nothing was sent to Duet." } }
-  const got = await decoded(request("POST", "/api/duet/send", { message, from: "lasso" }), () => ({
+  const got = await decoded(request("POST", "/api/duet/send", { message, from: "throne" }), () => ({
     said: "Sent to Duet.",
   }))
   return got

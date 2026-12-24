@@ -1,6 +1,6 @@
-import { shareErrors } from "@lasso/protocol"
+import { shareErrors } from "@throne/protocol"
 import { createHash, createHmac, hkdfSync } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { ActionError } from "./actions.ts"
 import { eventName } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"

@@ -245,9 +245,9 @@ describe("a job's packages and starters", () => {
     ])
   })
 
-  test("every starter is a script on lasso/jobs with a default export", () => {
+  test("every starter is a script on throne/jobs with a default export", () => {
     for (const one of Object.values(starters)) {
-      expect(one.spec.code).toContain('from "lasso/jobs"')
+      expect(one.spec.code).toContain('from "throne/jobs"')
       expect(one.spec.code).toContain("export default job(")
     }
     expect(freshName("new-job", ["new-job", "new-job-2"])).toBe("new-job-3")

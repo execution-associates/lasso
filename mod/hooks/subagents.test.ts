@@ -55,7 +55,7 @@ test("messages and counts route without credentials; nested model names never re
       init: {
         method: "POST",
         body: request.init.body,
-        headers: { "content-type": "application/json", "x-lasso-can-hand-off": "1" },
+        headers: { "content-type": "application/json", "x-throne-can-hand-off": "1" },
       },
     })
   }
@@ -71,7 +71,7 @@ test("only an explicit gateway handoff reuses the original connection", async ()
   const sent: unknown[] = []
   await routeModel(local, models, request, async (event) => {
     sent.push(event)
-    return { value: { status: 409, headers: { "x-lasso-fallback-to": "claude-opus-5-5" } } }
+    return { value: { status: 409, headers: { "x-throne-fallback-to": "claude-opus-5-5" } } }
   })
   expect(sent[1]).toEqual({
     ...request,
@@ -83,7 +83,7 @@ test("only an explicit gateway handoff reuses the original connection", async ()
   expect(failure.value.status).toBe(503)
 })
 
-test("a model goes to lasso llm while it is up, to lasso's own gateway when it is down, and is sent once", async () => {
+test("a model goes to throne llm while it is up, to throne's own gateway when it is down, and is sent once", async () => {
   const service = "http://127.0.0.1:8381"
   const asked: string[] = []
   let isUp = false
@@ -117,7 +117,7 @@ test("a model goes to lasso llm while it is up, to lasso's own gateway when it i
   expect(asked).toEqual([`${service}/llm/v1/messages?beta=true`])
 })
 
-test("with no lasso on the machine, a request goes through the connector: only its path and body, asked after until answered", async () => {
+test("with no throne on the machine, a request goes through the connector: only its path and body, asked after until answered", async () => {
   const calls: unknown[] = []
   const answers = [
     { id: "mg_1", done: false },
@@ -166,7 +166,7 @@ test("through the connector, a handoff still reuses the session's own connection
     id: "mg_2",
     done: true,
     status: 409,
-    headers: { "x-lasso-fallback-to": "claude-opus-5-5" },
+    headers: { "x-throne-fallback-to": "claude-opus-5-5" },
     text: "",
   }))
   await routeModel(handed.send, models, request, async (event) => {
@@ -180,7 +180,7 @@ test("through the connector, a handoff still reuses the session's own connection
     },
   ])
   const down = throughConnector(async () => {
-    throw new Error("lasso refused")
+    throw new Error("throne refused")
   })
   const failure = await routeModel(down.send, models, request, async () => {
     throw new Error("never asked")
@@ -295,7 +295,7 @@ test("through the connector a continued conversation leaves whole: the gateway k
     ...bodies[1],
     messages: [...first, ASSISTANT, ...result, ASSISTANT, ...more],
   })
-  // A reply this session never saw: the request leaves as it came, and lasso refuses it.
+  // A reply this session never saw: the request leaves as it came, and throne refuses it.
   await ask(more, { type: "continue", previous_message_id: "msg_unknown" })
   expect(bodies[3]).toEqual({
     model,
@@ -313,7 +313,7 @@ test("a handoff after a continued conversation takes it whole, and a conversatio
       id: "mg_7",
       done: true,
       status: 409,
-      headers: { "x-lasso-fallback-to": "claude-opus-5-5" },
+      headers: { "x-throne-fallback-to": "claude-opus-5-5" },
       text: "",
     },
   ]

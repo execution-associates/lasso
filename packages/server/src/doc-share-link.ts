@@ -1,5 +1,5 @@
-import type { Db } from "@lasso/chat-server/pg"
-import { stampGuestAwareness } from "@lasso/docs"
+import type { Db } from "@throne/chat-server/pg"
+import { stampGuestAwareness } from "@throne/docs"
 import { DocError, docStateLimit, type DocStore } from "./docs.ts"
 import { type DocSocketLike, type DocSockets, frameAwareness, frameUpdate } from "./docs-socket.ts"
 import { type Edge, emailPattern, recordViewers } from "./share-edge.ts"
@@ -140,7 +140,7 @@ export class DocShareLink {
     ws.onclose = (e) => {
       if (this.ws !== ws) return
       this.close()
-      // Sending lasso's snapshot proves nothing: a Worker can accept the socket
+      // Sending throne's snapshot proves nothing: a Worker can accept the socket
       // and drop it at once. Only a connection that stayed up resets the backoff.
       if (opened && Date.now() - opened >= stableMs) this.failures = 0
       if (e.code !== 4000)

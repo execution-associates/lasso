@@ -1,6 +1,6 @@
 import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Machine } from "@lasso/protocol"
+import { Machine } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { addMachine, loadMachines, removeMachine } from "../client.ts"
 import type { MarkKind } from "../ui.ts"
@@ -159,7 +159,7 @@ export const MachinesSection = Html.component({
         name: core || "This machine",
         state: "connected",
         kind: "This machine",
-        target: "where lasso runs",
+        target: "where throne runs",
         runs: runs[core] ?? [],
         removable: false,
       },
@@ -255,7 +255,7 @@ export const MachinesSection = Html.component({
           submit: MachinesSectionMessage.SubmittedMachine(),
           hint: Hint(
             h,
-            "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet, and bots can run on it. A bot there reaches lasso through a RemoteForward of lasso's bots listener in that Host's block.",
+            "A Host from ~/.ssh/config, or user@host. Its terminals join the fleet, and bots can run on it. A bot there reaches throne through a RemoteForward of throne's bots listener in that Host's block.",
           ),
         },
         quietInput(h.id("target"), "min-w-0 flex-1 basis-0")

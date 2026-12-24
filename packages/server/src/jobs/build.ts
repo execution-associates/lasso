@@ -1,15 +1,24 @@
-// A job's revision as a folder lasso runs it in: its main.ts, lasso's SDK
-// (sdk/jobs.ts, as the package `lasso`), a package.json of what it imports,
+// A job's revision as a folder throne runs it in: its main.ts, throne's SDK
+// (sdk/jobs.ts, as the package `throne`), a package.json of what it imports,
 // and those packages installed by Bun. The first build of a revision
 // resolves its packages and keeps the bun.lock it wrote with the revision
 // (job_versions.build); any later build of it (another machine, a state
 // folder emptied) installs from that lock, so a revision's runs all run the
 // same packages.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
 import { importsOf, type JobSpec } from "./spec.ts"
+import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
 const sdkSource = sdkModule as unknown as string
@@ -24,16 +33,13 @@ export interface Build {
   readonly resolved?: Readonly<Record<string, string>>
 }
 
-/** Bun, to run a script or install its packages: lasso's own binary as bun when compiled. */
+/** Bun, to run a script or install its packages: throne's own binary as bun when compiled. */
 export function bun(): { command: ReadonlyArray<string>; env: Record<string, string> } {
   const compiled = process.argv[1]?.startsWith("/$bunfs") ?? false
   return compiled
     ? { command: [process.execPath], env: { BUN_BE_BUN: "1" } }
     : { command: [process.execPath], env: {} }
 }
-
-export const starterFile = ".lasso-start.ts"
-const builtMark = ".lasso-built"
 
 /** The script's syntax, checked without running it: an error's text, or undefined. */
 export function syntaxError(code: string): string | undefined {
@@ -57,13 +63,13 @@ export const built = (dir: string, lock: string | undefined): boolean =>
   existsSync(join(dir, builtMark)) && readFileSync(join(dir, builtMark), "utf8") === (lock ?? "")
 
 /**
- * Gives a folder built by another lasso this one's SDK: the SDK and lasso
- * speak to each other, so it is lasso's version that counts, not the revision's.
+ * Gives a folder built by another throne this one's SDK: the SDK and throne
+ * speak to each other, so it is throne's version that counts, not the revision's.
  */
 export function refreshSdk(dir: string): void {
   for (const file of [
-    join(dir, ".lasso-sdk", "jobs.ts"),
-    join(dir, "node_modules", "lasso", "jobs.ts"),
+    join(dir, sdkFolder, "jobs.ts"),
+    join(dir, "node_modules", sdkPackage, "jobs.ts"),
   ]) {
     if (existsSync(file) && readFileSync(file, "utf8") === sdkSource) continue
     // Renamed into place: another run of the revision may be reading it.
@@ -87,13 +93,13 @@ export async function buildRevision(
   const wrong = syntaxError(spec.code)
   if (wrong) return { ok: false, at, error: `main.ts: ${wrong}` }
   rmSync(dir, { recursive: true, force: true })
-  mkdirSync(join(dir, ".lasso-sdk"), { recursive: true })
+  mkdirSync(join(dir, sdkFolder), { recursive: true })
   writeFileSync(join(dir, "main.ts"), spec.code)
-  writeFileSync(join(dir, ".lasso-sdk", "jobs.ts"), sdkSource)
+  writeFileSync(join(dir, sdkFolder, "jobs.ts"), sdkSource)
   writeFileSync(
-    join(dir, ".lasso-sdk", "package.json"),
+    join(dir, sdkFolder, "package.json"),
     JSON.stringify({
-      name: "lasso",
+      name: sdkPackage,
       private: true,
       type: "module",
       exports: { "./jobs": "./jobs.ts" },
@@ -101,17 +107,17 @@ export async function buildRevision(
   )
   writeFileSync(
     join(dir, starterFile),
-    'import definition from "./main.ts"\nimport { __start } from "lasso/jobs"\nawait __start(definition)\n',
+    `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
   )
   const dependencies = dependenciesOf(spec)
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify(
       {
-        name: "lasso-job",
+        name: `${sdkPackage}-job`,
         private: true,
         type: "module",
-        dependencies: { ...dependencies, lasso: "file:./.lasso-sdk" },
+        dependencies: { ...dependencies, [sdkPackage]: `file:./${sdkFolder}` },
       },
       null,
       2,
@@ -158,6 +164,11 @@ export async function buildRevision(
       at,
       error: `bun install: ${(err || out).trim().slice(-4000) || `exited ${code}`}`,
     }
+  }
+  // The names a script may import the SDK by that the lock does not have.
+  for (const name of sdkNames) {
+    const at = join(dir, "node_modules", name)
+    if (!existsSync(at)) symlinkSync(join("..", sdkFolder), at)
   }
   const written = existsSync(join(dir, "bun.lock"))
     ? readFileSync(join(dir, "bun.lock"), "utf8")

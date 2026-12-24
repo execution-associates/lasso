@@ -3,7 +3,7 @@ import { hkdfSync, randomBytes, createHash, createHmac } from "node:crypto"
 import { Miniflare, Response } from "miniflare"
 import { readFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
-import { docShareProtocol } from "@lasso/docs"
+import { docShareProtocol } from "@throne/docs"
 export const sha = (body) => createHash("sha256").update(body).digest("hex")
 export const email = "guest@example.test"
 export async function local(t, upload) {
@@ -162,7 +162,7 @@ export async function socket(promise) {
   ws.accept()
   return {
     queue,
-    send: (m) => ws.send(JSON.stringify({ lasso: 1, ...m })),
+    send: (m) => ws.send(JSON.stringify({ throne: 1, ...m })),
     close: () => ws.close(),
     next: (type, match = () => true) =>
       until(() => {

@@ -1,19 +1,19 @@
-// The `pane` command: `lasso pane …` where lasso is installed (built into its
+// The `pane` command: `throne pane …` where throne is installed (built into its
 // binary), else `bun main.ts …` or `node main.ts …` (Node 22.18 or newer).
 //
 //   pane canvas <pane>          draw <pane>/spec.json, redrawn as it changes
 //   pane dir <pane>             print the pane's folder (made if missing)
 //   pane demo [pane]            a canvas fed a live demo spec (default pane: demo)
 //
-// A pane only shows. Anything an agent needs from the person goes through lasso's ask_user.
+// A pane only shows. Anything an agent needs from the person goes through throne's ask_user.
 import { renameSync, watchFile, writeFileSync } from "node:fs"
 import { matchesShortcut, runApp } from "../vendor/tui/dist/index.js"
 import { createCanvas } from "./canvas.ts"
 import { demoSpec } from "./demo.ts"
 import { files, paneDir } from "./paths.ts"
 
-const USAGE = `usage: lasso pane canvas|dir|demo <pane>
-  <pane> is a name (a folder under $LASSO_PANES_DIR, default ~/.cache/lasso/panes) or a path`
+const USAGE = `usage: throne pane canvas|dir|demo <pane>
+  <pane> is a name (a folder under $THRONE_PANES_DIR, default ~/.cache/throne/panes) or a path`
 
 function canvas(dir: string, feed?: (dir: string) => void) {
   const pane = createCanvas({ dir })

@@ -1,7 +1,7 @@
 // Asking a decision model, and which there are to ask (Settings › Models ›
 // Decision models): one row in `kv`, the keys references that are read when a
 // request needs them.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { google } from "./google.ts"
 import {
   badQuestions,
@@ -32,13 +32,13 @@ export function validModel(given: DecisionModel): DecisionModel {
   const wrong = (why: string) => new DecisionError(`${given.name || "a decision model"}: ${why}`)
   if (!nameRule.test(given.name))
     throw wrong("a name is lower-case letters, digits, dots and hyphens")
-  if (!providers.includes(given.provider)) throw wrong("not a provider lasso knows")
+  if (!providers.includes(given.provider)) throw wrong("not a provider throne knows")
   if (!/^\S{1,200}$/.test(given.model)) throw wrong("its model is a name with no spaces")
   if (!keyRule.test(given.key))
     throw wrong("its key is a reference, op://vault/item/field, secret:NAME or env:NAME")
   if (given.provider === "cloudflare" && !/^[a-f0-9]{32}$/i.test(given.account ?? ""))
     throw wrong("Cloudflare needs an account id")
-  // What is in lasso's own environment goes to the providers it knows, or stays on this machine.
+  // What is in throne's own environment goes to the providers it knows, or stays on this machine.
   if (given.provider === "systemone" && given.key.startsWith("env:")) {
     const host = URL.parse(given.url ?? "")?.hostname ?? ""
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host))

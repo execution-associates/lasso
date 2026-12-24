@@ -2,9 +2,9 @@
 // bot's ask, each agent blocked on a dialog no ask stands for, and each bot
 // alerted down, by the rule the UI and the push gate list by (`inboxItems`).
 // Answering, dismissing and reopening take any ask's id and go to whichever
-// side holds it: an agent's (`aask_…`) to lasso's asks, a bot's to chat. The
+// side holds it: an agent's (`aask_…`) to throne's asks, a bot's to chat. The
 // split tools (agent_ask_*, chat_ask_*) stay for callers that use them.
-import type { InboxItem, Terminal } from "@lasso/protocol"
+import type { InboxItem, Terminal } from "@throne/protocol"
 import type { AgentAskView, AgentAsks } from "./agent-asks.ts"
 import { AskError } from "./agent-asks.ts"
 import type { ChatDoor } from "./actions.ts"
@@ -14,7 +14,7 @@ export interface InboxToolDeps {
   /** What the Inbox holds now: `serverInbox`'s items. */
   readonly items: () => Promise<ReadonlyArray<InboxItem>>
   readonly asks: Pick<AgentAsks, "answer" | "drop" | "reopen" | "listClosed">
-  /** Chat's People API as lasso's administrator, as chat_* tools reach it. */
+  /** Chat's People API as throne's administrator, as chat_* tools reach it. */
   readonly chat: ChatDoor
 }
 
@@ -41,7 +41,7 @@ interface BotAsk {
 const isAgentAsk = (ask: { readonly id: string; readonly bot: string }): boolean =>
   ask.id.startsWith("aask_") || ask.bot === ""
 
-/** An agent's ask id: the prefix lasso gives them. Anything else is a bot's. */
+/** An agent's ask id: the prefix throne gives them. Anything else is a bot's. */
 export const agentAskId = (id: string): boolean => id.startsWith("aask_")
 
 const askEntry = (ask: AgentAskView | BotAsk) => {
@@ -106,7 +106,7 @@ export const inboxEntry = (item: InboxItem) =>
 
 const chatCall = async <T>(door: ChatDoor, method: string, path: string, body?: unknown) => {
   const answer = await door(
-    new Request(`http://lasso.internal/api/chat/${path}`, {
+    new Request(`http://throne.internal/api/chat/${path}`, {
       method,
       ...(body === undefined
         ? {}
@@ -150,7 +150,7 @@ export function inboxTools(deps: InboxToolDeps): ReadonlyArray<Tool> {
     {
       name: "inbox",
       description:
-        "The person's whole Lasso Inbox in one list, as the UI shows it: every open ask from agents (ask_user) and from bots, each agent blocked on a dialog no ask stands for, and each bot alerted down; the longest wait first. Each entry's from says which (agent, bot, agent_dialog, bot_down). Answer an ask with inbox_answer and dismiss one with inbox_drop, whoever asked. state closed lists settled asks of the last days instead, newest first.",
+        "The person's whole Throne Inbox in one list, as the UI shows it: every open ask from agents (ask_user) and from bots, each agent blocked on a dialog no ask stands for, and each bot alerted down; the longest wait first. Each entry's from says which (agent, bot, agent_dialog, bot_down). Answer an ask with inbox_answer and dismiss one with inbox_drop, whoever asked. state closed lists settled asks of the last days instead, newest first.",
       inputSchema: {
         type: "object",
         properties: {

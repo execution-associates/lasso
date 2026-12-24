@@ -4,7 +4,7 @@ Design only, and only the changes. v5 is built on this branch, and `docs/design/
 spec. Everything not named here stays as built. Sample data is made up, and the sample day is
 still Wed Dec 16. Marks: ● on track, ▲ at risk, ◆ off track, ○ quiet.
 
-**The short version.** lasso is the one place your tasks are kept, for your life and for your
+**The short version.** throne is the one place your tasks are kept, for your life and for your
 business, and the place you look at them. Duet is how you talk to it. Personal comes back as an
 area you lead yourself, with no bot. It is private: no bot reads it. A new Tasks lens shows every
 task in one place. Your Reminders move in once.
@@ -23,24 +23,24 @@ task in one place. Your Reminders move in once.
 
 ### 1 · Who holds what
 
-This replaces v5's "Where lasso stops and Duet starts".
+This replaces v5's "Where throne stops and Duet starts".
 
 ```
- LASSO                                          DUET
+ THRONE                                          DUET
  the store: every task, of your life and        the voice: you talk, and it reads and writes
  of your business                               here, as you, with all that you can see
  the picture: Now, Plan, the board              the assistant: it files, reminds, follows up
  the bots' work, and their asks                 it keeps no list of its own
 ```
 
-One rule: if it is to be remembered, it is written down in lasso. Duet has the best voice, and
-lasso has the picture. Duet takes over what jessica did for you, so she leaves the design:
+One rule: if it is to be remembered, it is written down in throne. Duet has the best voice, and
+throne has the picture. Duet takes over what jessica did for you, so she leaves the design:
 
 ```
  WAS JESSICA'S                       NOW
- lead of lasso and 52 Labs           you lead them: nothing stands between you and the agents
+ lead of throne and 52 Labs           you lead them: nothing stands between you and the agents
  routing what no bot covers          you: in the Tasks lens, in the review, or by voice
- "your week is ready to review"      lasso's own Friday schedule (built)
+ "your week is ready to review"      throne's own Friday schedule (built)
  your own list, and reminding you    Duet, on top of the tasks kept here
 ```
 
@@ -68,7 +68,7 @@ lasso has the picture. Duet takes over what jessica did for you, so she leaves t
 - **Alternative: several life areas** (Home, Health, Money). I would wait. They add rows to Plan
   that are rarely off track, and Personal's projects already give the grouping. Splitting later is
   a move, not a rebuild.
-- **"You" as a lead is not only for Personal.** lasso and 52 Labs have no bot either, and their
+- **"You" as a lead is not only for Personal.** throne and 52 Labs have no bot either, and their
   tasks are yours to hand to agents. norm.game stays "to route": nobody has decided who carries
   it. That is the difference between the two.
 - **Private is a switch on the area,** not on a task. Personal is made with it on.
@@ -91,7 +91,7 @@ lasso has the picture. Duet takes over what jessica did for you, so she leaves t
 │                                                                                                │
 │  ○ norm.game    Nothing has moved in 19 days            3 open, to route     ▂▁▁▁▁▁▁▁          │
 │  ● OCAI         next: call Kaiser, today (you)          1 project · 6 open   ▂▃▂▃▃▂▃▃  clem    │
-│  ● lasso        v11 is on pace for Dec 30               1 project · 4 open   ▅▆▅▇▆▅▆▇  you     │
+│  ● throne        v11 is on pace for Dec 30               1 project · 4 open   ▅▆▅▇▆▅▆▇  you     │
 │  ● 52 Labs      next: Q4 report, Dec 29                 1 open               ▁▁▂▁▁▁▂▁  you     │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │    No area 3 · to file      To route 3 · norm.game, which no bot covers             [Tasks →]  │
@@ -142,7 +142,7 @@ lasso has the picture. Duet takes over what jessica did for you, so she leaves t
 │  [ ] ★ Call Kaiser about the sponsor agreement   OCAI        today   clem has your notes       │
 │  [ ]   Sign the Acme SOW                         EXA         today   eba put it in your mail   │
 │  [ ]   Pick up dry cleaning                      Personal    today                             │
-│  [ ]   Write the v11 release notes               lasso       today                             │
+│  [ ]   Write the v11 release notes               throne       today                             │
 │  [ ] ★ Record the launch video                   Ticket 500  Fri     stub wrote the script     │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -161,7 +161,7 @@ Today a bot can read the whole Plan. The rule from here:
 
 ```
  WHO                     A PRIVATE AREA (Personal)                    EVERY OTHER AREA
- you, in lasso           all of it                                    all of it
+ you, in throne           all of it                                    all of it
  Duet, which is you      all of it, to read and to write              all of it
  a bot                   nothing: it is not in plan(), list_tasks(),  as now: the whole
                          slipping(), its brief, the review or         Plan, and it writes
@@ -218,7 +218,7 @@ place, and the answer to "where is that one".
 │     [ ]   Book the Kyoto nights          Japan in April         Jan 4                          │
 │     9 more                                                                                     │
 │  ▸ OCAI  6 · clem                                                   1 in progress · 1 blocked  │
-│  ▸ lasso  4 · you                                                   2 in progress · 1 blocked  │
+│  ▸ throne  4 · you                                                   2 in progress · 1 blocked  │
 │  ▸ 52 Labs  1 · you                                                                            │
 │  ▸ norm.game  3 · to route                                                                     │
 │  ▾ No area  3                                                                         to file  │
@@ -268,7 +268,7 @@ place, and the answer to "where is that one".
 │               │ 9 more                     │ 1 more                     │          │           │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │ ▸ OCAI        │ 5                          │ 1                          │ ▸ 2      │           │
-│ ▸ lasso       │ 2                          │ 2                          │ ▸ 4      │           │
+│ ▸ throne       │ 2                          │ 2                          │ ▸ 4      │           │
 │ ▸ 52 Labs     │ 1                          │                            │          │           │
 │ ▸ norm.game   │ 3                          │                            │          │           │
 │ ▸ No area     │ 3                          │                            │          │           │
@@ -289,7 +289,7 @@ place, and the answer to "where is that one".
 ### 6 · Duet, a full client
 
 This replaces the voice rows of v5's section 6, and its line "NOT anything personal". Duet calls
-lasso as you. It reads and writes everything you can, Personal included.
+throne as you. It reads and writes everything you can, Personal included.
 
 ```
  TOOL                 WHAT CHANGES
@@ -338,12 +338,12 @@ lasso as you. It reads and writes everything you can, Personal included.
  "What's slipping this week?"                              unchanged
 ```
 
-- **Duet does the reminding.** It reads the days here and rings you its own way. lasso's push
+- **Duet does the reminding.** It reads the days here and rings you its own way. throne's push
   stays for the Inbox.
-- **Filing by voice:** what you say names the place, or Duet does. lasso never guesses one. A task
+- **Filing by voice:** what you say names the place, or Duet does. throne never guesses one. A task
   with no area is in "No area" and in `needs_me()` until it is filed.
 - **Context builds on the task.** A note is a dated line you can read on the task's sheet. That is
-  the first step to lasso as Duet's store. Longer context is an open question below.
+  the first step to throne as Duet's store. Longer context is an open question below.
 
 ---
 
@@ -397,7 +397,7 @@ Who carries what, after v6:
  eba      EXA, and its client projects
  stub     Ticket 500
  clem     OCAI
- you      Personal (private) · lasso · 52 Labs        with Duet as your voice
+ you      Personal (private) · throne · 52 Labs        with Duet as your voice
  nobody   norm.game                                    3 to route
 ```
 
@@ -431,7 +431,7 @@ Six pieces, in this order. None waits for an answer below.
     reminder, so a second run adds nothing · the result card and its undo
 
  F  THE WORDS
-    docs/design/plan.md: the lasso and Duet box, section 6's rows and its NOT line, the
+    docs/design/plan.md: the throne and Duet box, section 6's rows and its NOT line, the
     me bullet, jessica's rows, "business area" in add_area's description
 ```
 
@@ -447,11 +447,11 @@ Each has the default the build uses until you say otherwise.
 2. **Should any bot see Personal?** Default: none. You can name one on the area later. A work task
    that waits on a personal one shows a bot only "a private task".
 3. **Does a task need a time of day?** A task has a day. A reminder's time is kept in its notes,
-   and ringing you is Duet's job. If lasso should hold the time and alert you itself, that is a
+   and ringing you is Duet's job. If throne should hold the time and alert you itself, that is a
    new field and a new kind of push.
 4. **Which Reminders lists move in?** Default: every list but the old one. KSA, ONBENCH,
    VisiQuate, SPARK6 and h-bar become areas you lead. Reminders itself is not changed.
-5. **Are lasso and 52 Labs yours to lead,** or should a bot have them? Default: yours.
+5. **Are throne and 52 Labs yours to lead,** or should a bot have them? Default: yours.
 6. **Where does Duet keep what is not a task?** Default: as notes on tasks, for now. The next step
    would be Library docs that belong to an area and are private with it.
 7. **Should Personal count in the rail's Plan number?** Default: yes, an overdue errand puts it at

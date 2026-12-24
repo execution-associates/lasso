@@ -1,4 +1,4 @@
-// Which of several lasso processes on one database runs the work that must
+// Which of several throne processes on one database runs the work that must
 // happen once: the bot supervisor, the admin's agent notifications, the trust
 // dialog's answer (chat's loops hold their own lock, chat_locks). A dev server
 // beside production (`mise run dev -- --server`) shares the database and
@@ -7,7 +7,7 @@
 // take only once it has lapsed, so a process that dies without a word hands
 // over within the lease's length.
 import { randomBytes } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 export class Lease {
   /** Names this process in the lease. */
@@ -18,7 +18,7 @@ export class Lease {
     private readonly db: Db,
     private readonly name: string,
     private readonly ttlMs: number,
-    /** False: this process never takes it (LASSO_RUNNER=0, a dev server). */
+    /** False: this process never takes it (THRONE_RUNNER=0, a dev server). */
     private readonly eligible = true,
     private readonly now: () => number = Date.now,
   ) {}

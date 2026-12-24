@@ -16,8 +16,8 @@ async function cli(...args: string[]) {
     cwd: root,
     env: {
       PATH: process.env.PATH ?? "",
-      LASSO_DATABASE_URL: h.address,
-      LASSO_CHAT_DATA: join(h.dir, "chat-data"),
+      THRONE_DATABASE_URL: h.address,
+      THRONE_CHAT_DATA: join(h.dir, "chat-data"),
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -33,7 +33,7 @@ async function cli(...args: string[]) {
 describe("chat admin-token and bot rm", () => {
   test("the token is printed once, opens the Admin API, and the next one replaces it", async () => {
     const first = await cli("admin-token")
-    const token = /^LASSO_CHAT_ADMIN_TOKEN=(pa_\S+)\n$/.exec(first.out)?.[1] as string
+    const token = /^THRONE_CHAT_ADMIN_TOKEN=(pa_\S+)\n$/.exec(first.out)?.[1] as string
     expect(token).toBeDefined()
     expect(first.err).toContain("shown once")
     expect(await h.store.setting("admin_token_hash")).toBe(hashToken(token))
@@ -42,7 +42,7 @@ describe("chat admin-token and bot rm", () => {
     expect((await overview(token)).status).toBe(200)
 
     const second = await cli("admin-token")
-    const next = /LASSO_CHAT_ADMIN_TOKEN=(pa_\S+)/.exec(second.out)?.[1] as string
+    const next = /THRONE_CHAT_ADMIN_TOKEN=(pa_\S+)/.exec(second.out)?.[1] as string
     expect(next).not.toBe(token)
     expect((await overview(token)).status).toBe(401)
     expect((await overview(next)).status).toBe(200)

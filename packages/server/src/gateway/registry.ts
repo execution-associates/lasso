@@ -1,4 +1,4 @@
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import type {
   GatewayPrincipal,
   GatewaySettings,
@@ -7,7 +7,7 @@ import type {
   GatewayInput,
   GatewayServer,
   GatewayTarget,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { ActionError } from "../actions.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 import { envName, type StdioOptions } from "./stdio.ts"
@@ -22,7 +22,7 @@ export interface GatewayOptions {
   resolve?: (ref: string) => Promise<string>
   syncMs?: number
   ttlMs?: number
-  /** Names this lasso's state, so a copy of its database never refreshes its OAuth grants. */
+  /** Names this throne's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
   /** What stdio servers need: Settings › Connections › Secrets and herdr-core's machines. */
   stdio?: StdioOptions
@@ -80,7 +80,7 @@ const empty: Snapshot = {
  * The gateway's servers, grants and settings. Every MCP request checks them,
  * so they are read from a copy held in memory: `load` reads it, each change
  * here reads it again inside the change's transaction, and the gateway's tick
- * reads it every ten seconds for a change made by another lasso on the same
+ * reads it every ten seconds for a change made by another throne on the same
  * database. A secret's value is never held: only whether one is set.
  */
 export class Registry {
@@ -258,11 +258,11 @@ export class Registry {
       })
     )
       throw new ActionError(
-        "use an upstream URL without credentials or query parameters, outside lasso",
+        "use an upstream URL without credentials or query parameters, outside throne",
       )
     return dest
   }
-  /** A stdio server's config, checked: a command lasso runs, and nothing an HTTP server has. */
+  /** A stdio server's config, checked: a command throne runs, and nothing an HTTP server has. */
   private stdio(input: GatewayInput) {
     const { command, args, env, secrets, cwd, host } = input
     if (!command?.trim()) throw new ActionError("a stdio server needs a command")

@@ -5,10 +5,10 @@ import UserNotifications
 /// What happens to notifications, in the device's log (Console, `log stream`); never the token.
 let notificationLog = Logger(subsystem: "com.orangecountyai.Lasso.ios", category: "notifications")
 
-/// Lasso's notifications on this phone, through Apple's push service. The
+/// Throne's notifications on this phone, through Apple's push service. The
 /// server sends what it sends every device (its PushGate: only what is in the
-/// Inbox, in @lasso/protocol's words), to the APNs token this app registers
-/// with each lasso it opens. A tap opens the notification's page on the lasso
+/// Inbox, in @throne/protocol's words), to the APNs token this app registers
+/// with each throne it opens. A tap opens the notification's page on the throne
 /// that sent it; when that thing leaves the Inbox the server sends a silent
 /// push that takes the notification away.
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
@@ -18,7 +18,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var token: String?
     /// Told the token when it comes (the plugin registers it with the server).
     var onToken: ((String) -> Void)?
-    /// Opens a tapped notification's page: the lasso it came from, and the path.
+    /// Opens a tapped notification's page: the throne it came from, and the path.
     var onOpen: ((String?, String) -> Void)? {
         didSet {
             if let onOpen, let waiting {
@@ -44,7 +44,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = self
     }
 
-    /// Asks once per launch, after a lasso has opened; iOS shows its prompt
+    /// Asks once per launch, after a throne has opened; iOS shows its prompt
     /// only the first time, and the token comes again on every launch.
     func start() {
         guard !asked else { return }

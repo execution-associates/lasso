@@ -1,10 +1,10 @@
 {
   "appId": "com.orangecountyai.Lasso.ios",
-  "appName": "Lasso",
+  "appName": "Throne",
   "webDir": "connect",
   "ios": {
     "contentInset": "never",
-    "appendUserAgent": "Version/26.0 Mobile/15E148 Safari/604.1 Lasso",
+    "appendUserAgent": "Version/26.0 Mobile/15E148 Safari/604.1 Throne",
     "limitsNavigationsToAppBoundDomains": false,
     "handleApplicationNotifications": false
   },

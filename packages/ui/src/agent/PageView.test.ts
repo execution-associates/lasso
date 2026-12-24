@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { addressFrame, heldNotice, pageSrc, pageVersion } from "./PageView.ts"
 
 describe("an address's frame", () => {
-  it("may ask to reach a private network, so a tailnet address loads from lasso's public page", () => {
+  it("may ask to reach a private network, so a tailnet address loads from throne's public page", () => {
     const frame = addressFrame()
     const allow = (frame.getAttribute("allow") ?? "").split(";").map((name) => name.trim())
     expect(allow).toEqual(
@@ -44,8 +44,8 @@ describe("an address that hasn't loaded", () => {
 })
 
 describe("a file's page", () => {
-  it("reads its version from lasso's header, which a proxy leaves alone", () => {
-    const headers = new Headers({ "lasso-page-version": "17645-1", etag: 'W/"other"' })
+  it("reads its version from throne's header, which a proxy leaves alone", () => {
+    const headers = new Headers({ "throne-page-version": "17645-1", etag: 'W/"other"' })
     expect(pageVersion(headers)).toBe("17645-1")
   })
 

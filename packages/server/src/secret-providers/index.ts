@@ -1,5 +1,5 @@
-// Secret providers: vaults outside lasso it can link to (secret-links.ts) and
-// serve from, kept in step both ways. Lasso's own sealed store
+// Secret providers: vaults outside throne it can link to (secret-links.ts) and
+// serve from, kept in step both ways. Throne's own sealed store
 // (agent-secrets.ts) needs none of them; 1Password is the first.
 
 export interface ProviderVault {

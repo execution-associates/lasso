@@ -3,8 +3,8 @@ import { type Db, migrate } from "./pg.ts"
 /**
  * Chat's schema, as ordered steps, recorded in `chat_schema_migrations`. A
  * new step is appended, never edited. Every table and index is named
- * `chat_…`, since chat's tables live in lasso's database beside lasso's own.
- * Step 1 is the schema as it stood when lasso moved from SQLite to Postgres.
+ * `chat_…`, since chat's tables live in throne's database beside throne's own.
+ * Step 1 is the schema as it stood when throne moved from SQLite to Postgres.
  */
 const steps: readonly string[] = [
   `
@@ -224,7 +224,7 @@ const steps: readonly string[] = [
   CREATE UNIQUE INDEX chat_jobs_legacy_hook ON chat_jobs(legacy_hook) WHERE legacy_hook IS NOT NULL;
   `,
   // Events a bot's other MCP servers (its Gmail, Mattermost, hotline) hand
-  // lasso to pass on, each once per (bot, source, id): every session that
+  // throne to pass on, each once per (bot, source, id): every session that
   // loaded the server pushes the same event, and only the first is kept.
   `
   ALTER TABLE chat_bot_events DROP CONSTRAINT chat_bot_events_kind_check;
@@ -236,9 +236,9 @@ const steps: readonly string[] = [
       WHERE external_id IS NOT NULL;
   `,
   `ALTER TABLE chat_asks ADD COLUMN task_id TEXT;`,
-  // Each channel server's last word with lasso, per (bot, source, pid): its
+  // Each channel server's last word with throne, per (bot, source, pid): its
   // check-in (a push without an event: what it still holds undelivered) or an
-  // event it pushed. How lasso tells a channel that reaches it from one that
+  // event it pushed. How throne tells a channel that reaches it from one that
   // does not (channel-watch.ts).
   `
   CREATE TABLE chat_channel_seen (
@@ -252,8 +252,8 @@ const steps: readonly string[] = [
     PRIMARY KEY (bot_id, source, pid)
   );
   `,
-  // Each job's Job in lasso's Jobs: lasso_job its id, lasso_synced and
-  // lasso_fired read by nothing. Lasso's migrateBotJobs (jobs/bot-target.ts)
+  // Each job's Job in throne's Jobs: lasso_job its id, lasso_synced and
+  // lasso_fired read by nothing. Throne's migrateBotJobs (jobs/bot-target.ts)
   // makes each chat_jobs row a Job of its own; the table is read by nothing
   // else.
   `

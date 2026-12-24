@@ -1,14 +1,14 @@
-import { connectDb, scratchDb, type Db } from "@lasso/chat-server/pg"
+import { connectDb, scratchDb, type Db } from "@throne/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
 import { chmodSync, mkdtempSync, writeFileSync, symlinkSync, mkdirSync, unlinkSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { decodeArgs, actionTools, type LassoAction } from "../src/actions.ts"
+import { decodeArgs, actionTools, type ThroneAction } from "../src/actions.ts"
 import { Files, type OpenRequest } from "../src/files.ts"
 import { refuse } from "../src/guard.ts"
 import { openBytes } from "../src/file-media.ts"
 import { besideFile, PageTokens, pageTokens } from "../src/page-assets.ts"
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import { pageAddress, pageOwnerAt } from "../src/page-owner.ts"
 import { PageEvents } from "../src/page-events.ts"
 import { settingsActions, type SettingsDeps } from "../src/api-settings.ts"
@@ -40,7 +40,7 @@ const setup = async (provided?: Db) => {
   const files = new Files(call)
   const heard: Array<OpenRequest> = []
   files.watch((one) => heard.push(one))
-  const dir = mkdtempSync(join(tmpdir(), "lasso-page-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-page-"))
   const owners: Record<string, PageOwner> = {
     t1: { page: "agent-one", address: "t1", machine: null, cwd: dir, title: "Agent one" },
     // A tab's terminal belongs to its agent.
@@ -61,10 +61,10 @@ const setup = async (provided?: Db) => {
     files,
     ownerAt: (address) => owners[address],
     sessionTerminal: async (session) => (session === "s1" ? { address: "t1" } : undefined),
-  }) as ReadonlyArray<LassoAction & { run: (args: unknown) => Promise<unknown> }>
+  }) as ReadonlyArray<ThroneAction & { run: (args: unknown) => Promise<unknown> }>
   const get = (page: string, id: string, headers: Record<string, string> = {}, method = "GET") =>
     servePage(
-      new Request(`http://lasso/api/pages/${page}/${id}`, { method, headers }),
+      new Request(`http://throne/api/pages/${page}/${id}`, { method, headers }),
       store,
       call,
       page,
@@ -90,7 +90,7 @@ const uiState = async (store: Db) =>
     (await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", "ui_state"))!.value,
   )
 
-test("open_page keeps the page in its agent's pane, shown, and tells every lasso page", async () => {
+test("open_page keeps the page in its agent's pane, shown, and tells every throne page", async () => {
   const { store, heard, dir, open } = await setup()
   writeFileSync(join(dir, "report.html"), "<h1>hello</h1>")
   const answer = (await open.run({ path: "report.html", session: "s1" })) as {
@@ -144,7 +144,7 @@ test("an opened page brings back a pane put away, and keeps its other tabs", asy
   expect(pane.tabs).toEqual(["files", `p:${pageIdOf(null, join(dir, "a.html"))}`])
 })
 
-test("open_page needs an agent lasso runs", async () => {
+test("open_page needs an agent throne runs", async () => {
   const { open } = await setup()
   await expect(open.run({ path: "/x.html" })).rejects.toThrow(/beside an agent/)
   await expect(open.run({ path: "/x.html", session: "unknown" })).rejects.toThrow(/beside an agent/)
@@ -161,17 +161,17 @@ test("an opened page is served as a private sandboxed document, while the Librar
   expect(answer.headers.get("content-type")).toContain("text/html")
   const policy = answer.headers.get("content-security-policy") ?? ""
   expect(policy).toContain("sandbox allow-scripts")
-  // Never the page's own origin, lasso's: it would read lasso's cookies and API.
+  // Never the page's own origin, throne's: it would read throne's cookies and API.
   expect(policy).not.toContain("allow-same-origin")
-  const secret = (await get("agent-one", id, {}, "HEAD")).headers.get("Lasso-Page-Bridge")
+  const secret = (await get("agent-one", id, {}, "HEAD")).headers.get("Throne-Page-Bridge")
   expect(secret).toBeTruthy()
   const html = await answer.text()
-  expect(html).toContain(`window.__lassoBridge="${secret}"`)
+  expect(html).toContain(`window.__throneBridge="${secret}"`)
   expect(html).toContain("<h1>hello</h1>")
   expect(answer.headers.get("cache-control")).toContain("no-store")
-  const version = answer.headers.get("lasso-page-version")
+  const version = answer.headers.get("throne-page-version")
   expect(version).toBeTruthy()
-  expect((await get("agent-one", id, {}, "HEAD")).headers.get("lasso-page-version")).toBe(version)
+  expect((await get("agent-one", id, {}, "HEAD")).headers.get("throne-page-version")).toBe(version)
   expect(answer.headers.get("cache-control")).toContain("no-transform")
   expect((await get("agent-one", id, {}, "POST")).status).toBe(405)
   expect((await get("agent-one", "000000000000")).status).toBe(404)
@@ -191,7 +191,7 @@ test("an opened page is served as a private sandboxed document, while the Librar
 test("the Library keeps every opened page, newest first, past its tab, until it is removed", async () => {
   const { store, dir, open } = await setup()
   const [list, reopen, remove] = libraryActions(store) as ReadonlyArray<
-    LassoAction & { run: (args: unknown) => Promise<unknown> }
+    ThroneAction & { run: (args: unknown) => Promise<unknown> }
   >
   // A page a pane held before the Library kept pages is kept the first time it is read.
   await store.run(
@@ -231,7 +231,7 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   expect(pane.tabs).toEqual([`p:${idA}`])
   // As open_page left it: its events still go to the terminal that opened it.
   expect(pane.pages[idA]).toMatchObject({ path: a, title: "First", address: "t1" })
-  // Not a new open: it keeps its time, so another lasso does not catch it up as one.
+  // Not a new open: it keeps its time, so another throne does not catch it up as one.
   expect(pane.pages[idA].openedAt).toBe(firstOpened)
   // Reopened, it keeps its place and who opened it.
   expect((await listed())[1]).toMatchObject({ id: idA, owner: "Agent one" })
@@ -244,7 +244,7 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   await expect(reopen!.run({ page: "agent-one", id: "000000000000" })).rejects.toThrow(/no such/)
 })
 
-test("open_page takes an https address: kept as one tab, told to every page, never served through lasso", async () => {
+test("open_page takes an https address: kept as one tab, told to every page, never served through throne", async () => {
   const { store, heard, open, get } = await setup()
   const url = "https://titan.example.ts.net:5173/"
   const answer = (await open.run({ url, terminal: "t1" })) as { tab: string; url: string }
@@ -291,7 +291,7 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   await open.run({ path: ".", terminal: "t1" })
   const id = pageIdOf(null, dir)
   const head = await get("agent-one", id, {}, "HEAD")
-  const token = head.headers.get("lasso-page-token")!
+  const token = head.headers.get("throne-page-token")!
   expect(token).toMatch(/^[0-9a-f]{64}$/)
   expect(await (await get("agent-one", id)).text()).toContain(html)
   // Opened in a tab of its own, the folder goes on to its token.
@@ -328,12 +328,12 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   expect(asset.headers.get("x-content-type-options")).toBe("nosniff")
   expect(await asset.text()).toBe("export default 1")
   const version = async () =>
-    (await get("agent-one", id, {}, "HEAD")).headers.get("lasso-page-version")
+    (await get("agent-one", id, {}, "HEAD")).headers.get("throne-page-version")
   mkdirSync(join(dir, "node_modules"))
   writeFileSync(join(dir, "node_modules", "ignored.js"), "ignored")
-  expect(await version()).toBe(head.headers.get("lasso-page-version"))
+  expect(await version()).toBe(head.headers.get("throne-page-version"))
   writeFileSync(join(dir, "app.js"), "export default 123")
-  expect(await version()).not.toBe(head.headers.get("lasso-page-version"))
+  expect(await version()).not.toBe(head.headers.get("throne-page-version"))
   expect((await pageTokens(store)).asset(request("app.js"), Date.now() + 3600000)).toBeUndefined()
   expect(guard(request("app.js"))?.status).toBe(403)
   expect((await serve("app.js")).status).toBe(404)
@@ -386,8 +386,8 @@ for (const host of [null, "remote"]) {
         "owner",
       )
     const head = await serve("", "HEAD")
-    expect(head.headers.get("lasso-page-token")).toBeNull()
-    const site = head.headers.get("lasso-page-site")!
+    expect(head.headers.get("throne-page-token")).toBeNull()
+    const site = head.headers.get("throne-page-site")!
     expect(site).toMatch(/^~[0-9a-f]{64}\/tide%20pool\.html$/)
     const tab = await serve("", "GET", { "sec-fetch-dest": "document" })
     expect(tab.headers.get("location")).toBe(`${new URL(url).pathname}/${site}`)
@@ -436,18 +436,20 @@ test("all pages get the bridge, with declared rules escaped in the script", asyn
   const answer = await get("agent-one", id)
   const injected = await answer.text()
   expect(injected).toContain("<head><script>")
-  expect(injected).toContain("window.lasso.forward(")
+  expect(injected).toContain("window.throne.forward(")
   expect(injected).toContain("\\u003c/script>\\u003c!--")
   expect(injected.match(/<\/script>/gi)).toHaveLength(1)
   await open.run(decodeArgs(open, { path, terminal: "t1", events: {} }))
   expect(await pageEventsConfig(store, "agent-one", id)).toEqual({})
   const listening = await get("agent-one", id)
-  expect(await listening.text()).toContain("window.lasso.forward([])")
+  expect(await listening.text()).toContain("window.throne.forward([])")
   await open.run({ path, terminal: "t1" })
   expect(await pageEventsConfig(store, "agent-one", id)).toBeUndefined()
   const plain = await get("agent-one", id)
-  expect(plain.headers.get("lasso-page-version")).not.toBe(answer.headers.get("lasso-page-version"))
-  expect(await plain.text()).toContain("window.lasso.forward([])")
+  expect(plain.headers.get("throne-page-version")).not.toBe(
+    answer.headers.get("throne-page-version"),
+  )
+  expect(await plain.text()).toContain("window.throne.forward([])")
 })
 
 test("open_page validates event names, rules and field lengths", async () => {
@@ -577,15 +579,15 @@ for (const host of [null, "remote"]) {
     expect(await (await single()).text()).toEndWith("outside")
     const serve = await show(site)
     const head = await serve("", "HEAD")
-    const version = head.headers.get("lasso-page-version")
+    const version = head.headers.get("throne-page-version")
     expect(version).toMatch(/^6-/)
-    const token = head.headers.get("lasso-page-token")
+    const token = head.headers.get("throne-page-token")
     if (host) {
       offline = true
       await show(site)
       offline = false
       const recovered = await serve("", "HEAD")
-      expect(recovered.headers.get("lasso-page-token")).toBe(token)
+      expect(recovered.headers.get("throne-page-token")).toBe(token)
     }
     const asset = (path: string) => serve(`/~${token}/${path}`)
     for (const path of ["index.html", "in.html"])
@@ -598,9 +600,9 @@ for (const host of [null, "remote"]) {
     ])
       expect((await asset(path)).status).toBe(404)
     writeFileSync(outside, "outside changed")
-    expect((await serve("", "HEAD")).headers.get("lasso-page-version")).toBe(version)
+    expect((await serve("", "HEAD")).headers.get("throne-page-version")).toBe(version)
     writeFileSync(html, "changed")
-    expect((await serve("", "HEAD")).headers.get("lasso-page-version")).not.toBe(version)
+    expect((await serve("", "HEAD")).headers.get("throne-page-version")).not.toBe(version)
     const pending = await openBytes(machine, host, index, site)
     expect(pending).toBeDefined()
     unlinkSync(html)
@@ -642,7 +644,7 @@ test("page_events scopes reads to the caller, updates future delivery, and closi
   const id = tab.slice(2)
   const post = () =>
     pageRoute(
-      new Request(`http://lasso/api/pages/agent-one/${id}/events`, {
+      new Request(`http://throne/api/pages/agent-one/${id}/events`, {
         method: "POST",
         body: JSON.stringify({ name: "pick", data: { label: "hello" } }),
       }),
@@ -678,9 +680,9 @@ test("only a live agent or bot owning the pane receives its page events", () => 
   expect(pageAddress([first, other], "one", "t3")).toBe("t1")
   expect(pageAddress([{ ...first, live: false }, second], "one", "t1")).toBe("t2")
   expect(pageAddress([{ ...first, program: "bash" }], "one", "t1")).toBeUndefined()
-  const bot = agent("t4", "session", { "lasso.kind": "bot", "lasso.bot": "botty" })
+  const bot = agent("t4", "session", { "throne.kind": "bot", "throne.bot": "botty" })
   expect(pageAddress([bot], "bot:botty")).toBe("t4")
-  const split = agent("t5", "split", { "lasso.parent": "t1" })
+  const split = agent("t5", "split", { "throne.parent": "t1" })
   expect(pageOwnerAt([first, split], "t5")?.page).toBe("one")
   expect(pageAddress([first, split], "one", "t5")).toBe("t1")
 })
@@ -712,8 +714,8 @@ test("delivery changes preserve folder frame URLs while injected rules and the b
   const version = async () => {
     const answer = await get("agent-one", id, {}, "HEAD")
     return {
-      token: answer.headers.get("lasso-page-token"),
-      version: answer.headers.get("lasso-page-version"),
+      token: answer.headers.get("throne-page-token"),
+      version: answer.headers.get("throne-page-version"),
     }
   }
   await show({ deliver: { pick: "idle" } })
@@ -828,13 +830,13 @@ test("Access and local callers share owner state without disclosing an email to 
     keys: ["ls:choice"],
   })
   const next = await load("alice")
-  expect(next.headers.get("lasso-page-version")).toBe(first.headers.get("lasso-page-version"))
+  expect(next.headers.get("throne-page-version")).toBe(first.headers.get("throne-page-version"))
   expect(next.headers.get("cache-control")).toContain("no-store")
   const html = await next.text()
   expect(html).toContain(
-    'window.__lassoStorage={"entries":[["ls:choice","\\u003c/script>\\u003c!--",1]]',
+    'window.__throneStorage={"entries":[["ls:choice","\\u003c/script>\\u003c!--",1]]',
   )
-  expect(html.indexOf("window.__lassoStorage")).toBeLessThan(html.indexOf("start()"))
+  expect(html.indexOf("window.__throneStorage")).toBeLessThan(html.indexOf("start()"))
   expect(await (await load("owner")).text()).toContain("ls:choice")
   expect(
     (await post("alice", { ...mine, op: "set", value: "x".repeat(256 * 1024 - 2) })).status,
@@ -887,7 +889,7 @@ test("only documents get the bridge and the doctype remains ahead of it", async 
   writeFileSync(join(dir, "partial.htm"), html)
   await open.run({ terminal: "t1", path: dir })
   const id = pageIdOf(null, dir)
-  const token = (await get("agent-one", id, {}, "HEAD")).headers.get("lasso-page-token")
+  const token = (await get("agent-one", id, {}, "HEAD")).headers.get("throne-page-token")
   const fetchPart = (dest: string) =>
     pageRoute(
       new Request(`http://localhost/api/pages/agent-one/${id}/~${token}/partial.htm`, {
@@ -899,7 +901,7 @@ test("only documents get the bridge and the doctype remains ahead of it", async 
   expect(await (await fetchPart("empty")).bytes()).toEqual(new TextEncoder().encode(html))
   for (const dest of ["iframe", "document", "object", "frame", "embed"])
     expect(await (await fetchPart(dest)).text()).toContain(
-      "<!DOCTYPE html><html><head><script>window.__lassoStorage",
+      "<!DOCTYPE html><html><head><script>window.__throneStorage",
     )
 })
 
@@ -957,9 +959,9 @@ test("an address and name reused by another terminal do not identify the same Pa
     later = { ...first, createdMs: 2 }
   const identity = pageOwnerAt([first], "t1")!.identity
   expect(pageOwnerAt([later], "t1")!.identity).not.toBe(identity)
-  expect(pageOwnerAt([first, agent("t2", "split", { "lasso.parent": "t1" })], "t2")!.identity).toBe(
-    identity,
-  )
+  expect(
+    pageOwnerAt([first, agent("t2", "split", { "throne.parent": "t1" })], "t2")!.identity,
+  ).toBe(identity)
 })
 
 test("file bridge survives restart and repeated opens but rotates after closing", async () => {
@@ -978,7 +980,7 @@ test("file bridge survives restart and repeated opens but rotates after closing"
         "agent-one",
         id,
       )
-    ).headers.get("lasso-page-bridge")
+    ).headers.get("throne-page-bridge")
   await show()
   const initial = await secret(db)
   expect(initial).toBeTruthy()

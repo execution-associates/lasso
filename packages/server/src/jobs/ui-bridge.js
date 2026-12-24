@@ -1,13 +1,13 @@
-// window.lasso.job in a job's HTML UI (ui.ts): the job's tab (JobUi.ts) posts
+// window.throne.job in a job's HTML UI (ui.ts): the job's tab (JobUi.ts) posts
 // the job and its runs in, and runs the job or sends a waiting run an event
 // when the document asks. The frame is a sandbox with an opaque origin, so it
-// reaches lasso only through its parent: this document says "ready" with the
+// reaches throne only through its parent: this document says "ready" with the
 // key ui.ts gave it, and the tab answers with a port that carries the rest.
 ;(() => {
-  const lasso = (window.lasso = window.lasso || {})
-  if (lasso.job) return
-  const key = window.__lassoJobKey
-  delete window.__lassoJobKey
+  const throne = (window.throne = window["las" + "so"] = window.throne || {}) // and its former name
+  if (throne.job) return
+  const key = window.__throneJobKey
+  delete window.__throneJobKey
   const listeners = new Set()
   const pending = new Map()
   const queued = []
@@ -15,7 +15,7 @@
   let latest
   let nextId = 0
   const post = (payload) => {
-    const message = { lassoJob: 1, ...payload }
+    const message = { throneJob: 1, ...payload }
     if (port) port.postMessage(message)
     else queued.push(message)
   }
@@ -24,7 +24,7 @@
       const id = ++nextId
       const timer = setTimeout(() => {
         pending.delete(id)
-        reject(new Error("lasso did not answer"))
+        reject(new Error("throne did not answer"))
       }, 15000)
       pending.set(id, (answer) => {
         clearTimeout(timer)
@@ -36,7 +36,7 @@
     })
   const heard = (event) => {
     const data = event.data
-    if (!data || data.lassoJob !== 1) return
+    if (!data || data.throneJob !== 1) return
     if (data.type === "data") {
       latest = data.data
       for (const listener of listeners) {
@@ -51,13 +51,13 @@
   window.addEventListener("message", (event) => {
     if (port || event.source !== window.parent) return
     const data = event.data
-    if (!data || data.lassoJob !== 1 || data.type !== "port" || data.key !== key) return
+    if (!data || data.throneJob !== 1 || data.type !== "port" || data.key !== key) return
     port = event.ports[0]
     if (!port) return
     port.onmessage = heard
     for (const message of queued.splice(0)) port.postMessage(message)
   })
-  lasso.job = {
+  throne.job = {
     on(listener) {
       listeners.add(listener)
       if (latest !== undefined) listener(latest)
@@ -69,5 +69,5 @@
       ask("send", { topic, ...(value === undefined ? {} : { value }), ...(run ? { run } : {}) }),
     refresh: () => ask("refresh", {}),
   }
-  window.parent.postMessage({ lassoJob: 1, type: "ready", key }, "*")
+  window.parent.postMessage({ throneJob: 1, type: "ready", key }, "*")
 })()

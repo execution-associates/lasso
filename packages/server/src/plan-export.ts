@@ -3,23 +3,23 @@
 // only reads, and a second export is the same as the first (but for its time).
 //
 // The folder it writes:
-//   manifest.json      when, lasso's version, counts by kind, each file's sha256
+//   manifest.json      when, throne's version, counts by kind, each file's sha256
 //   areas.json, projects.json, milestones.json, rhythms.json (each with its hits)
-//   tasks.jsonl        one task a line: its lasso id (`lassoId`), what Plan keeps
+//   tasks.jsonl        one task a line: its throne id (`throneId`), what Plan keeps
 //                      for it, what it waits on (`after`), and its history
 //   updates.jsonl      project updates
-//   docs.json          each doc's lasso id, title, who made it, when, and its files
+//   docs.json          each doc's throne id, title, who made it, when, and its files
 //   docs/<id>.md       a doc's text as Markdown
 //   docs/<id>.history/<n>.md   each saved version, oldest first
 //
-// Every row carries its lasso id, so whoever imports it (Duet) can skip what
+// Every row carries its throne id, so whoever imports it (Duet) can skip what
 // it already holds and import only what is missing.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { createHash } from "node:crypto"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { action, type LassoAction } from "./actions.ts"
-import { lassoVersion } from "./version.ts"
+import { action, type ThroneAction } from "./actions.ts"
+import { throneVersion } from "./version.ts"
 
 export interface ExportCounts {
   readonly areas: number
@@ -36,7 +36,7 @@ export interface ExportCounts {
 
 export interface ExportManifest {
   readonly exportedAt: string
-  readonly lasso: string
+  readonly throne: string
   readonly counts: ExportCounts
   /** Each file's path in the folder and its sha256. */
   readonly files: Record<string, string>
@@ -55,7 +55,7 @@ const groupBy = <A>(rows: ReadonlyArray<A>, key: (row: A) => string): Map<string
   return groups
 }
 
-/** A doc id as a file name: lasso's ids are already safe, but nothing outside the folder. */
+/** A doc id as a file name: throne's ids are already safe, but nothing outside the folder. */
 const fileId = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "_")
 
 /** Writes the export into `dir` (made if missing) and answers its manifest. */
@@ -75,7 +75,8 @@ export async function exportPlanDocs(
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
   const lines = (values: ReadonlyArray<unknown>) =>
     values.map((one) => `${JSON.stringify(one)}\n`).join("")
-  const withId = (rows: ReadonlyArray<Row>) => rows.map((row) => ({ ...row.data, lassoId: row.id }))
+  const withId = (rows: ReadonlyArray<Row>) =>
+    rows.map((row) => ({ ...row.data, throneId: row.id }))
 
   const areas = await db.all<Row>("SELECT id, data FROM plan_areas ORDER BY id")
   const projects = await db.all<Row>("SELECT id, data FROM plan_projects ORDER BY id")
@@ -108,7 +109,7 @@ export async function exportPlanDocs(
     lines(
       tasks.map((task) => ({
         ...task.data,
-        lassoId: task.id,
+        throneId: task.id,
         series: task.series,
         ...(task.reminder_id === null ? {} : { reminderId: task.reminder_id }),
         after: (afterOf.get(task.id) ?? []).map((one) => one.predecessor),
@@ -131,7 +132,7 @@ export async function exportPlanDocs(
     lines(
       updates.map((one) => ({
         ...one.data,
-        lassoId: one.id,
+        throneId: one.id,
         projectId: one.project_id,
         at: new Date(Number(one.at)).toISOString(),
       })),
@@ -148,7 +149,7 @@ export async function exportPlanDocs(
     json(
       rhythms.map((one) => ({
         ...one.data,
-        lassoId: one.id,
+        throneId: one.id,
         hits: (hitsOf.get(one.id) ?? []).map((hit) => hit.data),
       })),
     ),
@@ -185,7 +186,7 @@ export async function exportPlanDocs(
       return { n: one.n, file: path, by: one.by, at: one.at, reason: one.reason }
     })
     return {
-      lassoId: doc.id,
+      throneId: doc.id,
       title: doc.title,
       createdBy: doc.created_by,
       ...(doc.agent === null ? {} : { agent: doc.agent }),
@@ -201,7 +202,7 @@ export async function exportPlanDocs(
 
   const manifest: ExportManifest = {
     exportedAt: new Date(now()).toISOString(),
-    lasso: lassoVersion,
+    throne: throneVersion,
     counts: {
       areas: areas.length,
       projects: projects.length,
@@ -233,13 +234,13 @@ export function exportActions(deps: {
   readonly db: Db
   readonly root: string
   readonly now?: () => number
-}): ReadonlyArray<LassoAction> {
+}): ReadonlyArray<ThroneAction> {
   const now = deps.now ?? Date.now
   return [
     action({
       name: exportPlanDocsTool,
       description:
-        "Export everything Plan and the Library hold, for Duet to import: areas, projects, milestones, every task with its lasso id, what it waits on and its history, project updates, rhythms with their hits, and every doc as Markdown with its saved versions. Writes a new folder on this machine and answers its path (dir) and counts; manifest.json there lists each file with its sha256. Reads only: nothing in lasso is changed or marked. Only on this machine's local listener.",
+        "Export everything Plan and the Library hold, for Duet to import: areas, projects, milestones, every task with its throne id, what it waits on and its history, project updates, rhythms with their hits, and every doc as Markdown with its saved versions. Writes a new folder on this machine and answers its path (dir) and counts; manifest.json there lists each file with its sha256. Reads only: nothing in throne is changed or marked. Only on this machine's local listener.",
       method: "POST",
       path: "export/plan-docs",
       run: async () => {

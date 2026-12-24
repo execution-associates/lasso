@@ -13,8 +13,8 @@ import {
   MacAppProvider,
 } from "./release/resources.ts"
 
-/** The collection Lasso's own resources register in. */
-export class Providers extends Provider.ProviderCollection<Providers>()("Lasso") {}
+/** The collection Throne's own resources register in. */
+export class Providers extends Provider.ProviderCollection<Providers>()("Throne") {}
 
 /**
  * The drop-folder release this stack used to build, kept only so a state that

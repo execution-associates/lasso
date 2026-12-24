@@ -4,7 +4,7 @@ import { bracketedLabel, bracketedOf, bracketedPreview } from "./bracketed.ts"
 describe("bracketedOf", () => {
   it("lifts a job's channel post out, named by its job", () => {
     const found = bracketedOf(
-      '<channel source="lasso-channel" job="exa-mail" trigger="webhook">\nNew email to jessica.\n\nPayload…\n</channel>',
+      '<channel source="throne-channel" job="exa-mail" trigger="webhook">\nNew email to jessica.\n\nPayload…\n</channel>',
     )
     expect(found?.rest).toBe("")
     expect(found?.blocks).toHaveLength(1)

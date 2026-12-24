@@ -4,7 +4,7 @@
 // such as "start this project's worktrees from origin/main". A project's own
 // defaults are keyed by its repository path. A model profile is never one:
 // the dialog always opens with none, and a profile once stored is dropped.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 export type AgentKindDefault = "git" | "scratch" | "terminal"
 

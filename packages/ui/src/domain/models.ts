@@ -1,4 +1,4 @@
-import { ModelSettings } from "@lasso/protocol"
+import { ModelSettings } from "@throne/protocol"
 import { Schema } from "effect"
 
 export { ModelSettings }

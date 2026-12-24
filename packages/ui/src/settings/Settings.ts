@@ -152,7 +152,7 @@ const Back = (h: Html.H<AppMessage>, to: AppRoute, label: string, phoneOnly: boo
  * Settings: six sections down the side, the open one's settings as rows, each
  * saying what it is set to and opening in place (Setting.ts); a search over all
  * of them in the header. On a phone the sections are a list of their own. Each
- * setting but Appearance's is a component that reads and writes lasso itself,
+ * setting but Appearance's is a component that reads and writes throne itself,
  * and tells the shell what to say and what to read again.
  */
 export const SettingsView = (

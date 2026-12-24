@@ -1,4 +1,4 @@
-// One request to lasso's own API, answered either way: the JSON it sent, or
+// One request to throne's own API, answered either way: the JSON it sent, or
 // why not, in words fit for a line on screen.
 
 export type Answer =
@@ -25,12 +25,12 @@ export const request = async (
       ? { ok: true, body: answer }
       : { ok: false, reason: reasonOf(answer, response.status), status: response.status }
   } catch {
-    return { ok: false, reason: "lasso did not answer", status: 0 }
+    return { ok: false, reason: "throne did not answer", status: 0 }
   }
 }
 
 /**
- * Why a request was refused, in the server's own words. Lasso says
+ * Why a request was refused, in the server's own words. Throne says
  * `{error: "…"}`; chat and gate, behind their doors, say
  * `{error: {code, message}}`.
  */

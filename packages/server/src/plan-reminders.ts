@@ -29,7 +29,7 @@ export async function readReminders(gateway: Pick<Gateway, "callTool">, caller: 
           // No connector named apple-reminders: say so, not "unknown gateway server".
           if (error instanceof ActionError && error.status === 404)
             throw new ActionError(
-              "Apple Reminders is not connected to lasso's gateway (apple-reminders). Nothing imported.",
+              "Apple Reminders is not connected to throne's gateway (apple-reminders). Nothing imported.",
               503,
             )
           throw error

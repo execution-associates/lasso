@@ -1,28 +1,28 @@
 // Secrets: every key an agent, a bot, a job or a script needs, kept by
-// lasso and read through it. One kind: a secret has a name (an environment
+// throne and read through it. One kind: a secret has a name (an environment
 // variable's, STRIPE_API_KEY), an optional note, its value, and optionally a
 // host it is sent to as a header (`send`, by the tap: network-secrets.ts).
 //
 // The value is kept in the database's `secrets` table as
 // `agent-secret:<NAME>` (secrets.ts), sealed (AES-256-GCM, the key file
 // alerts use) so a database dump holds none in the clear; or it is an
-// op://vault/item/field reference lasso reads from 1Password (`onePassword`),
+// op://vault/item/field reference throne reads from 1Password (`onePassword`),
 // cached an hour in memory, shared in flight, the last good value served
 // when a read fails. The names, notes and send rules are kept in `kv`
 // (`agent_secrets`); a value is never listed, logged or put in another table.
 //
-// Who may read a value: everything that reaches lasso is trusted (its own
+// Who may read a value: everything that reaches throne is trusted (its own
 // agents and bots, on any machine, the person's shell, claude.ai), so the
-// guard is not who asks but where a value ends up. It is masked: lasso's
+// guard is not who asks but where a value ends up. It is masked: throne's
 // tap replaces every value with ⟨secret NAME⟩ in what a session sends its
 // model, and read_secret answers ⟨secret NAME⟩ unless asked to reveal it.
 // Every value served is written to `secret_reads` with who asked.
 //
 // Linked vaults (secret-links.ts) add the secrets a vault holds, served as
 // these are: a linked one is changed and removed in its vault, and a name
-// lasso keeps itself wins over a linked one. Their logins are read with
+// throne keeps itself wins over a linked one. Their logins are read with
 // `login`, a password masked by the tap once it was served.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import { envNameRule } from "./fnox.ts"
 import { ruleProblem } from "./network-secrets.ts"
@@ -36,6 +36,7 @@ import {
   type OnePasswordItem,
 } from "./secrets.ts"
 import type { LinkedEntry, SecretLinks } from "./secret-links.ts"
+import { headerOf } from "@throne/protocol"
 
 export class AgentSecretError extends Error {
   constructor(
@@ -50,7 +51,7 @@ export class AgentSecretError extends Error {
 export interface AgentSecretEntry {
   readonly name: string
   readonly note?: string
-  /** The 1Password reference its value is read from; absent when lasso keeps the value. */
+  /** The 1Password reference its value is read from; absent when throne keeps the value. */
   readonly onePassword?: string
   /** A host the tap sends it to, as a header, on every request a session makes there. */
   readonly send?: SendRule
@@ -68,13 +69,13 @@ export interface SendRule {
 
 /** A secret as an action answers it: how it has been used, never its value. */
 export interface AgentSecretView extends AgentSecretEntry {
-  /** When lasso last served it. */
+  /** When throne last served it. */
   readonly readAt?: string
-  /** Who lasso last served it to: an agent's title, a job's name, "your shell". */
+  /** Who throne last served it to: an agent's title, a job's name, "your shell". */
   readonly readBy?: string
-  /** How often lasso has served it (the read log keeps 90 days). */
+  /** How often throne has served it (the read log keeps 90 days). */
   readonly served: number
-  /** Why 1Password could not give it when lasso last asked. */
+  /** Why 1Password could not give it when throne last asked. */
   readonly problem?: string
 }
 
@@ -119,7 +120,7 @@ const writeKept = (db: Db, entries: ReadonlyArray<AgentSecretEntry>) =>
 export interface SecretChange {
   readonly name: string
   /**
-   * The value, kept in lasso, or an op://vault/item/field reference lasso
+   * The value, kept in throne, or an op://vault/item/field reference throne
    * reads from 1Password; "" or absent keeps the saved one.
    */
   readonly value?: string
@@ -154,7 +155,7 @@ const lockKept = (db: Db) =>
   db.get("SELECT pg_advisory_xact_lock(hashtextextended('agent_secrets', 0))")
 
 export class AgentSecrets {
-  /** Linked vaults, when lasso has any provider (`useLinks`). */
+  /** Linked vaults, when throne has any provider (`useLinks`). */
   private links: SecretLinks | undefined
   /** 1Password's answers, by reference. */
   private readonly cache = new Map<string, { readonly value: string; readonly at: number }>()
@@ -185,7 +186,7 @@ export class AgentSecrets {
     return this.links
   }
 
-  /** The linked secrets lasso serves: not those a name lasso keeps itself hides. */
+  /** The linked secrets throne serves: not those a name throne keeps itself hides. */
   private async linkedEntries(
     kept: ReadonlyArray<AgentSecretEntry>,
   ): Promise<ReadonlyArray<LinkedEntry>> {
@@ -193,7 +194,7 @@ export class AgentSecrets {
     const own = new Set(kept.map((one) => one.name))
     return (await this.links.entries()).map((entry) =>
       entry.problem === undefined && own.has(entry.name)
-        ? { ...entry, problem: `lasso keeps its own ${entry.name}, which is served instead` }
+        ? { ...entry, problem: `throne keeps its own ${entry.name}, which is served instead` }
         : entry,
     )
   }
@@ -277,8 +278,8 @@ export class AgentSecrets {
 
   /**
    * Adds a secret or changes one; refused whole when any part is wrong. A
-   * value given is kept in lasso, unless it is an op:// reference, which is
-   * read from 1Password from then on (and the value lasso kept is dropped).
+   * value given is kept in throne, unless it is an op:// reference, which is
+   * read from 1Password from then on (and the value throne kept is dropped).
    */
   async set(change: SecretChange): Promise<AgentSecretEntry> {
     // A linked one is written in its vault, outside any transaction: a retried
@@ -345,7 +346,7 @@ export class AgentSecrets {
     }
   }
 
-  /** A linked secret changed: its value in its vault, its note and send rule in lasso. */
+  /** A linked secret changed: its value in its vault, its note and send rule in throne. */
   private async setLinked(
     linked: LinkedEntry,
     change: SecretChange,
@@ -385,7 +386,7 @@ export class AgentSecrets {
   async remove(name: string): Promise<void> {
     const linked = await this.linkedOne(name)
     if (linked) {
-      // Deleted in its vault: removing a linked secret in lasso is removing it there.
+      // Deleted in its vault: removing a linked secret in throne is removing it there.
       try {
         await this.links!.deleteField(linked)
       } catch (error) {
@@ -415,7 +416,7 @@ export class AgentSecrets {
     return [...entries, ...(await this.linkedAsEntries(entries, false))]
   }
 
-  /** Changes with every save, here or in another lasso on this database, and every sync that changed a vault. */
+  /** Changes with every save, here or in another throne on this database, and every sync that changed a vault. */
   async revision(): Promise<string> {
     const kept = (await readKept(this.db)).revision
     const linked = this.links ? await this.links.revision() : ""
@@ -425,19 +426,19 @@ export class AgentSecrets {
   /**
    * Values the tap masks beyond the secrets: the passwords of the logins
    * revealed, kept in the database (as `link:item`, never a value), so every
-   * lasso and every restart masks them.
+   * throne and every restart masks them.
    */
   async extraMasks(): Promise<ReadonlyArray<{ name: string; value: string }>> {
     return this.links ? this.links.servedPasswords() : []
   }
 
   /**
-   * Unlinks a vault. The secrets it served stay served, as references lasso
+   * Unlinks a vault. The secrets it served stay served, as references throne
    * keeps (op://vault/item/field, by ids), with their notes and send rules:
    * unlinking never silently takes a key away from what reads it.
    */
   async unlink(id: string): Promise<ReadonlyArray<string>> {
-    if (!this.links) throw new AgentSecretError("lasso links no vault", 404)
+    if (!this.links) throw new AgentSecretError("throne links no vault", 404)
     const served = await this.links.unlink(id)
     if (served.length === 0) return []
     return this.db.tx(async () => {
@@ -461,7 +462,7 @@ export class AgentSecrets {
 
   /**
    * One login a linked vault serves, for `by`. The password only when
-   * `reveal`; the one-time code when `otp` (computed by lasso, never read).
+   * `reveal`; the one-time code when `otp` (computed by throne, never read).
    */
   async login(
     link: string,
@@ -472,7 +473,7 @@ export class AgentSecrets {
     password?: string
     otp?: { code: string; secondsLeft: number }
   }> {
-    if (!this.links) throw new AgentSecretError("lasso links no vault", 404)
+    if (!this.links) throw new AgentSecretError("throne links no vault", 404)
     const login = (await this.links.logins()).find((one) => one.link === link && one.id === item)
     if (!login) throw new AgentSecretError(`no login ${item}`, 404)
     let got
@@ -486,7 +487,7 @@ export class AgentSecrets {
       await this.db.run(
         "INSERT INTO secret_reads (name, reader, at) VALUES (?, ?, ?)",
         name,
-        (options.by ?? "lasso").slice(0, 200),
+        (options.by ?? "throne").slice(0, 200),
         this.now(),
       )
     }
@@ -502,7 +503,7 @@ export class AgentSecrets {
   }
 
   /**
-   * Drops the references lasso keeps that a keys link now serves under the
+   * Drops the references throne keeps that a keys link now serves under the
    * same name (a one-time import becoming a link): what reads them reads the
    * same value, from the link. Answers the names it dropped.
    */
@@ -548,12 +549,12 @@ export class AgentSecrets {
   /**
    * The values of the secrets named, for `by` (who asked, as the read log
    * names them). `fresh` asks 1Password past the cache. `logged` false: for
-   * lasso's own use that hands a value to no one (the tap's masks).
+   * throne's own use that hands a value to no one (the tap's masks).
    */
   async values(
     names: ReadonlyArray<string>,
     fresh = false,
-    by = "lasso",
+    by = "throne",
     logged = true,
   ): Promise<ValuesAnswer> {
     const values: Record<string, string> = {}
@@ -621,15 +622,15 @@ export class AgentSecrets {
     const stored = await readSecret(this.db, secretName(name))
     if (!stored) return { problem: `no secret ${name}` }
     if (!stored.startsWith(sealedPrefix)) {
-      // Written before lasso sealed them: sealed now, served as it was.
+      // Written before throne sealed them: sealed now, served as it was.
       if (this.sealer) await writeSecret(this.db, secretName(name), this.sealed(stored))
       return { value: stored }
     }
-    if (!this.sealer) return { problem: `${name} is sealed and lasso has no key to open it` }
+    if (!this.sealer) return { problem: `${name} is sealed and throne has no key to open it` }
     try {
       return { value: this.sealer.open(stored.slice(sealedPrefix.length)) }
     } catch {
-      return { problem: `${name} is sealed with a key lasso no longer has` }
+      return { problem: `${name} is sealed with a key throne no longer has` }
     }
   }
 
@@ -682,7 +683,7 @@ export class AgentSecrets {
    * References to every field of one 1Password item, added in one change:
    * each named for its field's label, which must read as an environment
    * variable's (with `prefix` before it). A name already kept is left as it
-   * is. Values stay in 1Password; lasso reads them as it reads any reference.
+   * is. Values stay in 1Password; throne reads them as it reads any reference.
    */
   async importItem(
     vault: string,
@@ -801,9 +802,9 @@ const strings = (value: unknown): Array<string> | undefined =>
 
 /**
  * `POST /api/secrets/values`, on the local listener only (main.ts), for
- * `lasso secret` on this machine: `{ names, fresh }` in, `{ values, missing }`
- * out. Whoever runs it is the person or one of lasso's own sessions, which
- * says who it is (x-lasso-reader: its terminal) for the read log. Not an
+ * `throne secret` on this machine: `{ names, fresh }` in, `{ values, missing }`
+ * out. Whoever runs it is the person or one of throne's own sessions, which
+ * says who it is (x-throne-reader: its terminal) for the read log. Not an
  * action: what a command is handed reaches the command, not a model.
  */
 export async function serveSecretValues(
@@ -818,7 +819,8 @@ export async function serveSecretValues(
   const names = strings(body?.names)
   if (!names) return Response.json({ error: "expected { names: string[] }" }, { status: 400 })
   if (names.length > 200) return Response.json({ error: "at most 200 at once" }, { status: 400 })
-  const reader = (request.headers.get("x-lasso-reader") ?? "").trim().slice(0, 200) || shellCaller
+  const reader =
+    (headerOf(request.headers, "x-throne-reader") ?? "").trim().slice(0, 200) || shellCaller
   const answer = await secrets.values(names, body?.fresh === true, reader)
   return Response.json(answer, {
     status:

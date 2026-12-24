@@ -1,6 +1,6 @@
-// Build lasso in the sandbox, then deploy it with Alchemy (infra/host.ts,
-// infra/alchemy.run.ts): the binaries and the mod into ~/.local/share/lasso,
-// /etc/lasso.env, and the units, each restarted only when what it runs
+// Build throne in the sandbox, then deploy it with Alchemy (infra/host.ts,
+// infra/alchemy.run.ts): the binaries and the mod into ~/.local/share/throne,
+// /etc/throne.env, and the units, each restarted only when what it runs
 // changed. The host runs only the compiled binary and the built UI.
 //
 //   bun infra/deploy.ts            build, then deploy      (mise run deploy:script)
@@ -27,7 +27,7 @@ const build = `
   mkdir -p dist
   cp packages/server/src/ui.generated.ts dist/ui.generated.ts.dev
   bun scripts/embed-ui.ts >/dev/null
-  bun scripts/compile-server.ts dist/lasso >/dev/null
+  bun scripts/compile-server.ts dist/throne >/dev/null
   cp dist/ui.generated.ts.dev packages/server/src/ui.generated.ts
   bun build packages/server/src/llm-service.ts --target bun --outfile dist/llm-service.js >/dev/null
 `
@@ -57,6 +57,6 @@ main(async () => {
   // deploy outside the wrap lock, so an older release's deploy can come after
   // a newer one's.
   deployLock(action === "hotfix" ? "hotfix" : "normal")
-  process.env.LASSO_DEPLOY_YES = "1"
+  process.env.THRONE_DEPLOY_YES = "1"
   return host("deploy")
 })

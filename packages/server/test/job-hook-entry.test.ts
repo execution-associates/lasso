@@ -11,7 +11,7 @@ const enter = (
   role: "access" | "local" | "bots" = "access",
   headers: Record<string, string> = {},
 ) => {
-  const url = new URL(`https://lasso.example${path}`)
+  const url = new URL(`https://throne.example${path}`)
   return listenerEntry(
     new Request(url, {
       method,

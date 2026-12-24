@@ -1,4 +1,4 @@
-// Jobs as lasso's API answers them (packages/server/src/jobs/api.ts): jobs
+// Jobs as throne's API answers them (packages/server/src/jobs/api.ts): jobs
 // (a Bun script, its packages, its settings) with their triggers, last runs,
 // shape and build; runs with their steps, log and children; alert rules; and
 // the requests that change them.
@@ -71,11 +71,11 @@ export type JobSettings = typeof JobSettings.Type
 
 export const JobSpec = Schema.Struct({
   code: Schema.String,
-  /** The bot it fires, which lasso does itself: its script is only shown. */
+  /** The bot it fires, which throne does itself: its script is only shown. */
   bot: Schema.optionalKey(Schema.Struct({ bot: Schema.String, name: Schema.String })),
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   settings: Schema.optionalKey(JobSettings),
-  /** Its own UI tab: {spec} (json-render) or {html} (@lasso/protocol's jobui.ts). */
+  /** Its own UI tab: {spec} (json-render) or {html} (@throne/protocol's jobui.ts). */
   ui: Schema.optionalKey(Schema.Unknown),
 })
 export type JobSpec = typeof JobSpec.Type
@@ -191,7 +191,7 @@ export type Got<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly reason: string; readonly status: number }
 
-const nonsense = "lasso's answer made no sense"
+const nonsense = "throne's answer made no sense"
 
 const read =
   <A>(schema: Schema.Codec<A, unknown>) =>
@@ -216,7 +216,7 @@ const Log = Schema.Struct({ log: Schema.String })
 const Made = Schema.Struct({ trigger: Trigger, webhook: Schema.optionalKey(WebhookKey) })
 const Rotated = Schema.Struct({ webhook: WebhookKey })
 const Changed = Schema.Struct({ trigger: Trigger, webhook: Schema.optionalKey(WebhookKey) })
-/** What a webhook answered lasso's test send. */
+/** What a webhook answered throne's test send. */
 export const HookTest = Schema.Struct({ status: Schema.Number, response: Schema.Unknown })
 export type HookTest = typeof HookTest.Type
 const Rules = Schema.Struct({ rules: Schema.Array(JobAlertRule) })

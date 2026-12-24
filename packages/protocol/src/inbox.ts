@@ -34,11 +34,11 @@ export const attention = (terminal: Terminal): Attention => {
 
 export const isBot = (terminal: Terminal): boolean => terminal.labels[kindLabel] === "bot"
 
-/** The running program, the harness lasso launched, or the stream it attached. */
+/** The running program, the harness throne launched, or the stream it attached. */
 export const isOmpAgent = (terminal: Pick<Terminal, "program" | "labels">): boolean =>
   terminal.program === "omp" ||
-  terminal.labels["lasso.harness"] === "omp" ||
-  terminal.labels["lasso.ompStream"] === "1"
+  terminal.labels["throne.harness"] === "omp" ||
+  terminal.labels["throne.ompStream"] === "1"
 
 /** The programs that are coding agents, by their process name: Claude Code and Oh My Pi. */
 export const agentPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
@@ -57,20 +57,20 @@ export const shellPrograms: ReadonlySet<string> = new Set([
  * A shell or a command rather than an agent: labelled a terminal, or running a
  * program that is no agent. An agent whose claude has exited to its shell is a
  * terminal until an agent runs in it again (`claude -c`); only an unknown
- * program keeps a labelled agent an agent. A terminal started outside lasso
+ * program keeps a labelled agent an agent. A terminal started outside throne
  * (`hc run claude`) is an agent by its program, labels or none.
  */
 export const isTerminal = (terminal: Terminal): boolean =>
   terminal.labels[kindLabel] === "terminal" ||
   (terminal.program !== null &&
     !agentPrograms.has(terminal.program) &&
-    // An API-credits agent runs lasso's SDK runner, not claude: an agent until its shell is back.
-    !(terminal.labels["lasso.harness"] === "claude-sdk" && !shellPrograms.has(terminal.program)) &&
+    // An API-credits agent runs throne's SDK runner, not claude: an agent until its shell is back.
+    !(terminal.labels["throne.harness"] === "claude-sdk" && !shellPrograms.has(terminal.program)) &&
     !isBot(terminal))
 
 /**
- * A terminal lasso started as a shell that now runs an agent (`claude -c`
- * typed into it): lasso relabels it an agent, so it lists, archives and
+ * A terminal throne started as a shell that now runs an agent (`claude -c`
+ * typed into it): throne relabels it an agent, so it lists, archives and
  * resumes as one from then on.
  */
 export const becameAgent = (terminal: Terminal): boolean =>
@@ -89,17 +89,17 @@ export const isNestingAgent = (terminal: Terminal): boolean =>
 
 /**
  * What a child nests under: herdr-core's own parent (an agent's `hc run
- * --bg`), else the label lasso puts on the splits and agents it starts. That
+ * --bg`), else the label throne puts on the splits and agents it starts. That
  * is a terminal's address, or for an agent working for a bot `bot:<name>`
  * (`botParentKey`): a bot's terminal changes with each restart, its name does not.
  */
 export const parentOf = (terminal: Terminal): string | undefined =>
-  terminal.parent ?? terminal.labels["lasso.parent"]
+  terminal.parent ?? terminal.labels["throne.parent"]
 
-/** The `lasso.parent` of an agent working for a bot: `bot:<name>`, never an address. */
+/** The `throne.parent` of an agent working for a bot: `bot:<name>`, never an address. */
 export const botParentKey = (name: string): string => `bot:${name}`
 
-/** The bot an agent works for (its `lasso.parent` is `bot:<name>`), by name. */
+/** The bot an agent works for (its `throne.parent` is `bot:<name>`), by name. */
 export const botParentOf = (terminal: Terminal): string | undefined => {
   const parent = parentOf(terminal)
   return parent?.startsWith("bot:") ? parent.slice(4) : undefined
@@ -112,11 +112,11 @@ export const botParentOf = (terminal: Terminal): string | undefined => {
 export const nestLimit = 2
 
 /** When the agent a terminal is nested under started, so a reused address is never taken for it. */
-export const parentMsLabel = "lasso.parentMs"
+export const parentMsLabel = "throne.parentMs"
 
 /**
- * The parent a terminal's `lasso.parent` names, while it is the same terminal:
- * live, and (when `lasso.parentMs` says when it started) started then, since an
+ * The parent a terminal's `throne.parent` names, while it is the same terminal:
+ * live, and (when `throne.parentMs` says when it started) started then, since an
  * address can be reused. Undefined for a bot's key or a parent gone.
  */
 export const nestHostOf = (
@@ -170,36 +170,36 @@ export const botOwnerOf = (
 }
 
 /**
- * An agent lasso started under another (create_agent's parent): nested by
- * lasso's label alone, never herdr-core's parent, it outlives its parent and
+ * An agent throne started under another (create_agent's parent): nested by
+ * throne's label alone, never herdr-core's parent, it outlives its parent and
  * asks the person as any agent does. A split, or what an agent started with
  * `hc run --bg`, has herdr-core's parent.
  */
 export const workingFor = (terminal: Terminal): boolean =>
   !terminal.parent &&
   terminal.labels[kindLabel] === "agent" &&
-  terminal.labels["lasso.parent"] !== undefined
+  terminal.labels["throne.parent"] !== undefined
 
 /** What Claude Code's status says while its "trust this folder" dialog is up. */
 export const trustMessage = "trust this folder"
 
 /**
- * The folder lasso launched a terminal in and vouches for: a worktree it made
- * (`lasso.checkout`), or (`lasso.trusted`) the folder an agent was started
+ * The folder throne launched a terminal in and vouches for: a worktree it made
+ * (`throne.checkout`), or (`throne.trusted`) the folder an agent was started
  * in, a bot's own folder or a parked agent's, resumed.
  */
-export const trustedLabel = "lasso.trusted"
+export const trustedLabel = "throne.trusted"
 
 /**
- * Whether lasso answers this terminal's trust dialog itself: it is up, in
- * the folder lasso launched the terminal in. Such a dialog never notifies.
+ * Whether throne answers this terminal's trust dialog itself: it is up, in
+ * the folder throne launched the terminal in. Such a dialog never notifies.
  */
-export const lassoAnswersTrust = (terminal: Terminal): boolean =>
+export const throneAnswersTrust = (terminal: Terminal): boolean =>
   terminal.live &&
   terminal.status?.state === "blocked" &&
   terminal.status.msg === trustMessage &&
   terminal.cwd !== null &&
-  (terminal.labels["lasso.checkout"] === terminal.cwd ||
+  (terminal.labels["throne.checkout"] === terminal.cwd ||
     terminal.labels[trustedLabel] === terminal.cwd)
 
 /** The part of an ask the rule reads. */
@@ -209,7 +209,7 @@ export interface InboxAsk {
   readonly state: string
   readonly category: string
   readonly created_at: string
-  /** An agent's ask (lasso's own, not chat's): the terminal that asked, and what filed it. */
+  /** An agent's ask (throne's own, not chat's): the terminal that asked, and what filed it. */
   readonly agent?: { readonly address: string; readonly source?: string } | undefined
   /** The agent cannot go on without the answer. */
   readonly blocking?: boolean | undefined
@@ -243,7 +243,7 @@ export const groupLeads = <A extends InboxAsk>(asks: ReadonlyArray<A>): Readonly
 }
 
 /**
- * How many of a dialog's questions lasso has filed so far, in any state: one
+ * How many of a dialog's questions throne has filed so far, in any state: one
  * answered elsewhere (an MCP tool) counts, as the server counts it.
  */
 export const groupArrived = (asks: ReadonlyArray<InboxAsk>, ask: InboxAsk): number => {
@@ -265,7 +265,7 @@ export const groupMembers = <A extends InboxAsk>(
 }
 
 /**
- * Whether an open ask stands for this terminal's dialog: the lasso mod files
+ * Whether an open ask stands for this terminal's dialog: the throne mod files
  * one when Claude Code shows AskUserQuestion, and the Inbox shows that ask in
  * place of the terminal's own card, so the dialog is one item.
  */
@@ -313,7 +313,7 @@ export const inboxTag = (item: InboxItem<InboxAsk, InboxBot>): string =>
       ? `ask:${item.ask.id}`
       : `bot-alert:${item.bot.name}`
 
-/** The tags a lasso notification may carry, so a page or the gate can tell lasso's own. */
+/** The tags a throne notification may carry, so a page or the gate can tell throne's own. */
 export const inboxTagPrefixes: ReadonlyArray<string> = ["agent:", "ask:", "bot-alert:"]
 
 const ms = (instant: string | null | undefined): number => {

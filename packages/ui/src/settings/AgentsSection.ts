@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Machine, Provider } from "@lasso/protocol"
+import { Machine, Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { ClaudeUpdatesPanel } from "./ClaudeUpdatesPanel.ts"
 import { SettingsPart, SettingsSectionEvents } from "./events.ts"

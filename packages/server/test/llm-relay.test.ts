@@ -45,7 +45,7 @@ test("a request is carried to the gateway with nothing of the caller's but its b
     {
       method: "POST",
       path: "/v1/messages?beta=true",
-      headers: { "content-type": "application/json", "x-lasso-can-hand-off": "1" },
+      headers: { "content-type": "application/json", "x-throne-can-hand-off": "1" },
       body,
     },
   ])

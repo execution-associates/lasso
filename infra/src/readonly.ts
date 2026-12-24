@@ -1,4 +1,4 @@
-// LASSO_INFRA_READONLY=1: every request to the Cloudflare API other than a
+// THRONE_INFRA_READONLY=1: every request to the Cloudflare API other than a
 // read fails before it leaves the process, and is named on stderr. A deploy
 // under it can adopt existing resources (adoption only reads when the
 // declared values match what is there) and proves it wrote nothing.

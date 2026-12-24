@@ -30,7 +30,7 @@ export interface IsbSandboxProps {
 
 export interface IsbSandboxAttributes {
   readonly name: string
-  /** The URL of the sandbox's Postgres, as the tests take it (LASSO_TEST_DATABASE_URL). */
+  /** The URL of the sandbox's Postgres, as the tests take it (THRONE_TEST_DATABASE_URL). */
   readonly postgres: string
 }
 
@@ -70,7 +70,7 @@ const DESKTOP = `
   }`
 
 /**
- * This machine's herdr-core (\`hc\`), since the layout check runs a real lasso
+ * This machine's herdr-core (\`hc\`), since the layout check runs a real throne
  * on a herdr-core of its own in the sandbox. One static binary; it goes in over
  * exec's stdin, and only when the sandbox's copy differs.
  */

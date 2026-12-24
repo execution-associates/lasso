@@ -3,7 +3,7 @@
 import { renderGlow } from "./texture.ts"
 import type { Texture } from "./themes.ts"
 
-/** How strong each texture setting draws: Subtle is quiet, Full is lasso's own. */
+/** How strong each texture setting draws: Subtle is quiet, Full is throne's own. */
 export const STRENGTH: Record<Texture, number> = { off: 0, subtle: 0.3, full: 0.8 }
 
 /** How opaque a reading surface's plate is over the texture and the backdrop. */

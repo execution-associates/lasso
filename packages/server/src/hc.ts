@@ -2,6 +2,7 @@
 // attach and event streams on the channels the core hands out.
 // Frame: [channel u32 LE][kind u8][len u32 LE][payload].
 import { connect, type Socket } from "node:net"
+import { bothLabels, bothVariables, presentRecords } from "@throne/protocol"
 
 export const Kind = {
   Data: 0,
@@ -53,7 +54,7 @@ export interface HcHello {
 }
 
 export function defaultSocketPath(): string {
-  const explicit = process.env.LASSO_HC_SOCKET
+  const explicit = process.env.THRONE_HC_SOCKET
   if (explicit) return explicit
   const runtime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 0}`
   return `${runtime}/herdr-core/default.sock`
@@ -118,7 +119,9 @@ export class HcClient {
   call<T = unknown>(method: string, params: object = {}): Promise<T> {
     if (this.closed) return Promise.reject(new Error("herdr-core is not connected"))
     const id = this.nextId++
-    const message = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }))
+    const message = Buffer.from(
+      JSON.stringify({ jsonrpc: "2.0", id, method, params: sent(params) }),
+    )
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
       this.send(0, Kind.Data, message)
@@ -227,7 +230,7 @@ export class HcClient {
         new HcError(message.error.message, message.error.data?.kind, message.error.data?.hint),
       )
     } else {
-      pending.resolve(message.result)
+      pending.resolve(presentRecords(message.result))
     }
   }
 
@@ -243,6 +246,19 @@ export class HcClient {
     }
     this.streams.clear()
     this.onDisconnect?.()
+  }
+}
+
+/** What a call sends: its labels and environment under the former names too (former-name.ts). */
+function sent(params: object): object {
+  const { labels, env } = params as {
+    labels?: Record<string, string>
+    env?: Record<string, string>
+  }
+  return {
+    ...params,
+    ...(labels ? { labels: bothLabels(labels) } : {}),
+    ...(env ? { env: bothVariables(env) } : {}),
   }
 }
 

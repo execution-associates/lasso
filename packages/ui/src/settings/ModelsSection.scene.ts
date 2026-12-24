@@ -1,5 +1,5 @@
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import type { Provider } from "@lasso/protocol"
+import type { Provider } from "@throne/protocol"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -191,7 +191,7 @@ describe("Settings › Models", () => {
   )
 
   it.effect(
-    "subagents: listed as lasso:<name> with their fallbacks; one is added on a pool model",
+    "subagents: listed as throne:<name> with their fallbacks; one is added on a pool model",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(SubagentsPanel, {
@@ -214,7 +214,7 @@ describe("Settings › Models", () => {
         )
           .expect(HtmlLocator.role("table", { name: "Subagents" }))
           .toHaveText(
-            /lasso:opus-worker.*claude\/opus.*then codex\/gpt-6\.2-sol → refuseless\/glm-5\.3.*high.*Hard problems/s,
+            /throne:opus-worker.*claude\/opus.*then codex\/gpt-6\.2-sol → refuseless\/glm-5\.3.*high.*Hard problems/s,
           )
         s.expect(HtmlLocator.role("switch")).toBeAbsent()
         s.click(button("Add a subagent"))
@@ -233,8 +233,8 @@ describe("Settings › Models", () => {
         })
         s.resolve(
           SaveSubagent,
-          SubagentsPanelMessage.SucceededSave({ text: "Saved lasso:glm" }),
-        ).emitted(SettingsSectionEvents.Noticed({ text: "Saved lasso:glm" }))
+          SubagentsPanelMessage.SucceededSave({ text: "Saved throne:glm" }),
+        ).emitted(SettingsSectionEvents.Noticed({ text: "Saved throne:glm" }))
         s.resolve(ListSubagents, SubagentsPanelMessage.SucceededList({ subagents: [] }))
       }),
   )
@@ -265,10 +265,10 @@ describe("Settings › Models", () => {
       ).emitted(SettingsSectionEvents.Noticed({ text: "Offering every codex model" }))
       s.expect(offer).toBeChecked()
       s.expect(Locator.text("from codex")).toExist()
-      s.expect(button("Edit lasso:worker")).toExist()
-      s.expect(button("Remove lasso:worker")).toExist()
-      s.expect(button(`Remove lasso:${generated.name}`)).toBeAbsent()
-      s.click(button(`Customize lasso:${generated.name}`))
+      s.expect(button("Edit throne:worker")).toExist()
+      s.expect(button("Remove throne:worker")).toExist()
+      s.expect(button(`Remove throne:${generated.name}`)).toBeAbsent()
+      s.click(button(`Customize throne:${generated.name}`))
         .type(field("When to use it"), "Code review")
         .click(button("Save"))
         .expectExact(SaveSubagent)
@@ -281,7 +281,7 @@ describe("Settings › Models", () => {
         },
         was: null,
       })
-      const text = `Saved lasso:${generated.name}`
+      const text = `Saved throne:${generated.name}`
       s.resolve(SaveSubagent, SubagentsPanelMessage.SucceededSave({ text })).emitted(
         SettingsSectionEvents.Noticed({ text }),
       )
@@ -290,7 +290,7 @@ describe("Settings › Models", () => {
         ListSubagents,
         SubagentsPanelMessage.SucceededList({ providers: ["codex"], subagents: [manual, custom] }),
       )
-      s.expect(button(`Remove lasso:${custom.name}`)).toExist()
+      s.expect(button(`Remove throne:${custom.name}`)).toExist()
       s.click(offer).expectExact(SetSubagentProvider)
       assert.deepStrictEqual(s.pending[0]?.command.args, { provider: "codex", on: false })
       s.resolve(

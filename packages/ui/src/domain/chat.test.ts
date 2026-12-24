@@ -54,7 +54,7 @@ describe("the Needs you queue", () => {
   })
 })
 
-describe("the asks lasso holds", () => {
+describe("the asks throne holds", () => {
   it("takes a newer revision and ignores an older one", () => {
     const open = ask("a", 1, { revision: 3 })
     expect(withAsk([open], ask("a", 1, { revision: 2, question: "Older?" }), epoch)).toEqual([open])
@@ -85,7 +85,7 @@ describe("the asks lasso holds", () => {
 })
 
 describe("the stream", () => {
-  it("reads each event lasso uses by its name", () => {
+  it("reads each event throne uses by its name", () => {
     expect(streamEventOf("ask", JSON.stringify({ ask: ask("a", 1) }))?.type).toBe("ask")
     expect(streamEventOf("hello", JSON.stringify({ events_cursor: "7" }))).toEqual({
       type: "hello",
@@ -95,7 +95,7 @@ describe("the stream", () => {
     ).toEqual({ type: "bot_presence", bot: "stub", connected: true })
   })
 
-  it("skips what makes no sense, and what lasso does not read", () => {
+  it("skips what makes no sense, and what throne does not read", () => {
     expect(streamEventOf("ask", "{")).toBeUndefined()
     expect(streamEventOf("message", JSON.stringify({ id: "m1", bot: "stub" }))).toBeUndefined()
     expect(streamEventOf("ask", JSON.stringify({ ask: { id: 1 } }))).toBeUndefined()

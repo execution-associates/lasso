@@ -1,13 +1,13 @@
 import type { EventLog } from "./log/log.ts"
 import { ownerIdentity } from "./page-owner.ts"
-// Lasso's own actions: agents and their terminals, parked agents, bots and
+// Throne's own actions: agents and their terminals, parked agents, bots and
 // their environments and MCP servers, machines, projects, models and
 // providers. Each is an `/api` route and an MCP tool of the same name
 // (`actions.ts`). The tools agents had before (list_agents, create_agent,
 // send_agent, read_agent, wait_agent, list_projects) keep their names and
 // arguments.
 import { type TapReader, tapEnv } from "./tap-client.ts"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { basename, isAbsolute } from "node:path"
 import {
   attention,
@@ -30,9 +30,9 @@ import {
   Provider,
   type Terminal,
   trustedLabel,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
 import { sessionGateway } from "./llm-service.ts"
@@ -67,7 +67,7 @@ import {
 } from "./harness.ts"
 import { writeAgentMcpConfig } from "./agent-mcp.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
-import { ClaudeTheme, lassoThemeName, type Scheme } from "./claude-theme.ts"
+import { ClaudeTheme, throneThemeName, type Scheme } from "./claude-theme.ts"
 import {
   OmpTheme,
   ompBashrc,
@@ -158,11 +158,12 @@ import { stateDir } from "./store.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { admin, gatewayContext } from "./gateway/http.ts"
 import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
+import { adoptFolderScript } from "./former-name.ts"
 export interface ApiDeps {
   /** Where what send_agent sends is kept (log/log.ts). */
   readonly log?: Pick<EventLog, "later" | "who">
   readonly gateway?: Gateway
-  /** Whether each bot's other channels reach lasso (channel-watch.ts). */
+  /** Whether each bot's other channels reach throne (channel-watch.ts). */
   readonly channelWatch?: ChannelWatch
   readonly watchFleet?: (listener: (current: Fleet) => void) => void
   readonly fleet: () => Fleet
@@ -175,11 +176,11 @@ export interface ApiDeps {
   /** The bundled mod as seen by Claude Code on its machine, or null to omit it. */
   readonly agentMod?: SessionMod
   /**
-   * ~/.claude on this machine. Given, Claude Code's theme follows lasso's
+   * ~/.claude on this machine. Given, Claude Code's theme follows throne's
    * (claude-theme.ts); absent, sessions get their theme only as they start.
    */
   readonly claudeHome?: string
-  /** ~/.omp/agent on this machine. Given, omp's theme follows lasso's too (omp-theme.ts). */
+  /** ~/.omp/agent on this machine. Given, omp's theme follows throne's too (omp-theme.ts). */
   readonly ompHome?: string
   readonly bots: Bots
   readonly parked: ParkedAgents
@@ -195,20 +196,20 @@ export interface ApiDeps {
   readonly forgetPageState?: (page: string, ref?: string) => Promise<void>
   /** Names new agents and terminals; without one, only a gateway model can (no `claude -p`). */
   readonly naming?: Namer
-  /** lasso's own base on this machine, such as http://127.0.0.1:8390. */
+  /** throne's own base on this machine, such as http://127.0.0.1:8390. */
   readonly localBase?: () => string
-  /** Where an agent's MCP config is written; lasso's state directory by default. */
+  /** Where an agent's MCP config is written; throne's state directory by default. */
   readonly agentStateDir?: string
-  /** Lasso's own model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
+  /** Throne's own model gateway as a session on this machine reaches it, `http://127.0.0.1:<port>/llm`. */
   readonly gatewayUrl?: string
-  /** `lasso llm` (llm-service.ts): its address, and that address while it answers, when sessions go there rather than to gatewayUrl. */
+  /** `throne llm` (llm-service.ts): its address, and that address while it answers, when sessions go there rather than to gatewayUrl. */
   readonly llmService?: { readonly url: string; current(): string | undefined }
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
   readonly resolve?: (reference: string) => Promise<string>
   /** Mints each local agent its token for the secrets for agents (agent-secrets.ts). */
-  /** How to start an SDK agent's runner: lasso's own binary and `sdk-run`, its folder after. */
+  /** How to start an SDK agent's runner: throne's own binary and `sdk-run`, its folder after. */
   readonly sdkRunner?: ReadonlyArray<string>
   /** Where agents' answers to send_agent's messages arrive (replies.ts); none: no reply footer. */
   readonly replies?: ReplyInbox
@@ -234,7 +235,7 @@ export const scratchName = (from: string): string => {
     .replace(/-+$/, "")
   return `${slug || "scratch"}-${Math.random().toString(36).slice(2, 6)}`
 }
-/** What callers of today's lasso name an agent and its machine. */
+/** What callers of today's throne name an agent and its machine. */
 const agentAliases = { to: "agent", agent_id: "agent", host: "machine" } as const
 const machineField = {
   machine: optional(
@@ -254,14 +255,14 @@ export const trustMessage = "trust this folder"
 type PickedModel =
   /** The subscription's models are aliases Claude Code resolves itself. */
   | { readonly kind: "alias"; readonly model: string }
-  /** A provider's model: lasso's gateway serves it. */
+  /** A provider's model: throne's gateway serves it. */
   | { readonly kind: "gateway"; readonly id: string }
 
 /**
  * What a model chosen from the pickers is: `<provider>/<model>` naming one of
  * the pool's models, or Claude Code's own id passed on as it was typed. The
  * subscription's ids (`claude/opus`) are Claude Code aliases; a provider
- * lasso's gateway serves runs there, its models switched off refused rather
+ * throne's gateway serves runs there, its models switched off refused rather
  * than quietly sent elsewhere. A typed id whose provider is not configured
  * is Claude Code's, e.g. one an endpoint of its own knows.
  */
@@ -285,7 +286,7 @@ async function pickedModel(db: Db, id: string): Promise<PickedModel | undefined>
   if (!provider) {
     if (name === codexName) {
       throw new ActionError(
-        `no Codex models serve ${id}: this machine has no Codex login lasso can read`,
+        `no Codex models serve ${id}: this machine has no Codex login throne can read`,
       )
     }
     return undefined
@@ -322,14 +323,14 @@ export function withClaudeSettings(argv: Array<string>, keys: Record<string, unk
   argv.push("--settings", JSON.stringify(keys))
 }
 
-export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
+export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const { bots, call, fleet } = deps
   const gateway =
     deps.gateway ?? new Gateway(deps.store, { origins: () => ["http://127.0.0.1:8290"] })
   const pins = new Pins(deps.store)
   /**
    * Which pins are of things gone: a bot deleted, or a terminal no longer
-   * live on a machine lasso sees now (one out of reach keeps its pins).
+   * live on a machine throne sees now (one out of reach keeps its pins).
    */
   const unpinnable = (): ((key: string) => boolean) => {
     const now = fleet()
@@ -354,7 +355,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /**
    * What a new agent started under this terminal nests under (create_agent's
-   * parent), as its `lasso.parent`: a bot (`bot:<name>`), or the agent itself
+   * parent), as its `throne.parent`: a bot (`bot:<name>`), or the agent itself
    * while that is above the sidebar's deepest level (nestLimit), else the agent
    * it works for. Undefined for a plain terminal or one gone.
    */
@@ -412,14 +413,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           : undefined
     if (!found) {
       throw new ActionError(
-        "fork: name the agent or bot whose session to fork as parent (a calling agent in lasso is the default)",
+        "fork: name the agent or bot whose session to fork as parent (a calling agent in throne is the default)",
       )
     }
     if (!found.live) throw new ActionError("fork: that agent is not running", 409)
     if (terminalKind(found) === "terminal") {
       throw new ActionError("fork: only an agent or a bot has a session to fork")
     }
-    if (found.labels["lasso.sdk"] !== undefined) {
+    if (found.labels["throne.sdk"] !== undefined) {
       throw new ActionError("fork: an API-credits agent's session cannot be forked")
     }
     // A bot forks only its own session or its own agents': another's holds what it may not read.
@@ -475,12 +476,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const put = async (key: string, since: string) => {
       await call("terminal.label", {
         terminal: found.address,
-        labels: { "lasso.parent": key, [parentMsLabel]: since },
+        labels: { "throne.parent": key, [parentMsLabel]: since },
       })
       // The fleet hears of it a moment later: the next move is checked against it.
       for (let wait = 0; wait < 40; wait++) {
         const now = fleet().terminals.find((one) => one.address === found.address)
-        if (!now?.live || (now.labels["lasso.parent"] ?? "") === key) break
+        if (!now?.live || (now.labels["throne.parent"] ?? "") === key) break
         await new Promise((done) => setTimeout(done, 50))
       }
       return { address: found.address, parent: key === "" ? null : key }
@@ -489,7 +490,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (named === "") return put("", "")
     const tooDeep = (depth: number, beside: string) => {
       if (depth + 1 + below(found) > nestLimit) {
-        throw new ActionError(`lasso nests ${nestLimit} levels: ${beside}`)
+        throw new ActionError(`throne nests ${nestLimit} levels: ${beside}`)
       }
     }
     const byName = named.replace(/^bot:/, "")
@@ -521,13 +522,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /**
    * A resumed agent's labels, its parent's kept only while that is the same
-   * agent: live, an agent, and started when `lasso.parentMs` says (else before
+   * agent: live, an agent, and started when `throne.parentMs` says (else before
    * `since`: a later one holds a reused address). Otherwise it comes back at the
    * top level.
    */
   const resumedLabels = (labels: Record<string, string>, since: number) => {
-    const parent = labels["lasso.parent"]
-    if (parent === undefined || labels["lasso.kind"] !== "agent") return labels
+    const parent = labels["throne.parent"]
+    if (parent === undefined || labels["throne.kind"] !== "agent") return labels
     // A bot's agents go back under it while it is there: its name, not a terminal.
     if (parent.startsWith("bot:") && bots.names().includes(parent.slice(4))) return labels
     const host = terminal(parent)
@@ -536,7 +537,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       started !== undefined && started !== ""
         ? String(host?.createdMs) === started
         : (host?.createdMs ?? Infinity) <= since
-    const { "lasso.parent": _gone, [parentMsLabel]: _since, ...rest } = labels
+    const { "throne.parent": _gone, [parentMsLabel]: _since, ...rest } = labels
     if (!host?.live || !isNestingAgent(host) || !same) return rest
     if (nestDepth(fleet().terminals, host) < nestLimit) return labels
     // Its parent moved to the deepest level while it was away: it goes under that one's parent.
@@ -545,12 +546,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const above = key.startsWith("bot:") ? undefined : terminal(key)
     return {
       ...rest,
-      "lasso.parent": key,
+      "throne.parent": key,
       ...(above ? { [parentMsLabel]: String(above.createdMs) } : {}),
     }
   }
 
-  /** Answers the development-channel warning in a terminal lasso just started with channels. */
+  /** Answers the development-channel warning in a terminal throne just started with channels. */
   const confirmChannels = (address: string) =>
     void confirmDevChannels(
       async (terminal) => (await call<{ text?: string }>("terminal.read", { terminal })).text ?? "",
@@ -563,13 +564,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 
   /** Sets a new terminal's name, unless it has been given a title meanwhile. */
   const nameAs = (address: string) => async (title: string) => {
-    if (terminal(address)?.labels["lasso.title"]) return
-    await call("terminal.label", { terminal: address, labels: { "lasso.title": title } })
+    if (terminal(address)?.labels["throne.title"]) return
+    await call("terminal.label", { terminal: address, labels: { "throne.title": title } })
   }
   const naming = deps.naming ?? new Namer({ store: deps.store, askClaude: null })
   /**
    * A title from the naming model for an agent at work: from its session's start
-   * and end when lasso can read it, else (a plain shell) from its program and folder.
+   * and end when throne can read it, else (a plain shell) from its program and folder.
    */
   const nameFrom = async (
     session: Session | undefined,
@@ -642,7 +643,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { code: ran.code ?? 1, stdout: Buffer.from(ran.stdout ?? "", "base64").toString("utf8") }
   }
 
-  /** Installs lasso's omp shim and its bashrc once per machine, for a shell lasso leaves behind. */
+  /** Installs throne's omp shim and its bashrc once per machine, for a shell throne leaves behind. */
   const shimmed = new Set<string>()
   const ensureOmpShim = async (machine: string | null): Promise<boolean> => {
     const key = machine ?? ""
@@ -653,7 +654,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         [
           "sh",
           "-c",
-          'umask 077 && mkdir -p "$HOME/.lasso/omp/bin" && cat > "$HOME/.lasso/omp/$1.$$" && chmod "$2" "$HOME/.lasso/omp/$1.$$" && mv -f "$HOME/.lasso/omp/$1.$$" "$HOME/.lasso/omp/$1"',
+          adoptFolderScript +
+            'umask 077 && mkdir -p "$HOME/.throne/omp/bin" && cat > "$HOME/.throne/omp/$1.$$" && chmod "$2" "$HOME/.throne/omp/$1.$$" && mv -f "$HOME/.throne/omp/$1.$$" "$HOME/.throne/omp/$1"',
           "sh",
           name,
           mode,
@@ -676,7 +678,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       [
         "sh",
         "-c",
-        'umask 077 && mkdir -p "$HOME/.lasso/omp" && cat > "$HOME/.lasso/omp/$1.yml" && printf %s "$HOME/.lasso/omp/$1.yml"',
+        adoptFolderScript +
+          'umask 077 && mkdir -p "$HOME/.throne/omp" && cat > "$HOME/.throne/omp/$1.yml" && printf %s "$HOME/.throne/omp/$1.yml"',
         "sh",
         name,
       ],
@@ -715,16 +718,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   /**
    * Repaints live omp agents pinned to another scheme: their overlays pinned
    * the palette they started on, so a scheme change rewrites them and their
-   * terminals' `lasso.scheme` label. With `screen`, only the agents that
+   * terminals' `throne.scheme` label. With `screen`, only the agents that
    * screen launched; without, every live one (a fixed appearance switch).
    */
   const syncOmpLive = async (scheme: Scheme, screen?: string): Promise<void> => {
     const live = fleet().terminals.filter(
-      (one) => one.live && (screen === undefined || one.labels["lasso.screen"] === screen),
+      (one) => one.live && (screen === undefined || one.labels["throne.screen"] === screen),
     )
     await Promise.all(
       live.map(async (one) => {
-        if (one.labels["lasso.scheme"] === scheme) return
+        if (one.labels["throne.scheme"] === scheme) return
         const files = [
           one.labels[ompOverlayLabels.agent],
           one.labels[ompOverlayLabels.shell],
@@ -755,7 +758,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!any || !complete) return
         await call("terminal.label", {
           terminal: one.address,
-          labels: { "lasso.scheme": scheme },
+          labels: { "throne.scheme": scheme },
         }).catch(() => undefined)
       }),
     )
@@ -782,7 +785,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             if (made.code !== 0) throw new Error(`could not write omp's theme on ${machine}`)
           },
         })
-  /** Claude Code's theme, following lasso's (claude-theme.ts); absent in tests that give no home. */
+  /** Claude Code's theme, following throne's (claude-theme.ts); absent in tests that give no home. */
   const claudeTheme =
     deps.claudeHome === undefined
       ? undefined
@@ -800,11 +803,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
                 "-c",
                 'mkdir -p "$HOME/.claude/themes" && cat > "$HOME/.claude/themes/$1.$$" && mv -f "$HOME/.claude/themes/$1.$$" "$HOME/.claude/themes/$1"',
                 "sh",
-                `${lassoThemeName}.json`,
+                `${throneThemeName}.json`,
               ],
               body,
             )
-            if (made.code !== 0) throw new Error(`could not write lasso's theme on ${machine}`)
+            if (made.code !== 0) throw new Error(`could not write throne's theme on ${machine}`)
           },
           log: (line) => console.warn(line),
         })
@@ -815,9 +818,9 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   // changing the shared config or the palette of another agent.
   const ompLook = async (machine: string | null, labels: Record<string, string>) => {
     if (!ompTheme) return undefined
-    const scheme = labels["lasso.scheme"]
+    const scheme = labels["throne.scheme"]
     const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
-    if (screen) labels["lasso.scheme"] = screen
+    if (screen) labels["throne.scheme"] = screen
     await initialThemeSync
     const ready = await ompTheme.prepare(machine).then(
       () => true,
@@ -830,10 +833,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
   const resumeOmpLook = async (machine: string | null, labels: Record<string, string>) => {
     const look = await ompLook(machine, labels)
-    return look ? await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine) : undefined
+    return look ? await writeOmpOverlay(ompOverlayText(look, "throne's theme"), machine) : undefined
   }
   /**
-   * Gives the shell lasso leaves after an omp agent exits the terminal's
+   * Gives the shell throne leaves after an omp agent exits the terminal's
    * pinned palette: every `omp` typed there (even after the agent is closed
    * and restarted) gets an overlay, since herdr-core's OSC 11 reply is dark.
    */
@@ -848,7 +851,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     if (!look) return
     if (!(await ensureOmpShim(machine))) return
     try {
-      const file = await writeOmpOverlay(ompOverlayText(look, "lasso's theme"), machine)
+      const file = await writeOmpOverlay(ompOverlayText(look, "throne's theme"), machine)
       env[ompConfigEnv] = file
       labels[ompOverlayLabels.shell] = file
     } catch {
@@ -859,7 +862,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   deps.settings?.themes?.watch(() => void claudeTheme?.sync())
 
   /**
-   * Claude Code's theme for a session on `machine`: lasso's own theme file in
+   * Claude Code's theme for a session on `machine`: throne's own theme file in
    * follow mode; in launch mode the ANSI theme for the scheme it is shown in,
    * none when that is not known.
    */
@@ -874,7 +877,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   /**
-   * Writes lasso's Claude Code look (harness.ts) on the agent's machine and
+   * Writes throne's Claude Code look (harness.ts) on the agent's machine and
    * answers its folder there; undefined when it could not be written, and the
    * session then runs on plain light-ansi or dark-ansi.
    */
@@ -884,7 +887,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       "sh",
       "-c",
       // Each file lands whole (written beside itself, then moved): another agent may be starting from it.
-      'umask 077 && d="$HOME/.lasso/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
+      adoptFolderScript +
+        'umask 077 && d="$HOME/.throne/claude-look" && mkdir -p "$d/.claude-plugin" "$d/themes" && while [ $# -gt 1 ]; do printf %s "$2" > "$d/$1.$$" && mv -f "$d/$1.$$" "$d/$1" || exit 1; shift 2; done && printf %s "$d"',
       "sh",
       ...files.flat(),
     ]).catch(() => undefined)
@@ -893,7 +897,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   }
 
   const agentBase = () =>
-    deps.localBase?.() ?? lassoUrlFor(null).LASSO_URL ?? "http://127.0.0.1:8290"
+    deps.localBase?.() ?? throneUrlFor(null).THRONE_URL ?? "http://127.0.0.1:8290"
   const projects = new OmpProjects(deps.store, agentBase, deps.ompHome)
   const capture = (address: string) => JSON.stringify(snapshot(gateway, address) ?? null)
   void deps.parked.captureGateway(capture).catch(() => {})
@@ -935,7 +939,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   const agentModArgs = async (machine: string | null, cwd: string, env: Record<string, string>) =>
     modArgs(await deps.agentMod?.(machine, { cwd, configDir: env.CLAUDE_CONFIG_DIR }))
 
-  /** One handoff of lasso's gateway for create, resume and Done.
+  /** One handoff of throne's gateway for create, resume and Done.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
   const handAgent = async (
     machine: string | null,
@@ -973,7 +977,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     return { ...launch, claude: [`--mcp-config=${file}`] }
   }
 
-  /** The gateway a session on this machine is pointed at now: `lasso llm` while it answers, else lasso's own. */
+  /** The gateway a session on this machine is pointed at now: `throne llm` while it answers, else throne's own. */
   const gatewayNow = (): string | undefined =>
     sessionGateway(deps.gatewayUrl, deps.llmService?.current())
   /**
@@ -988,22 +992,22 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       : [deps.gatewayUrl, ...(deps.llmService ? [`${deps.llmService.url}/llm`] : [])]
 
   /**
-   * This lasso's own address for an agent on this machine, and `lasso llm`'s
+   * This throne's own address for an agent on this machine, and `throne llm`'s
    * while it answers (the mod sends subagents' models there); another machine
    * reaches neither.
    */
-  const lassoUrlFor = (machine: string | null): Record<string, string> => {
+  const throneUrlFor = (machine: string | null): Record<string, string> => {
     if (machine !== null || !deps.gatewayUrl) return {}
     const service = deps.llmService?.current()
     return {
-      LASSO_URL: deps.gatewayUrl.replace(/\/llm\/?$/, ""),
-      ...(service ? { LASSO_LLM_URL: service } : {}),
+      THRONE_URL: deps.gatewayUrl.replace(/\/llm\/?$/, ""),
+      ...(service ? { THRONE_LLM_URL: service } : {}),
     }
   }
 
   /**
    * The environment a session with `model` — one of the pool's ids — starts
-   * with: lasso's gateway, that model in every slot, the placeholder token.
+   * with: throne's gateway, that model in every slot, the placeholder token.
    * What a profile on the gateway is given, without making one.
    */
   const gatewaySessionEnv = async (
@@ -1012,12 +1016,12 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
   ): Promise<Record<string, string>> => {
     if (machine !== null) {
       throw new ActionError(
-        `${model} runs on lasso's model gateway, which another machine does not reach. Start it here or choose a Claude model.`,
+        `${model} runs on throne's model gateway, which another machine does not reach. Start it here or choose a Claude model.`,
       )
     }
     if (!deps.gatewayUrl) {
       throw new ActionError(
-        `${model} runs on lasso's model gateway, which this lasso is not serving`,
+        `${model} runs on throne's model gateway, which this throne is not serving`,
       )
     }
     return profileEnv(
@@ -1041,7 +1045,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     machine: string | null,
     labels: Record<string, string>,
   ): Promise<Record<string, string>> => {
-    const name = labels["lasso.profile"]
+    const name = labels["throne.profile"]
     const profile = name ? await profiles.get(name) : undefined
     if (profile) {
       try {
@@ -1055,25 +1059,25 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         throw error
       }
     }
-    if (name) delete labels["lasso.profile"]
-    return labels["lasso.gateway"] === "1" && labels["lasso.model"]
-      ? gatewaySessionEnv(labels["lasso.model"], machine)
+    if (name) delete labels["throne.profile"]
+    return labels["throne.gateway"] === "1" && labels["throne.model"]
+      ? gatewaySessionEnv(labels["throne.model"], machine)
       : {}
   }
 
-  /** Only local agents can reach this lasso's Inbox and share a private stream socket. */
+  /** Only local agents can reach this throne's Inbox and share a private stream socket. */
   const ompBridge = async (machine: string | null, labels: Record<string, string>) => {
     if (machine !== null || !deps.gatewayUrl) {
-      delete labels["lasso.ompStream"]
+      delete labels["throne.ompStream"]
       return {}
     }
     const extension = await prepareOmpExtension()
-    labels["lasso.ompStream"] = "1"
+    labels["throne.ompStream"] = "1"
     return { extension, note: askCommandNote }
   }
 
   /**
-   * Claude Code on this machine goes out through lasso's tap (tap-proxy.ts),
+   * Claude Code on this machine goes out through throne's tap (tap-proxy.ts),
    * so its Chat streams and its calls to allow-listed hosts carry their
    * network secrets, while the tap is up: a session started while it is
    * down goes out directly, as it always did. Its base URL stays Anthropic's
@@ -1085,13 +1089,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     env: Record<string, string>,
     labels: Record<string, string>,
   ) => {
-    delete labels["lasso.tap"]
+    delete labels["throne.tap"]
     if (machine !== null || env.ANTHROPIC_BASE_URL !== undefined || !deps.tap) return
-    if (process.env.LASSO_TAP === "0") return
+    if (process.env.THRONE_TAP === "0") return
     const tap = await deps.tap.status()
     if (!tap) return
     Object.assign(env, tapEnv(tap))
-    labels["lasso.tap"] = "1"
+    labels["throne.tap"] = "1"
   }
 
   /** A project's repository path from its name in list_projects, or an absolute path as it is. */
@@ -1124,11 +1128,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     await deps.asks?.withdrawTerminal(found.address)
     // Its worktree goes with it only when nothing would be lost (or, forced, at
     // all); otherwise it stays and the answer says what it still holds.
-    const path = found.labels["lasso.checkout"]
-    const repo = found.labels["lasso.repo"]
+    const path = found.labels["throne.checkout"]
+    const repo = found.labels["throne.repo"]
     if (!path || !repo) return { ok: true }
     const checkout = await removeCheckout(
-      { path, repo, branch: found.labels["lasso.branch"] ?? null },
+      { path, repo, branch: found.labels["throne.branch"] ?? null },
       undefined,
       force,
     ).catch((error: unknown) => ({
@@ -1156,7 +1160,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     })
     const address = (await bots.get(name)).terminal
     const running = new Set(
-      ((address && terminal(address)?.labels["lasso.gatewayServers"]) || "")
+      ((address && terminal(address)?.labels["throne.gatewayServers"]) || "")
         .split(",")
         .filter(Boolean),
     )
@@ -1217,7 +1221,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       gateway,
     )
     bots.gatewayProblems.delete(name)
-    // Its channel is now lasso's own.
+    // Its channel is now throne's own.
     const spec = await bots.spec(name)
     const saved = await bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
     return { bot: saved, connected }
@@ -1229,28 +1233,28 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     harness: optional(
       S.Literals(["claude", "omp"]).annotate({
         description:
-          "The program its session runs: claude (Claude Code, the default) or omp (Oh My Pi, this machine only). An omp bot takes model as an omp selector (provider/id, list_harnesses shows them), --effort in args as omp's --thinking and --permission-mode bypassPermissions as --auto-approve. Lasso hands its channel events to it as user turns through its omp extension, so its channel servers always push through lasso. Its first omp start brings its folder's latest Claude Code conversation over once (omp session import-claude); later starts resume its omp session. Reaches the session at its next start (restart_bot).",
+          "The program its session runs: claude (Claude Code, the default) or omp (Oh My Pi, this machine only). An omp bot takes model as an omp selector (provider/id, list_harnesses shows them), --effort in args as omp's --thinking and --permission-mode bypassPermissions as --auto-approve. Throne hands its channel events to it as user turns through its omp extension, so its channel servers always push through throne. Its first omp start brings its folder's latest Claude Code conversation over once (omp session import-claude); later starts resume its omp session. Reaches the session at its next start (restart_bot).",
       }),
     ),
     model: optional(S.NullOr(S.String)),
     profile: optional(S.NullOr(S.String)),
     channel: optional(
       S.NullOr(S.String).annotate({
-        description: `Its main channel: a server of its .mcp.json, ${chatServer} once it is connected to lasso's chat (connect_bot sets it); null for none. ${chatServer} is no claude/channel server: lasso types its events (people's messages, asks' outcomes, jobs) into the bot's terminal as lines, and the bot answers with its tools. Any other server set here is launched as a channel.`,
+        description: `Its main channel: a server of its .mcp.json, ${chatServer} once it is connected to throne's chat (connect_bot sets it); null for none. ${chatServer} is no claude/channel server: throne types its events (people's messages, asks' outcomes, jobs) into the bot's terminal as lines, and the bot answers with its tools. Any other server set here is launched as a channel.`,
       }),
     ),
     channels: optional(
       S.Array(S.String).annotate({
-        description: `Every server of its .mcp.json that its launch passes to Claude Code as a CHANNEL (--dangerously-load-development-channels server:<name>), as names. A channel is a server declaring the claude/channel capability that pushes messages INTO the session (WhatsApp, mail, a Mattermost bridge) and the bot answers with its tools. ${chatServer} is listed here as the bot's chat but is never launched as one: lasso types its events into the bot's terminal. A server of its .mcp.json left out of this list is a plain tool server: the bot can call its tools, but nothing reaches the bot through it, even if it could be a channel. Read lists include \`channel\`; giving a list replaces the others, and \`channel\` stays launched unless set to null. list_bot_connections shows which servers declare the capability. Reaches the session at its next start (restart_bot).`,
+        description: `Every server of its .mcp.json that its launch passes to Claude Code as a CHANNEL (--dangerously-load-development-channels server:<name>), as names. A channel is a server declaring the claude/channel capability that pushes messages INTO the session (WhatsApp, mail, a Mattermost bridge) and the bot answers with its tools. ${chatServer} is listed here as the bot's chat but is never launched as one: throne types its events into the bot's terminal. A server of its .mcp.json left out of this list is a plain tool server: the bot can call its tools, but nothing reaches the bot through it, even if it could be a channel. Read lists include \`channel\`; giving a list replaces the others, and \`channel\` stays launched unless set to null. list_bot_connections shows which servers declare the capability. Reaches the session at its next start (restart_bot).`,
       }),
     ),
     args: optional(S.Array(S.String)),
     autostart: optional(S.Boolean),
     ownMcpOnly: optional(S.Boolean),
-    pushViaLasso: optional(
+    pushViaThrone: optional(
       S.Boolean.annotate({
         description:
-          "Its channel servers (mail, Mattermost, hotline) hand each event to lasso, which passes it to the bot's own session once, instead of each notifying every session that loaded it (a fork in its folder included). Lasso gives them LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN as the session starts, and takes those keys out of any server entry of its MCP files that pins its own; a server that does not read them keeps notifying. check_bot_channels tells whether each one reaches lasso. Reaches the session at its next start (restart_bot). Off unless turned on.",
+          "Its channel servers (mail, Mattermost, hotline) hand each event to throne, which passes it to the bot's own session once, instead of each notifying every session that loaded it (a fork in its folder included). Throne gives them THRONE_URL, THRONE_BOT and THRONE_CHANNEL_TOKEN as the session starts, and takes those keys out of any server entry of its MCP files that pins its own; a server that does not read them keeps notifying. check_bot_channels tells whether each one reaches throne. Reaches the session at its next start (restart_bot). Off unless turned on.",
       }),
     ),
   }
@@ -1291,7 +1295,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     await deps.forgetPageState?.(page, ref)
   }
 
-  /** Its own session when lasso can still find it. */
+  /** Its own session when throne can still find it. */
   const sessionOfAgent = (address: string) =>
     Promise.resolve()
       .then(() => deps.terminals.transcripts.session(address))
@@ -1323,7 +1327,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       await call("terminal.label", {
         terminal: kid.address,
         labels: {
-          "lasso.parent": address,
+          "throne.parent": address,
           [parentMsLabel]: host ? String(host.createdMs) : "",
         },
       }).catch(() => undefined)
@@ -1347,22 +1351,22 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     const selected = snapshot(gateway, found.address)
     const slash = found.address.indexOf("/")
     const machine = slash >= 0 ? found.address.slice(0, slash) : null
-    // The lasso mod acts only in a session lasso started (or on lasso's host),
-    // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
+    // The throne mod acts only in a session throne started (or on throne's host),
+    // and reaches this throne at THRONE_URL (open_file) when the agent is here.
     const env: Record<string, string> = {
-      LASSO_SESSION: "1",
-      ...lassoUrlFor(machine),
+      THRONE_SESSION: "1",
+      ...throneUrlFor(machine),
     }
     const labels: Record<string, string> = {
       ...resumedLabels(found.labels, found.createdMs),
-      "lasso.shareOwner": ownerIdentity(found),
+      "throne.shareOwner": ownerIdentity(found),
     }
     Object.assign(env, await resumeEnvironment(machine, labels))
-    const handed = await handAgent(machine, labels["lasso.harness"], found.address, selected)
+    const handed = await handAgent(machine, labels["throne.harness"], found.address, selected)
     Object.assign(env, handed.env)
     const channels = channelsFromLabels(labels)
     let argv: ReadonlyArray<string>
-    if (labels["lasso.harness"] === "omp") {
+    if (labels["throne.harness"] === "omp") {
       const overlay = await resumeOmpLook(machine, labels)
       if (overlay) labels[ompOverlayLabels.agent] = overlay
       else delete labels[ompOverlayLabels.agent]
@@ -1379,7 +1383,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       await ompShellEnv(env, machine, labels)
     } else {
       await tapInto(machine, env, labels)
-      const scheme = labels["lasso.scheme"]
+      const scheme = labels["throne.scheme"]
       const themed = await themeArgs(
         scheme === "light" || scheme === "dark" ? scheme : undefined,
         machine,
@@ -1388,8 +1392,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       const claude = [
         "claude",
         ...(await agentModArgs(machine, found.cwd, env)),
-        ...(labels["lasso.model"] ? ["--model", labels["lasso.model"]] : []),
-        ...(labels["lasso.effort"] ? ["--effort", labels["lasso.effort"]] : []),
+        ...(labels["throne.model"] ? ["--model", labels["throne.model"]] : []),
+        ...(labels["throne.effort"] ? ["--effort", labels["throne.effort"]] : []),
         ...themed,
         ...(fresh ? [] : session ? ["--resume", session.id] : ["--continue"]),
         ...handed.claude,
@@ -1413,7 +1417,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       ...(Object.keys(env).length > 0 ? { env } : {}),
     })
     if (!ran.address) throw new ActionError("No terminal address returned")
-    if (labels["lasso.harness"] !== "omp" && channels.entries.length > 0)
+    if (labels["throne.harness"] !== "omp" && channels.entries.length > 0)
       confirmChannels(ran.address)
     if (ran.address !== found.address) {
       await bind(ran.address, selected)
@@ -1470,7 +1474,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_agents",
       description:
-        "List the agents, bots and terminals running now, on this machine and the others: each one's address, title, machine, project, kind (agent, bot or terminal), and status (working, blocked on a question or permission, done, idle) with its own one-line summary, and the development channels (channels, mcp_config) lasso launched it with, if any. url is the link to its page (absent when lasso has no public hostname). A terminal started outside lasso (hc run claude) is listed too.",
+        "List the agents, bots and terminals running now, on this machine and the others: each one's address, title, machine, project, kind (agent, bot or terminal), and status (working, blocked on a question or permission, done, idle) with its own one-line summary, and the development channels (channels, mcp_config) throne launched it with, if any. url is the link to its page (absent when throne has no public hostname). A terminal started outside throne (hc run claude) is listed too.",
       method: "GET",
       path: "agents",
       input: S.Struct({
@@ -1500,7 +1504,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_agent",
       description:
-        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Lasso answers its folder-trust dialog itself. Returns its address, which the other tools take, and url, the link to its page to give a person (absent when lasso has no public hostname).",
+        "Start a Claude Code agent with a prompt: on a repository (project, from list_repos), where by default it works in its own git worktree on a new branch so several agents can work on one repository at once; or with scratch (or type scratch) in a new empty folder ~/scratch/<name>. host (or machine) starts it on another machine list_hosts shows; an agent that calls it is the new one's parent, under which it nests in the sidebar (parent names another, and parent: null none). Throne answers its folder-trust dialog itself. Returns its address, which the other tools take, and url, the link to its page to give a person (absent when throne has no public hostname).",
       method: "POST",
       path: "agents",
       input: S.Struct({
@@ -1532,7 +1536,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               "worktree (default for a project): its own worktree and branch. none: the repository itself.",
           }),
         ),
-        title: optional(S.String.annotate({ description: "Its title in lasso." })),
+        title: optional(S.String.annotate({ description: "Its title in throne." })),
         machine: optional(
           S.NullOr(S.String.annotate({ description: "Another machine herdr-core knows." })),
         ),
@@ -1540,14 +1544,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           S.NullOr(
             S.String.annotate({
               description:
-                "The agent it works for, by address or a few words of its title: it shows under that agent in lasso's sidebar, with a page of its own. It runs on that agent's machine unless machine says otherwise. It lives on when that agent ends, and then shows at the top level. An agent in lasso that calls create_agent is the parent by default; null starts the new one at the top level.",
+                "The agent it works for, by address or a few words of its title: it shows under that agent in throne's sidebar, with a page of its own. It runs on that agent's machine unless machine says otherwise. It lives on when that agent ends, and then shows at the top level. An agent in throne that calls create_agent is the parent by default; null starts the new one at the top level.",
             }),
           ),
         ),
         caller: optional(
           S.String.annotate({
             description:
-              "Leave it out: lasso's plugin fills it in with the calling agent's own terminal (<hostname>/<terminal>), the parent when parent is not given.",
+              "Leave it out: throne's plugin fills it in with the calling agent's own terminal (<hostname>/<terminal>), the parent when parent is not given.",
           }),
         ),
         fork: optional(
@@ -1603,7 +1607,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         model: optional(
           S.String.annotate({
             description:
-              "claude: its --model, an alias (fable, opus, sonnet, haiku) or a model id. A model named as a picker has it, <provider>/<model> from list_providers, runs the session on lasso's model gateway with that model in every slot, on this machine only; claude/<alias> is the subscription's own. omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
+              "claude: its --model, an alias (fable, opus, sonnet, haiku) or a model id. A model named as a picker has it, <provider>/<model> from list_providers, runs the session on throne's model gateway with that model in every slot, on this machine only; claude/<alias> is the subscription's own. omp: its --model, a provider/id selector or a role alias (@slow). claude-sdk: a Claude model (opus, sonnet, or a full id).",
           }),
         ),
         effort: optional(
@@ -1633,7 +1637,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         autoTitle: optional(
           S.Boolean.annotate({
             description:
-              "false: never send the prompt to lasso's titling model for a name (it stays with the agent's own models). Absent follows Settings.",
+              "false: never send the prompt to throne's titling model for a name (it stays with the agent's own models). Absent follows Settings.",
           }),
         ),
         extraArgs: optional(
@@ -1645,7 +1649,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         scheme: optional(
           S.Literals(["light", "dark"]).annotate({
             description:
-              "The creating screen's colour scheme. Selects omp's Lasso palette or Claude Code's ANSI scheme.",
+              "The creating screen's colour scheme. Selects omp's Throne palette or Claude Code's ANSI scheme.",
           }),
         ),
         screen: optional(
@@ -1684,7 +1688,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // A fork continues another's session: that agent or bot, found first.
         const source = given.fork === true ? forkSource(given.parent, given.caller) : undefined
         // The parent named, none for null, else the calling agent (the mod's caller),
-        // when that is a live agent in lasso: a plain shell starts one at the top, and
+        // when that is a live agent in throne: a plain shell starts one at the top, and
         // so does a bot, unless it forks itself (its fork nests under it).
         const callerOf = (caller: string) => {
           const found = callerTerminal(caller)
@@ -1714,7 +1718,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           : undefined
         if (source && !session) {
           throw new ActionError(
-            `fork: lasso cannot find the session of ${source.title || source.address}`,
+            `fork: throne cannot find the session of ${source.title || source.address}`,
             409,
           )
         }
@@ -1729,7 +1733,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const sourceFolder =
           source && own
             ? given.checkout === "worktree"
-              ? (source.labels["lasso.repo"] ?? source.cwd ?? "")
+              ? (source.labels["throne.repo"] ?? source.cwd ?? "")
               : (source.cwd ?? "")
             : undefined
         const args = {
@@ -1737,14 +1741,14 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           ...(sourceFolder === undefined ? {} : { cwd: sourceFolder }),
           ...(forkHarness ? { harness: forkHarness } : {}),
           // A fork goes on as its parent was: its model, effort and profile unless given.
-          ...(source && given.model === undefined && source.labels["lasso.model"]
-            ? { model: source.labels["lasso.model"] }
+          ...(source && given.model === undefined && source.labels["throne.model"]
+            ? { model: source.labels["throne.model"] }
             : {}),
-          ...(source && given.effort === undefined && source.labels["lasso.effort"]
-            ? { effort: source.labels["lasso.effort"] }
+          ...(source && given.effort === undefined && source.labels["throne.effort"]
+            ? { effort: source.labels["throne.effort"] }
             : {}),
-          ...(source && given.profile === undefined && source.labels["lasso.profile"]
-            ? { profile: source.labels["lasso.profile"] }
+          ...(source && given.profile === undefined && source.labels["throne.profile"]
+            ? { profile: source.labels["throne.profile"] }
             : {}),
           machine: source
             ? sourceMachine
@@ -1764,7 +1768,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           throw new ActionError("no such omp model preset")
         }
         if (sdk && args.planMode) throw new ActionError("planMode is claude's and omp's")
-        // archive_self needs the local lasso endpoint.
+        // archive_self needs the local throne endpoint.
         const archive = args.archiveWhenFinished === true
         if (archive && (omp || sdk)) throw new ActionError("archiveWhenFinished is claude's")
         if (archive && args.machine !== null) {
@@ -1786,7 +1790,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ) {
           throw new ActionError("attachments: at most 20 absolute paths")
         }
-        // Claude Code's --model (an alias or any id) and --effort, as today's lasso passes them.
+        // Claude Code's --model (an alias or any id) and --effort, as today's throne passes them.
         let claudeModel = !omp && !sdk ? (args.model ?? "").trim() : ""
         const claudeEffort = !omp && !sdk ? (args.effort ?? "").trim() : ""
         if (claudeModel !== "" && !/^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/.test(claudeModel)) {
@@ -1841,16 +1845,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (machine !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(machine)) {
           throw new ActionError("no such machine")
         }
-        const labels: Record<string, string> = { "lasso.kind": "agent" }
-        if (omp) labels["lasso.harness"] = "omp"
+        const labels: Record<string, string> = { "throne.kind": "agent" }
+        if (omp) labels["throne.harness"] = "omp"
         const sdkId = sdk ? newSdkId() : ""
         if (sdk) {
-          labels["lasso.harness"] = "claude-sdk"
-          labels["lasso.sdk"] = sdkId
+          labels["throne.harness"] = "claude-sdk"
+          labels["throne.sdk"] = sdkId
         }
-        if (title !== "") labels["lasso.title"] = title
-        // Only lasso's label, never herdr-core's parent: that would end it with its parent.
-        if (parent) labels["lasso.parent"] = parent
+        if (title !== "") labels["throne.title"] = title
+        // Only throne's label, never herdr-core's parent: that would end it with its parent.
+        if (parent) labels["throne.parent"] = parent
         // An agent's address can be reused: the one meant is the one started then.
         if (parent && !parent.startsWith("bot:") && host) {
           labels[parentMsLabel] = String(host.createdMs)
@@ -1862,11 +1866,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           labels[forkFromLabel] = source.address
           if (forkId !== "") labels[forkSessionLabel] = forkId
         }
-        // The lasso mod acts only in a session lasso started (or on lasso's host),
-        // and reaches this lasso at LASSO_URL (open_file) when the agent is here.
+        // The throne mod acts only in a session throne started (or on throne's host),
+        // and reaches this throne at THRONE_URL (open_file) when the agent is here.
         const env: Record<string, string> = {
-          LASSO_SESSION: "1",
-          ...lassoUrlFor(machine),
+          THRONE_SESSION: "1",
+          ...throneUrlFor(machine),
         }
         if (args.profile) {
           const profile = await profiles.get(args.profile)
@@ -1877,7 +1881,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             Object.assign(
               env,
               await profileEnv(profile, {
-                // The gateway is on lasso's own loopback: another machine does not reach it.
+                // The gateway is on throne's own loopback: another machine does not reach it.
                 gateway: machine === null ? gatewayNow() : undefined,
                 db: deps.store,
                 resolve: deps.resolve ?? resolveRef,
@@ -1887,16 +1891,16 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             if (error instanceof ProfileError) throw new ActionError(error.message)
             throw error
           }
-          labels["lasso.profile"] = profile.name
+          labels["throne.profile"] = profile.name
         } else if (!omp && !sdk && claudeModel !== "") {
-          // A model picked from the pool runs on lasso's gateway, that model in
+          // A model picked from the pool runs on throne's gateway, that model in
           // every slot; a named profile is never overridden above.
           const picked = await pickedModel(deps.store, claudeModel)
           if (picked?.kind === "alias") claudeModel = picked.model
           else if (picked?.kind === "gateway") {
             Object.assign(env, await gatewaySessionEnv(picked.id, machine))
             // Kept on the terminal: a resume runs on it again, whatever the pool says then.
-            labels["lasso.gateway"] = "1"
+            labels["throne.gateway"] = "1"
           }
         }
         let selected: ReturnType<typeof selection> | undefined
@@ -1927,18 +1931,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             ? ["--permission-mode", "plan", "--allow-dangerously-skip-permissions"]
             : []),
           ...themed,
-          // Its parent's session, forked under an id lasso chose. Claude Code finds
+          // Its parent's session, forked under an id throne chose. Claude Code finds
           // it whatever folder it was in, and keeps the fork in this agent's own.
           ...(forkId !== "" && session
             ? ["--resume", session.id, "--fork-session", "--session-id", forkId]
             : []),
         ]
-        if (args.screen) labels["lasso.screen"] = args.screen
-        else if (source?.labels["lasso.screen"])
-          labels["lasso.screen"] = source.labels["lasso.screen"]
-        if (!sdk && args.scheme) labels["lasso.scheme"] = args.scheme
-        else if (omp && source?.labels["lasso.scheme"]) {
-          labels["lasso.scheme"] = source.labels["lasso.scheme"]
+        if (args.screen) labels["throne.screen"] = args.screen
+        else if (source?.labels["throne.screen"])
+          labels["throne.screen"] = source.labels["throne.screen"]
+        if (!sdk && args.scheme) labels["throne.scheme"] = args.scheme
+        else if (omp && source?.labels["throne.scheme"]) {
+          labels["throne.scheme"] = source.labels["throne.scheme"]
         }
         if (!omp && !sdk) {
           // No auto mode dialog may hold a session on a model the gateway translates.
@@ -1949,13 +1953,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         }
         if (!omp && !sdk) await tapInto(machine, env, labels)
         // Show the launch settings until the session reports its own selection.
-        if (claudeModel || ompModel) labels["lasso.model"] = claudeModel || ompModel
-        if (claudeEffort || ompEffort) labels["lasso.effort"] = claudeEffort || ompEffort
+        if (claudeModel || ompModel) labels["throne.model"] = claudeModel || ompModel
+        if (claudeEffort || ompEffort) labels["throne.effort"] = claudeEffort || ompEffort
         claude.push(...handed.claude)
         const keep = keptArgs(extra)
         if (keep.length > 0) labels[argsLabel] = JSON.stringify(keep)
         Object.assign(env, handed.env)
-        if (preset !== "") labels["lasso.preset"] = preset
+        if (preset !== "") labels["throne.preset"] = preset
         if (archive) {
           withArchiveNote(claude)
           labels[archiveLabel] = "1"
@@ -1967,7 +1971,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const look = await ompLook(machine, labels)
           if (look) {
             keys = look
-            what.push("lasso's theme")
+            what.push("throne's theme")
           }
           if (args.planMode) {
             keys = { ...keys, plan: { enabled: true, defaultOnStartup: true } }
@@ -1976,7 +1980,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (what.length === 0) return undefined
           return writeOmpOverlay(ompOverlayText(keys, what.join(", ")), machine)
         }
-        // The files it was handed, named after the prompt as today's lasso does.
+        // The files it was handed, named after the prompt as today's throne does.
         const handedPrompt =
           attachments.length === 0
             ? prompt
@@ -2045,7 +2049,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               )
             }
           }
-          // Whoever started it chose the folder: lasso answers its trust dialog.
+          // Whoever started it chose the folder: throne answers its trust dialog.
           labels[trustedLabel] = cwd
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
           const off = await botServersOff(cwd)
@@ -2111,8 +2115,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (made.code !== 0 || !isAbsolute(folder)) {
             throw new ActionError("could not make the scratch folder")
           }
-          labels["lasso.project"] = "scratch"
-          labels["lasso.scratch"] = folder
+          labels["throne.project"] = "scratch"
+          labels["throne.scratch"] = folder
           const address = await launch(folder)
           return { address, ...linkToNew(address), checkout: folder }
         }
@@ -2129,11 +2133,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         // The UI's default is the repository itself; an agent's is a worktree.
         const kind = (args.checkout ?? (args.project ? "worktree" : "none")) as "worktree" | "none"
         if (machine !== null) {
-          // Lasso makes worktrees on this machine only.
+          // Throne makes worktrees on this machine only.
           if (kind === "worktree") {
             throw new ActionError("a worktree is made on this machine only; start it in the folder")
           }
-          labels["lasso.project"] = basename(cwd)
+          labels["throne.project"] = basename(cwd)
           const address = await launch(cwd)
           return { address, ...linkToNew(address), checkout: cwd }
         }
@@ -2148,11 +2152,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           if (args.updateBase === true)
             await updateBranch(cwd, kind === "worktree" ? base : undefined)
           const checkout = await createCheckout(kind, cwd, name, undefined, undefined, base)
-          labels["lasso.project"] = basename(checkout.repo)
-          labels["lasso.repo"] = checkout.repo
+          labels["throne.project"] = basename(checkout.repo)
+          labels["throne.repo"] = checkout.repo
           if (checkout.kind === "worktree") {
-            labels["lasso.checkout"] = checkout.path
-            if (checkout.branch) labels["lasso.branch"] = checkout.branch
+            labels["throne.checkout"] = checkout.path
+            if (checkout.branch) labels["throne.branch"] = checkout.branch
           }
           const address = await launch(checkout.path)
           return { address, ...linkToNew(address), checkout: checkout.path }
@@ -2599,7 +2603,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "delete_agent",
       description:
-        "Delete an agent for good: its terminal ends, it does not go to Done and lasso cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",
+        "Delete an agent for good: its terminal ends, it does not go to Done and throne cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",
       method: "POST",
       path: "terminals/close",
       input: S.Struct({
@@ -2625,7 +2629,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "move_agent",
       description:
-        "Nest a running agent under another agent or a bot in lasso's sidebar, after it started, or with parent null take it back to the top level. The sidebar nests two levels: a bot or top-level agent, the agents working for it, and theirs. Its terminal, session and work are unchanged.",
+        "Nest a running agent under another agent or a bot in throne's sidebar, after it started, or with parent null take it back to the top level. The sidebar nests two levels: a bot or top-level agent, the agents working for it, and theirs. Its terminal, session and work are unchanged.",
       method: "POST",
       path: "terminals/move",
       input: S.Struct({
@@ -2646,7 +2650,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "rename_agent",
       description:
-        "Give an agent or terminal the title lasso shows for it, over whatever its program sets. An empty title gives the program's back.",
+        "Give an agent or terminal the title throne shows for it, over whatever its program sets. An empty title gives the program's back.",
       method: "POST",
       path: "terminals/rename",
       input: S.Struct({ ...agentArg, title: S.String }),
@@ -2656,7 +2660,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         if (!found) throw new ActionError("no such terminal", 404)
         const plain = title.replace(/\s+/g, " ").trim()
         if (plain.length > 80) throw new ActionError("a title is at most 80 characters")
-        await call("terminal.label", { terminal: found.address, labels: { "lasso.title": plain } })
+        await call("terminal.label", { terminal: found.address, labels: { "throne.title": plain } })
         return { address: found.address, title: plain }
       },
     }),
@@ -2676,18 +2680,18 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           .catch(() => undefined)
         const title = await nameFrom(
           session,
-          found.labels["lasso.kind"] === "agent"
+          found.labels["throne.kind"] === "agent"
             ? null
             : { program: found.program ?? found.title, cwd: found.cwd ?? "" },
         )
-        await call("terminal.label", { terminal: found.address, labels: { "lasso.title": title } })
+        await call("terminal.label", { terminal: found.address, labels: { "throne.title": title } })
         return { address: found.address, title }
       },
     }),
     action({
       name: "trust_folder",
       description:
-        "Answer Claude Code's folder-trust dialog with Yes, only while an agent is blocked on it. Lasso does this itself for the agents and bots it starts.",
+        "Answer Claude Code's folder-trust dialog with Yes, only while an agent is blocked on it. Throne does this itself for the agents and bots it starts.",
       method: "POST",
       path: "trust",
       input: S.Struct(agentArg),
@@ -2795,7 +2799,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "archive_agent",
       description:
-        "Archive an agent, as lasso's Archive does: its terminal ends, it goes to the top of Done in lasso's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
+        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
       method: "POST",
       path: "terminals/park",
       input: S.Struct({
@@ -2823,7 +2827,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           }
           // Stop the turn first, so its transcript ends where Escape would leave it.
           // An SDK agent, or one that will not stop, ends with its terminal below.
-          if (!found.labels["lasso.sdk"]) {
+          if (!found.labels["throne.sdk"]) {
             await call("terminal.interrupt", { terminal: found.address, timeout: 5 }).catch(
               () => undefined,
             )
@@ -2833,7 +2837,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           .session(found.address)
           .catch(() => undefined)
         const parked = await deps.parked.park(found, session, capture(found.address))
-        if (!parked) throw new ActionError("only an agent lasso started can be archived")
+        if (!parked) throw new ActionError("only an agent throne started can be archived")
         try {
           await call("terminal.kill", { terminal: found.address })
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
@@ -2858,8 +2862,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         const found = terminal(agent)
         if (!found) throw new ActionError("no such terminal", 404)
         if (found.live) throw new ActionError("it is still running; open it instead", 409)
-        if (found.labels["lasso.kind"] !== "agent" || !found.cwd) {
-          throw new ActionError("only an agent lasso started can be resumed")
+        if (found.labels["throne.kind"] !== "agent" || !found.cwd) {
+          throw new ActionError("only an agent throne started can be resumed")
         }
         const session = await sessionOfAgent(found.address)
         return once(found.address, async () => {
@@ -2879,10 +2883,10 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ agent }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
-        if (found.labels["lasso.kind"] !== "agent" || !found.cwd) {
-          throw new ActionError("only an agent lasso started can be restarted")
+        if (found.labels["throne.kind"] !== "agent" || !found.cwd) {
+          throw new ActionError("only an agent throne started can be restarted")
         }
-        if (found.labels["lasso.sdk"] !== undefined) {
+        if (found.labels["throne.sdk"] !== undefined) {
           throw new ActionError("an API-credits agent cannot be restarted")
         }
         return once(found.address, async () => {
@@ -2897,7 +2901,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             (one) =>
               one.live &&
               !one.parent &&
-              one.labels["lasso.parent"] === found.address &&
+              one.labels["throne.parent"] === found.address &&
               [undefined, "", String(found.createdMs)].includes(one.labels[parentMsLabel]),
           )
           const pinned = await pins.all()
@@ -2936,7 +2940,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "list_archived",
-      description: "The archived agents (Done in lasso's sidebar), newest first.",
+      description: "The archived agents (Done in throne's sidebar), newest first.",
       method: "GET",
       path: "parked",
       run: async () => ({ parked: await deps.parked.list() }),
@@ -2965,11 +2969,11 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
           const machine = taken.parked.machine
           const handed = await handAgent(
             machine,
-            labels["lasso.harness"],
+            labels["throne.harness"],
             undefined,
             selected ?? undefined,
           )
-          if (labels["lasso.harness"] === "omp") {
+          if (labels["throne.harness"] === "omp") {
             const overlay = await resumeOmpLook(machine, labels)
             if (overlay) labels[ompOverlayLabels.agent] = overlay
             else delete labels[ompOverlayLabels.agent]
@@ -2983,19 +2987,19 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             taken.params.stay = true
           }
           const env = {
-            LASSO_SESSION: "1",
-            ...lassoUrlFor(machine),
-            ...(labels["lasso.harness"] === "omp" ? {} : await resumeEnvironment(machine, labels)),
+            THRONE_SESSION: "1",
+            ...throneUrlFor(machine),
+            ...(labels["throne.harness"] === "omp" ? {} : await resumeEnvironment(machine, labels)),
             ...handed.env,
           }
-          if (labels["lasso.harness"] === "omp") await ompShellEnv(env, machine, labels)
+          if (labels["throne.harness"] === "omp") await ompShellEnv(env, machine, labels)
           // Its channels again, for Claude Code; omp has none.
           const channels =
-            labels["lasso.harness"] === "omp"
+            labels["throne.harness"] === "omp"
               ? { entries: [], mcpConfig: undefined }
               : channelsFromLabels(labels)
           const added = [
-            ...(labels["lasso.harness"] === "omp"
+            ...(labels["throne.harness"] === "omp"
               ? []
               : await agentModArgs(machine, taken.parked.cwd, env)),
             ...handed.claude,
@@ -3005,7 +3009,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
             const argv = taken.params.argv as string[]
             argv.splice(1, 0, ...added)
           }
-          if (labels["lasso.harness"] !== "omp") {
+          if (labels["throne.harness"] !== "omp") {
             const mode = await gatewayModeFor(deps.store, env, gatewayUrls(machine))
             taken.params.argv = withGatewayArgs(taken.params.argv as string[], mode)
           }
@@ -3022,7 +3026,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
               void deps.parked.restore(taken.row).catch(() => {})
             }
           }, 8000)
-          await resumePages(labels["lasso.shareOwner"], address)
+          await resumePages(labels["throne.shareOwner"], address)
           return { address, ...linkToNew(address) }
         } catch (error) {
           await deps.parked.restore(taken.row)
@@ -3033,7 +3037,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "read_archived_transcript",
       description:
-        "An archived agent's conversation, as read_transcript reads a running one's: a page of its transcript's records after a cursor. 409 when lasso did not keep its session.",
+        "An archived agent's conversation, as read_transcript reads a running one's: a page of its transcript's records after a cursor. 409 when throne did not keep its session.",
       method: "GET",
       path: "parked/:id/transcript",
       input: S.Struct({
@@ -3044,7 +3048,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       }),
       run: async ({ id, after, tail, before }) => {
         const session = await deps.parked.sessionOf(Number(id))
-        if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
+        if (!session) throw new ActionError("throne did not keep this agent's session", 409)
         if (before) return deps.terminals.transcripts.before(session, before)
         if (tail === "1" || tail === "true") return deps.terminals.transcripts.tail(session)
         return deps.terminals.transcripts.page(session, after ?? "")
@@ -3068,13 +3072,13 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "name_archived",
       description:
-        "Have the naming model title an archived agent from its conversation, and give it that title. 409 when lasso did not keep its session.",
+        "Have the naming model title an archived agent from its conversation, and give it that title. 409 when throne did not keep its session.",
       method: "POST",
       path: "parked/:id/name",
       input: S.Struct({ id: S.String }),
       run: async ({ id }) => {
         const session = await deps.parked.sessionOf(Number(id))
-        if (!session) throw new ActionError("lasso did not keep this agent's session", 409)
+        if (!session) throw new ActionError("throne did not keep this agent's session", 409)
         const parked = await deps.parked.rename(Number(id), await nameFrom(session, null))
         if (!parked) throw new ActionError("not found", 404)
         return { parked }
@@ -3090,7 +3094,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
       run: async ({ id }) => {
         const parked = (await deps.parked.list()).find((one) => one.id === Number(id))
         if (!(await deps.parked.forget(Number(id)))) throw new ActionError("not found", 404)
-        const ref = parked?.labels["lasso.shareOwner"]
+        const ref = parked?.labels["throne.shareOwner"]
         if (parked?.name && !parked.address) await forgetOwner(parked.name, ref)
         else if (ref && !parked?.address) await deps.forgetPageState?.("", ref)
         if (
@@ -3118,7 +3122,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_bot",
       description:
-        "One bot, as list_bots shows it: its settings, including `channels`, every server its launch passes to Claude Code as a channel (servers that push messages into its session: WhatsApp, mail…; lasso-chat is listed too, though lasso types its events into the session itself), while every other server of its .mcp.json only offers tools. list_bot_connections sorts its servers into channels and tool servers, with whether each runs now.",
+        "One bot, as list_bots shows it: its settings, including `channels`, every server its launch passes to Claude Code as a channel (servers that push messages into its session: WhatsApp, mail…; throne-chat is listed too, though throne types its events into the session itself), while every other server of its .mcp.json only offers tools. list_bot_connections sorts its servers into channels and tool servers, with whether each runs now.",
       method: "GET",
       path: "bots/:name",
       input: S.Struct({ name: S.String }),
@@ -3127,7 +3131,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "create_bot",
       description:
-        "Create a bot, or replace every setting of the bot with that name: a long-lived Claude Code session in a folder (an absolute path), on this machine or another machine herdr-core reaches over ssh (machine; the folder is then a path there). Lasso starts it and keeps it running unless autostart is false. Its environment is its folder's fnox store (set_bot_env); its MCP servers are its folder's .mcp.json (set_bot_mcp_server).",
+        "Create a bot, or replace every setting of the bot with that name: a long-lived Claude Code session in a folder (an absolute path), on this machine or another machine herdr-core reaches over ssh (machine; the folder is then a path there). Throne starts it and keeps it running unless autostart is false. Its environment is its folder's fnox store (set_bot_env); its MCP servers are its folder's .mcp.json (set_bot_mcp_server).",
       method: "POST",
       path: "bots",
       input: S.Struct({ ...botFields, name: S.String, folder: S.String }),
@@ -3145,7 +3149,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "delete_bot",
       description:
-        "Stop a bot and delete it from lasso. Its folder, its fnox store and its chat inbox are left as they are.",
+        "Stop a bot and delete it from throne. Its folder, its fnox store and its chat inbox are left as they are.",
       method: "DELETE",
       path: "bots/:name",
       input: S.Struct({ name: S.String }),
@@ -3158,7 +3162,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "start_bot",
-      description: "Start a bot now and let lasso keep it running again. Returns its terminal.",
+      description: "Start a bot now and let throne keep it running again. Returns its terminal.",
       method: "POST",
       path: "bots/:name/start",
       input: S.Struct({ name: S.String }),
@@ -3166,7 +3170,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     }),
     action({
       name: "stop_bot",
-      description: "Stop a bot and hold it: lasso leaves it stopped until it is started again.",
+      description: "Stop a bot and hold it: throne leaves it stopped until it is started again.",
       method: "POST",
       path: "bots/:name/stop",
       input: S.Struct({ name: S.String }),
@@ -3199,7 +3203,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "check_bot_channels",
       description:
-        "Whether each channel of a bot reaches lasso: its process runs under the session, pushes to lasso's own address (its LASSO_URL), has checked in or pushed recently (a server that checks in sends its first check-in as it starts: the test event of a restart), and holds no backlog that has waited or grown for 15 minutes. state: passed, checking (a launch's channels or its session still starting), failed (each failing channel says why, or `detail` for the bot itself, such as a session that is not running), unverified (none failed, but lasso could not see one: a remote server, or a machine without /proc; not proof the change landed) or none (no channel of it pushes through lasso). Run it after any restart, harness move or migration of a bot, with wait_seconds, and report the change done only when it passed. A failing channel also makes the bot deaf, which alerts.",
+        "Whether each channel of a bot reaches throne: its process runs under the session, pushes to throne's own address (its THRONE_URL), has checked in or pushed recently (a server that checks in sends its first check-in as it starts: the test event of a restart), and holds no backlog that has waited or grown for 15 minutes. state: passed, checking (a launch's channels or its session still starting), failed (each failing channel says why, or `detail` for the bot itself, such as a session that is not running), unverified (none failed, but throne could not see one: a remote server, or a machine without /proc; not proof the change landed) or none (no channel of it pushes through throne). Run it after any restart, harness move or migration of a bot, with wait_seconds, and report the change done only when it passed. A failing channel also makes the bot deaf, which alerts.",
       method: "GET",
       path: "bots/:name/channel-check",
       input: S.Struct({
@@ -3212,7 +3216,8 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
         ),
       }),
       run: async ({ name, wait_seconds }): Promise<{ check: ChannelCheck }> => {
-        if (!deps.channelWatch) throw new ActionError("this lasso does not watch bot channels", 409)
+        if (!deps.channelWatch)
+          throw new ActionError("this throne does not watch bot channels", 409)
         await bots.get(name)
         const ms = Math.min(600, Math.max(0, wait_seconds ?? 0)) * 1000
         return {
@@ -3224,7 +3229,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "connect_bot",
       description:
-        "Connect a bot to chat (its inbox, owned by the admin) and to lasso's tools for bots (agents, itself): writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
+        "Connect a bot to chat (its inbox, owned by the admin) and to throne's tools for bots (agents, itself): writes their entries into its .mcp.json, where their tokens live and nowhere else. Connecting again keeps a token that is still the bot's.",
       method: "POST",
       path: "bots/:name/connect",
       input: S.Struct({ name: S.String }),
@@ -3294,7 +3299,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_bot_connections",
       description:
-        "A bot's MCP servers sorted into CHANNELS and TOOL servers. A channel is launched as one (its `channel`/`channels`) and declares claude/channel: it pushes messages into the session (WhatsApp, mail, a Mattermost bridge). lasso-chat is listed as a channel because people and jobs reach the bot through it, but it is a plain MCP server over HTTP: lasso types its events into the bot's terminal, and its note says when lasso last reached that terminal. A tool server only offers tools the bot calls. Each says whether its launch names it (launched), whether its source declares the capability (declared, absent, unknown: read from its script where .mcp.json names one by path), what a channel carries, whether its process runs under the session now (up, down, null when stopped or unknown) and a note, such as a server that can be a channel but is off.",
+        "A bot's MCP servers sorted into CHANNELS and TOOL servers. A channel is launched as one (its `channel`/`channels`) and declares claude/channel: it pushes messages into the session (WhatsApp, mail, a Mattermost bridge). throne-chat is listed as a channel because people and jobs reach the bot through it, but it is a plain MCP server over HTTP: throne types its events into the bot's terminal, and its note says when throne last reached that terminal. A tool server only offers tools the bot calls. Each says whether its launch names it (launched), whether its source declares the capability (declared, absent, unknown: read from its script where .mcp.json names one by path), what a channel carries, whether its process runs under the session now (up, down, null when stopped or unknown) and a note, such as a server that can be a channel but is off.",
       method: "GET",
       path: "bots/:name/connections",
       input: S.Struct({ name: S.String }),
@@ -3374,7 +3379,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "remove_bot_mcp_server",
       description:
-        "Set gateway=true to revoke a gateway grant, or remove one MCP server from a bot's .mcp.json. Lasso's own entries (chat, its tools) are not removed this way.",
+        "Set gateway=true to revoke a gateway grant, or remove one MCP server from a bot's .mcp.json. Throne's own entries (chat, its tools) are not removed this way.",
       method: "DELETE",
       path: "bots/:name/mcp/:server",
       input: S.Struct({ name: S.String, server: S.String, gateway: optional(S.Boolean) }),
@@ -3424,7 +3429,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "add_machine",
       description:
-        "Add a machine herdr-core reaches over ssh (target: a Host from ~/.ssh/config, or user@host). A bot on it reaches lasso through its ssh connection's RemoteForward of lasso's bots listener.",
+        "Add a machine herdr-core reaches over ssh (target: a Host from ~/.ssh/config, or user@host). A bot on it reaches throne through its ssh connection's RemoteForward of throne's bots listener.",
       method: "POST",
       path: "machines",
       input: S.Struct({ target: S.String, name: optional(S.String) }),
@@ -3456,7 +3461,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_profiles",
       description:
-        "The model profiles: each a named set of environment variables an agent or bot that names it starts with (ANTHROPIC_BASE_URL from its endpoint, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL, CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_AUTH_TOKEN from a reference or a value kept in lasso, and more). A profile's authToken is \"\" when its token was typed in: authTokenSet true says lasso keeps one, and its value is never returned. An agent or bot on no profile is plain claude on the person's own subscription; there is no default profile.",
+        "The model profiles: each a named set of environment variables an agent or bot that names it starts with (ANTHROPIC_BASE_URL from its endpoint, ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL, CLAUDE_CODE_SUBAGENT_MODEL, ANTHROPIC_AUTH_TOKEN from a reference or a value kept in throne, and more). A profile's authToken is \"\" when its token was typed in: authTokenSet true says throne keeps one, and its value is never returned. An agent or bot on no profile is plain claude on the person's own subscription; there is no default profile.",
       method: "GET",
       path: "profiles",
       run: async () => ({ profiles: await profiles.list() }),
@@ -3464,7 +3469,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "set_profile",
       description:
-        'Create a model profile, or replace the one of that name. baseUrl: "lasso" (the default: lasso\'s model gateway, for <provider>/<model> ids; each empty model slot then takes model), "" (Claude Code\'s own endpoint, to remap models on the subscription), or an Anthropic-compatible URL. model, opus, sonnet, haiku, subagent: model ids, empty for not set. authToken: an op:// or env:NAME reference, or "" to clear the token. authTokenValue: the token itself, kept in lasso and never returned, or "" to clear it; leave both out to keep the profile\'s token. A changed endpoint with no token given is refused rather than sent the old one. env: more variables. Sessions take a change at their next start.',
+        'Create a model profile, or replace the one of that name. baseUrl: "throne" (the default: throne\'s model gateway, for <provider>/<model> ids; each empty model slot then takes model), "" (Claude Code\'s own endpoint, to remap models on the subscription), or an Anthropic-compatible URL. model, opus, sonnet, haiku, subagent: model ids, empty for not set. authToken: an op:// or env:NAME reference, or "" to clear the token. authTokenValue: the token itself, kept in throne and never returned, or "" to clear it; leave both out to keep the profile\'s token. A changed endpoint with no token given is refused rather than sent the old one. env: more variables. Sessions take a change at their next start.',
       method: "PUT",
       path: "profiles/:name",
       input: S.Struct({
@@ -3503,7 +3508,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "get_models",
       description:
-        "The subagent types the lasso mod offers as lasso:<name>, each on a model of its own; profiles names each model profile (list_profiles has them whole), and active is always null.",
+        "The subagent types the throne mod offers as throne:<name>, each on a model of its own; profiles names each model profile (list_profiles has them whole), and active is always null.",
       method: "GET",
       path: "models",
       run: async () => {
@@ -3522,7 +3527,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "update_models",
       description:
-        "Replace the subagent types the lasso mod offers (agents); profiles and active are not changed here (set_profile, delete_profile). Sessions pick a change up at their next turn.",
+        "Replace the subagent types the throne mod offers (agents); profiles and active are not changed here (set_profile, delete_profile). Sessions pick a change up at their next turn.",
       method: "PUT",
       path: "models",
       input: ModelSettings,
@@ -3566,7 +3571,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "refresh_provider_models",
       description:
-        "Read a saved provider's models from its own endpoint (GET <base>/models, Anthropic's /v1/models) and merge them in: new ones are added and on, kept ones keep what lasso knew of them, ones the endpoint stopped offering stay marked gone (served by no one) so nothing naming them breaks silently. lasso also does this by itself when a list is over an hour old. Returns the provider; a failure leaves the list as it was.",
+        "Read a saved provider's models from its own endpoint (GET <base>/models, Anthropic's /v1/models) and merge them in: new ones are added and on, kept ones keep what throne knew of them, ones the endpoint stopped offering stay marked gone (served by no one) so nothing naming them breaks silently. throne also does this by itself when a list is over an hour old. Returns the provider; a failure leaves the list as it was.",
       method: "POST",
       path: "providers/:name/refresh",
       input: S.Struct({ name: S.String }),
@@ -3653,7 +3658,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_subagents",
       description:
-        "The subagent types the lasso mod offers every Claude Code session it runs in (terminal, claude.ai or the desktop app) as lasso:<name>: each one's model from the pool, its effort, and when to use it.",
+        "The subagent types the throne mod offers every Claude Code session it runs in (terminal, claude.ai or the desktop app) as throne:<name>: each one's model from the pool, its effort, and when to use it.",
       method: "GET",
       path: "subagents",
       run: listSubagents,
@@ -3758,7 +3763,7 @@ export function lassoActions(deps: ApiDeps): ReadonlyArray<LassoAction> {
 /**
  * Presses Down then Enter on Claude Code's trust dialog ("Yes, I trust this
  * folder"), only while the terminal is blocked on exactly that dialog. The
- * trust watcher in main.ts uses it for worktrees lasso made.
+ * trust watcher in main.ts uses it for worktrees throne made.
  */
 export async function trustFolder(
   deps: Pick<ApiDeps, "fleet" | "call">,

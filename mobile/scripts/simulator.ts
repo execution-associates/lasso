@@ -5,8 +5,8 @@
 //   bun scripts/simulator.ts test    build, install, then the UI tests (ios/UITests) with the software keyboard
 //   bun scripts/simulator.ts clean   remove the build output and this folder's simulator
 //
-// LASSO_TEST_SERVER (an https or tailnet address the Mac reaches) lets the
-// tests open a real lasso; without it they cover the connect page only.
+// THRONE_TEST_SERVER (an https or tailnet address the Mac reaches) lets the
+// tests open a real throne; without it they cover the connect page only.
 import { existsSync, mkdirSync, rmSync } from "node:fs"
 import { basename, join, resolve } from "node:path"
 import { $ } from "bun"
@@ -19,11 +19,11 @@ const BUNDLE_ID = "com.orangecountyai.Lasso.ios"
 const folder = basename(resolve(mobile, ".."))
 // A simulator cannot read an app off a removable drive (macOS waits for a
 // permission nobody can give), so its build always goes to the internal disk,
-// about 0.3 GB, wherever LASSO_MOBILE_MAC_DIR points.
-const DERIVED = `${process.env.HOME}/Library/Caches/lasso-mobile/${folder}`
+// about 0.3 GB, wherever THRONE_MOBILE_MAC_DIR points.
+const DERIVED = `${process.env.HOME}/Library/Caches/throne-mobile/${folder}`
 const OUT = join(mobile, "build/simulator")
 const TOOLS = join(mobile, "build/tools")
-const SIM_NAME = `lasso-mobile (${folder})`
+const SIM_NAME = `throne-mobile (${folder})`
 const XCODEGEN_VERSION = "2.46.0"
 const XCODEGEN_SHA256 = "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806"
 mkdirSync(OUT, { recursive: true })
@@ -123,7 +123,7 @@ switch (process.argv[2] ?? "open") {
     const udid = await install()
     await $`xcrun simctl launch ${udid} ${BUNDLE_ID}`.quiet()
     await $`open ${`${process.env.DEVELOPER_DIR}/Applications/Simulator.app`} --args -CurrentDeviceUDID ${udid}`.nothrow()
-    console.log(`Lasso (debug) is open in the simulator "${SIM_NAME}"`)
+    console.log(`Throne (debug) is open in the simulator "${SIM_NAME}"`)
     break
   }
   case "test": {
@@ -139,11 +139,11 @@ switch (process.argv[2] ?? "open") {
     const log = join(OUT, "test.log")
     // TEST_RUNNER_<NAME> reaches the test process as <NAME>.
     const ran =
-      await $`xcodebuild test -project ios/UITests/UITests.xcodeproj -scheme LassoUITests -destination ${`id=${udid}`} -derivedDataPath ${join(DERIVED, "tests")} -test-timeouts-enabled YES -default-test-execution-time-allowance 180 &> ${log}`
+      await $`xcodebuild test -project ios/UITests/UITests.xcodeproj -scheme ThroneUITests -destination ${`id=${udid}`} -derivedDataPath ${join(DERIVED, "tests")} -test-timeouts-enabled YES -default-test-execution-time-allowance 180 &> ${log}`
         .env({
           ...process.env,
           TEST_RUNNER_APP_BUNDLE_ID: BUNDLE_ID,
-          TEST_RUNNER_LASSO_TEST_SERVER: process.env.LASSO_TEST_SERVER ?? "",
+          TEST_RUNNER_THRONE_TEST_SERVER: process.env.THRONE_TEST_SERVER ?? "",
         })
         .nothrow()
     Bun.spawnSync(

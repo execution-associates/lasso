@@ -1,4 +1,4 @@
-import { Parked, projectLabel } from "@lasso/protocol"
+import { Parked, projectLabel } from "@throne/protocol"
 import { groupName } from "./fleet.ts"
 
 export { Parked }

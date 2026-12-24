@@ -71,34 +71,34 @@ describe("an agent's asks", () => {
   })
 })
 
-describe("lasso's Inbox lines in a prompt", () => {
+describe("throne's Inbox lines in a prompt", () => {
   it("reads an option picked, own words, a dismissal and an expiry", () => {
-    expect(inboxLines("[lasso inbox] aask_F1 answered spike Spike the proxy route")).toEqual([
+    expect(inboxLines("[throne inbox] aask_F1 answered spike Spike the proxy route")).toEqual([
       { id: "aask_F1", state: "answered", choice: "spike", text: "Spike the proxy route" },
     ])
-    expect(inboxLines("[lasso inbox] aask_2 answered - /clear then merge it")).toEqual([
+    expect(inboxLines("[throne inbox] aask_2 answered - /clear then merge it")).toEqual([
       { id: "aask_2", state: "answered", choice: undefined, text: "/clear then merge it" },
     ])
-    expect(inboxLines("[lasso inbox] aask_3 dismissed")?.[0]?.state).toBe("dismissed")
-    expect(inboxLines("[lasso inbox] aask_4 expired")?.[0]?.state).toBe("expired")
+    expect(inboxLines("[throne inbox] aask_3 dismissed")?.[0]?.state).toBe("dismissed")
+    expect(inboxLines("[throne inbox] aask_4 expired")?.[0]?.state).toBe("expired")
   })
 
   it("reads several queued into one message", () => {
-    const lines = inboxLines("[lasso inbox] a answered yes Yes\n[lasso inbox] b dismissed\n")
+    const lines = inboxLines("[throne inbox] a answered yes Yes\n[throne inbox] b dismissed\n")
     expect(lines?.map((line) => line.id)).toEqual(["a", "b"])
   })
 
   it("leaves a prompt that is anything more the person's own", () => {
-    expect(inboxLines("[lasso inbox] a answered yes Yes\nand also do X")).toBeUndefined()
-    expect(inboxLines("what does [lasso inbox] mean?")).toBeUndefined()
+    expect(inboxLines("[throne inbox] a answered yes Yes\nand also do X")).toBeUndefined()
+    expect(inboxLines("what does [throne inbox] mean?")).toBeUndefined()
     expect(inboxLines("")).toBeUndefined()
   })
 
   it("says each as the chat shows it", () => {
     const say = (text: string) => inboxLines(text)!.map(inboxSummary)
-    expect(say("[lasso inbox] a answered build Build it")).toEqual(["Answered: Build it"])
-    expect(say("[lasso inbox] a answered - ship it")).toEqual(["Replied: ship it"])
-    expect(say("[lasso inbox] a answered yes")).toEqual(["Answered: yes"])
-    expect(say("[lasso inbox] a expired")).toEqual(["Expired unanswered"])
+    expect(say("[throne inbox] a answered build Build it")).toEqual(["Answered: Build it"])
+    expect(say("[throne inbox] a answered - ship it")).toEqual(["Replied: ship it"])
+    expect(say("[throne inbox] a answered yes")).toEqual(["Answered: yes"])
+    expect(say("[throne inbox] a expired")).toEqual(["Expired unanswered"])
   })
 })

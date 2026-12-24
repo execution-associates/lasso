@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import {
   findModel,
   forgetKeys,
@@ -27,7 +27,7 @@ const good = {
   baseUrl: "https://api.refuseless.com/v1/",
   api: "openai-chat",
   key: "op://Agents/Some Item/credential",
-  headers: { "X-Title": "lasso" },
+  headers: { "X-Title": "throne" },
   models: [
     {
       id: "deepseek-v4.1-flash-fast",
@@ -118,7 +118,7 @@ test("what saveProviders refuses, in plain words", async () => {
   await refuses([{ ...good, headers: { "X Bad": "1" } }], /is not a header/)
   await refuses([{ ...good, headers: { "X-Ok": "a\r\nInjected: 1" } }], /is not a header/)
   for (const header of ["Authorization", "x-api-key", "Cookie", "Host"]) {
-    await refuses([{ ...good, headers: { [header]: "1" } }], /one lasso sets itself/)
+    await refuses([{ ...good, headers: { [header]: "1" } }], /one throne sets itself/)
   }
   await refuses([{ ...good, models: {} }], /models are a list/)
   await refuses([{ ...good, models: [{ id: "" }] }], /model whose id/)

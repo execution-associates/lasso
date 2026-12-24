@@ -41,7 +41,7 @@ test("anything else is not a proxy request", () => {
 const hasOpenssl = Bun.which("openssl") !== null
 
 test.if(hasOpenssl)(
-  "lasso's authority may sign for api.anthropic.com only, and its keys stay private",
+  "throne's authority may sign for api.anthropic.com only, and its keys stay private",
   () => {
     const dir = join(mkdtempSync(join(tmpdir(), "tap-")), "tap")
     try {

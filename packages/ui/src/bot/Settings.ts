@@ -1,4 +1,4 @@
-// A bot's settings, laid out as today's lasso lays them out
+// A bot's settings, laid out as today's throne lays them out
 // (src/web/src/components/BotSettings.tsx): a head with the bot, its state
 // and a close; a strip of tabs in the same order, General, Connections,
 // Jobs, People, Skills, Environment, Alerts, Launch; fields labelled above, two by
@@ -8,7 +8,7 @@
 // so they are not drawn.
 import { Command, Mount, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Bot, BotSpec } from "@lasso/protocol"
+import { Bot, BotSpec } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { JobsFace } from "../chat/JobsFace.ts"
@@ -85,7 +85,7 @@ const Draft = Schema.Struct({
   /** Every other argument for claude, one a line. */
   args: Schema.String,
   ownMcpOnly: Schema.Boolean,
-  pushViaLasso: Schema.Boolean,
+  pushViaThrone: Schema.Boolean,
   autostart: Schema.Boolean,
   /** Every server its launch passes as a channel, its main one included. */
   channels: Schema.Array(Schema.String),
@@ -117,7 +117,7 @@ export const draftOf = (bot: Bot): Draft => {
     permissionMode: mode.value,
     args: mode.rest.join("\n"),
     ownMcpOnly: bot.ownMcpOnly,
-    pushViaLasso: bot.pushViaLasso ?? false,
+    pushViaThrone: bot.pushViaThrone ?? false,
     autostart: bot.autostart,
     channels: [...new Set([...(bot.channel ? [bot.channel] : []), ...(bot.channels ?? [])])],
   }
@@ -139,7 +139,7 @@ export const specWith = (bot: Bot, draft: Draft): BotSpec => ({
       .filter((one) => one !== ""),
   ],
   ownMcpOnly: draft.ownMcpOnly,
-  pushViaLasso: draft.pushViaLasso,
+  pushViaThrone: draft.pushViaThrone,
   autostart: draft.autostart,
   // Its main channel stays while it is launched; the rest are `channels`.
   channel: bot.channel !== null && draft.channels.includes(bot.channel) ? bot.channel : null,
@@ -163,7 +163,7 @@ export const BotSettingsMessage = UiSchema.TaggedEnum({
     value: Schema.String,
   },
   ToggledOwnMcp: {},
-  ToggledPushViaLasso: {},
+  ToggledPushViaThrone: {},
   ToggledAutostart: {},
   ToggledChannel: { server: Schema.String },
   ClickedSave: { restart: Schema.Boolean },
@@ -243,7 +243,7 @@ export const PicturePicker = Mount.makeStream(
               Queue.offerUnsafe(
                 done,
                 answer === undefined
-                  ? "lasso did not answer."
+                  ? "throne did not answer."
                   : answer.ok
                     ? null
                     : await answer.text(),
@@ -277,7 +277,7 @@ const BotSettingsProps = Schema.Struct({
   reach: Schema.NullOr(Schema.String),
   profiles: Schema.Array(Schema.String),
   now: Schema.Number,
-  /** Its link to lasso's chat: whether lasso has a chat, and the bot an inbox in it. */
+  /** Its link to throne's chat: whether throne has a chat, and the bot an inbox in it. */
   chat: Schema.Literals(["unknown", "absent", "present"]),
   connected: Schema.Boolean,
   /** Bumped when its picture changes, so the image is read again. */
@@ -335,8 +335,8 @@ export const BotSettings = Html.component({
       }),
     ToggledOwnMcp: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, ownMcpOnly: !draft.ownMcpOnly }) }),
-    ToggledPushViaLasso: ($) =>
-      $.evolve({ draft: (draft) => ({ ...draft, pushViaLasso: !draft.pushViaLasso }) }),
+    ToggledPushViaThrone: ($) =>
+      $.evolve({ draft: (draft) => ({ ...draft, pushViaThrone: !draft.pushViaThrone }) }),
     ToggledAutostart: ($) =>
       $.evolve({ draft: (draft) => ({ ...draft, autostart: !draft.autostart }) }),
     ToggledChannel: ($, { server }) =>
@@ -491,7 +491,7 @@ export const BotSettings = Html.component({
             Hint(
               h,
               omp
-                ? "Its first omp start brings its Claude Code conversation over; its channel servers push through lasso."
+                ? "Its first omp start brings its Claude Code conversation over; its channel servers push through throne."
                 : "Claude Code, with its channels.",
             ),
           ),
@@ -542,7 +542,7 @@ export const BotSettings = Html.component({
             .on("input", ({ value }) => M.Edited({ field: "args", value })),
           Hint(h, `One a line, given to ${omp ? "omp" : "claude"} as they are.`),
         ),
-        // As today's lasso's General ends: whether it is kept running, after a rule.
+        // As today's throne's General ends: whether it is kept running, after a rule.
         h.div.class("border-t border-line pt-4").children(
           Switch(h, {
             on: draft.autostart,
@@ -569,7 +569,7 @@ export const BotSettings = Html.component({
             h,
             bot.machine === null
               ? `Runs as you here, on ${where}: it can read your files and reach your network.`
-              : `Its folder, its fnox store and its session are on ${where}, reached over ssh; it reaches lasso through that connection's RemoteForward.`,
+              : `Its folder, its fnox store and its session are on ${where}, reached over ssh; it reaches throne through that connection's RemoteForward.`,
           ),
         ),
         section(
@@ -595,17 +595,17 @@ export const BotSettings = Html.component({
             message: M.ToggledOwnMcp(),
           }),
           Switch(h, {
-            on: draft.pushViaLasso,
-            label: "Channels push through lasso",
-            hint: "Its mail, Mattermost and other channel servers hand each event to lasso, which gives it to this bot's own session once, never to a second session in its folder. Servers that cannot push keep working as channels.",
-            message: M.ToggledPushViaLasso(),
+            on: draft.pushViaThrone,
+            label: "Channels push through throne",
+            hint: "Its mail, Mattermost and other channel servers hand each event to throne, which gives it to this bot's own session once, never to a second session in its folder. Servers that cannot push keep working as channels.",
+            message: M.ToggledPushViaThrone(),
           }),
         ),
         section(
           "MCP gateway",
           Hint(
             h,
-            "Lasso serves these servers through its gateway. A tick saves at once. Restart the bot to apply changes.",
+            "Throne serves these servers through its gateway. A tick saves at once. Restart the bot to apply changes.",
           ),
           GrantEditor(h, { key: name, props: { bot: name, principals: [], show: "server" } }),
         ),
@@ -677,7 +677,7 @@ export const BotSettings = Html.component({
               {
                 title: "Gateway skills",
                 description:
-                  "Skills lasso serves from Settings › Connections › MCP gateway › Skills. A tick saves at once. Restart the bot to apply changes.",
+                  "Skills throne serves from Settings › Connections › MCP gateway › Skills. A tick saves at once. Restart the bot to apply changes.",
               },
               GrantEditor(h, {
                 key: `gateway-${name}`,

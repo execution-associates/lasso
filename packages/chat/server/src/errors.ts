@@ -1,4 +1,4 @@
-import type { ErrorBody } from "@lasso/chat-protocol"
+import type { ErrorBody } from "@throne/chat-protocol"
 
 /** A refusal with a status and a stable code. Messages never echo the request. */
 export class ApiError extends Error {

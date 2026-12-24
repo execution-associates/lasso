@@ -3,7 +3,7 @@ import { shareRoute } from "../src/api-shares.ts"
 import { sharedPage } from "../src/api-settings.ts"
 import { DocStore } from "../src/docs.ts"
 import { docScope } from "../src/shares.ts"
-import { shareErrors } from "@lasso/protocol"
+import { shareErrors } from "@throne/protocol"
 import { closeShares, cleanups, email, harness } from "./share-fixture.ts"
 afterEach(closeShares)
 

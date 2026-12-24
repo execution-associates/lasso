@@ -1,4 +1,4 @@
-// Image paths in a prompt, as today's lasso finds them: a pasted or dropped
+// Image paths in a prompt, as today's throne finds them: a pasted or dropped
 // picture is a path in the text, and the form shows each one it names.
 const imagePath = /\/[\w\-/.]+\.(?:png|jpe?g|gif|webp)/gi
 

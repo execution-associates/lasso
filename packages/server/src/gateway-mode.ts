@@ -1,12 +1,12 @@
-// How a Claude Code session on lasso's model gateway runs its permission
+// How a Claude Code session on throne's model gateway runs its permission
 // checks. Auto mode's check runs on Anthropic's server as part of each model
 // request (the `safeguards` request field and the `safeguard_results` of the
 // answer). A model the gateway translates for another provider (Codex, an
 // OpenAI-format API) never reaches that server, so the check cannot come
 // back, and Claude Code says so in a dialog that holds the first checked
-// action until someone presses Enter, which from lasso's phone UI nobody can.
+// action until someone presses Enter, which from throne's phone UI nobody can.
 //
-// Such a session starts in bypass permissions mode, as lasso's bots do, so
+// Such a session starts in bypass permissions mode, as throne's bots do, so
 // no check runs and nothing holds it. Claude Code ends its built-in check
 // for gateway sessions on 2027-02-16 anyway, after which auto mode would ask
 // before, or refuse, every checked action. A dialog that still opens (the
@@ -14,8 +14,8 @@
 //
 // A model on an Anthropic-format provider is passed through untouched,
 // header, field and results, so its session is left as it is.
-import type { Db } from "@lasso/chat-server/pg"
-import type { Provider } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Provider } from "@throne/protocol"
 import { codexName } from "./llm/codex.ts"
 import { listProviders } from "./llm/providers.ts"
 
@@ -39,7 +39,7 @@ export interface GatewayMode {
 const none: GatewayMode = { args: [] }
 
 /**
- * What a session on lasso's gateway starts with so no auto mode dialog holds
+ * What a session on throne's gateway starts with so no auto mode dialog holds
  * it: nothing for a pass-through model, nor where the launch already picks a
  * permission mode (plan mode, which may exit into bypass).
  */
@@ -53,7 +53,7 @@ export function gatewayMode(options: {
 
 /**
  * The mode for a session whose environment is `env`: on one of the gateway's
- * addresses (lasso's own /llm, or `lasso llm`'s, llm-service.ts), or not.
+ * addresses (throne's own /llm, or `throne llm`'s, llm-service.ts), or not.
  */
 export async function gatewayModeFor(
   db: Db,

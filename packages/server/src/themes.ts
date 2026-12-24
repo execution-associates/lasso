@@ -1,6 +1,6 @@
-// The person's own themes, as files: one ThemeFile (@lasso/protocol, the JSON
-// Schema at /api/theme/schema.json) per `*.json` in ~/.config/lasso/themes
-// ($XDG_CONFIG_HOME/lasso/themes; LASSO_THEMES_DIR names another). Lasso's own
+// The person's own themes, as files: one ThemeFile (@throne/protocol, the JSON
+// Schema at /api/theme/schema.json) per `*.json` in ~/.config/throne/themes
+// ($XDG_CONFIG_HOME/throne/themes; THRONE_THEMES_DIR names another). Throne's own
 // two themes ship in the UI; every other theme is a file a person or an agent
 // can write, read again on every listing, so one dropped in shows up without a
 // restart. A file that is not a theme is reported with what is wrong with it,
@@ -28,7 +28,7 @@ import {
   type ThemeFile,
   themeFileOfUi,
   themeFileProblems,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 
 /** The themes that ship in the UI; a file may not take their ids. */
 export const builtInThemeIds = ["execution-associates", "ocai"] as const
@@ -38,7 +38,8 @@ const fileLimit = 256 * 1024
 const filesLimit = 200
 
 export const themesDir = (env: NodeJS.ProcessEnv = process.env): string =>
-  env.LASSO_THEMES_DIR || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "lasso", "themes")
+  env.THRONE_THEMES_DIR ||
+  join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "throne", "themes")
 
 /** How the folder is named to a person: under ~ when it is. */
 export const shownDir = (dir: string): string => {

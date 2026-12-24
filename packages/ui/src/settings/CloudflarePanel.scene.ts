@@ -9,7 +9,7 @@ describe("Settings › Connections › Cloudflare", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CloudflarePanel, {})
       s.resolve(Run, CloudflareMessage.Failed({ error: "Try again." }))
-      s.expect(Locator.text("Open lasso locally to manage accounts.")).toBeAbsent()
+      s.expect(Locator.text("Open throne locally to manage accounts.")).toBeAbsent()
       s.expect(Locator.text("No shared Pages or Docs.")).toBeAbsent()
       const row = {
         page: "owner",

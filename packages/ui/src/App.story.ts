@@ -45,7 +45,7 @@ import {
   LoadRemote,
   InterruptTerminal,
 } from "./commands.ts"
-import { blocked, bot, done, lassos, terminal, working } from "./domain/fleet.fixtures.ts"
+import { blocked, bot, done, thrones, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import { AppMessage } from "./messages.ts"
@@ -379,7 +379,7 @@ describe("the app", () => {
       Effect.gen(function* () {
         const s = yield* story()
         const bash = terminal("t1", {
-          labels: lassos,
+          labels: thrones,
           status: { state: "blocked", kind: "permission", msg: "Bash(rm -rf build)" },
           statusMs: 1,
         })
@@ -401,7 +401,7 @@ describe("the app", () => {
         assert.match(s.model.notice?.text ?? "", /not available yet/)
 
         const trust = terminal("t2", {
-          labels: lassos,
+          labels: thrones,
           status: { state: "blocked", kind: "permission", msg: "trust this folder" },
           statusMs: 1,
         })
@@ -421,7 +421,7 @@ describe("the app", () => {
       }
       const sdk = (status: Fleet["terminals"][number]["status"]) =>
         terminal("t5", {
-          labels: { "lasso.kind": "agent", "lasso.harness": "claude-sdk", "lasso.sdk": "abc" },
+          labels: { "throne.kind": "agent", "throne.harness": "claude-sdk", "throne.sdk": "abc" },
           status,
         })
       s.send(
@@ -463,9 +463,9 @@ describe("the app", () => {
             fleet: fleetOf(
               terminal("t5", {
                 labels: {
-                  "lasso.kind": "agent",
-                  "lasso.harness": "claude-sdk",
-                  "lasso.sdk": "abc123def",
+                  "throne.kind": "agent",
+                  "throne.harness": "claude-sdk",
+                  "throne.sdk": "abc123def",
                 },
               }),
             ),
@@ -563,9 +563,9 @@ describe("the app", () => {
             terminal("t6", {
               program: "omp",
               labels: {
-                "lasso.kind": "agent",
-                "lasso.harness": "omp",
-                "lasso.ompStream": "1",
+                "throne.kind": "agent",
+                "throne.harness": "omp",
+                "throne.ompStream": "1",
               },
             }),
           ),
@@ -658,11 +658,11 @@ describe("the app", () => {
   it.effect("a group's fold is kept on the server like a section's", () =>
     Effect.gen(function* () {
       const s = yield* story()
-      s.send(AppMessage.ToggledRailSection({ section: "group:terminals:lasso · box" }))
-      assert.strictEqual(s.model.folded["group:terminals:lasso · box"], true)
+      s.send(AppMessage.ToggledRailSection({ section: "group:terminals:throne · box" }))
+      assert.strictEqual(s.model.folded["group:terminals:throne · box"], true)
       const save = s.pending.find((run) => run.command.name === SaveUiState.name)!
       assert.deepStrictEqual(save.command.args, {
-        folded: { "group:terminals:lasso · box": true },
+        folded: { "group:terminals:throne · box": true },
       })
       s.resolve(SaveUiState, Component.noop)
     }),
@@ -673,7 +673,7 @@ describe("the app", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* story(agentRoute("t1"))
-        // The first read applied lasso's (none here: an agent's starts with its Files, put away).
+        // The first read applied throne's (none here: an agent's starts with its Files, put away).
         assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files"])
         // Another tab opened its Changes and turned it: a later read changes nothing on this page.
         s.send(
@@ -721,7 +721,7 @@ describe("the app", () => {
             s.resolve(one, Component.noop)
       }
       settle()
-      // Another agent shows a file: its own Files open on it, kept by lasso; this one is left alone.
+      // Another agent shows a file: its own Files open on it, kept by throne; this one is left alone.
       s.send(
         AppMessage.AskedOpenFile({
           seq: 1,
@@ -753,7 +753,7 @@ describe("the app", () => {
       assert.strictEqual(s.model.panes["t1"]?.file?.path, "/work/app/a.ts")
       assert.strictEqual(s.model.panes["t2"]?.file?.path, "/work/app/report.md")
       s.resolve(SavePane, Component.noop)
-      // One lasso cannot place never takes over the page on screen: a notice says so.
+      // One throne cannot place never takes over the page on screen: a notice says so.
       s.send(
         AppMessage.AskedOpenFile({
           seq: 2,
@@ -809,7 +809,7 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("a page loading reads the panes lasso kept", () =>
+  it.effect("a page loading reads the panes throne kept", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(App, { route: nowRoute, now: 0 })
       s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
@@ -971,14 +971,14 @@ describe("the app", () => {
       s.send(
         AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), terminal("t2"), terminal("t3")) }),
       )
-      const target = groupMenuTarget("lasso · box", ["t1", "t2"])
+      const target = groupMenuTarget("throne · box", ["t1", "t2"])
       s.send(AppMessage.OpenedMenu({ target, x: 10, y: 10 }))
       s.send(AppMessage.ChoseMenu({ target, id: "close-all" })).keepPending(Hold)
       assert.deepStrictEqual(
         shownWorld(s.model).terminals.map((one) => one.address),
         ["t3"],
       )
-      assert.strictEqual(s.model.notice?.text, "Closed 2 terminals in lasso · box.")
+      assert.strictEqual(s.model.notice?.text, "Closed 2 terminals in throne · box.")
       assert.strictEqual(s.model.menu, null)
       s.send(AppMessage.ClickedUndo())
       assert.strictEqual(shownWorld(s.model).terminals.length, 3)
@@ -992,7 +992,7 @@ describe("the app", () => {
   describe("an agent's pane", () => {
     // An agent with three child terminals.
     const kid = (address: string, createdMs: number) =>
-      terminal(address, { program: "zsh", createdMs, labels: { "lasso.parent": "t1" } })
+      terminal(address, { program: "zsh", createdMs, labels: { "throne.parent": "t1" } })
     const kids = [kid("t2", 1), kid("t3", 2), kid("t4", 3)]
     const opened = function* () {
       const s = yield* story(agentRoute("t1"))
@@ -1017,7 +1017,7 @@ describe("the app", () => {
       }),
     )
 
-    it.effect("a new terminal from the tab bar's + is a tab, shown once lasso names it", () =>
+    it.effect("a new terminal from the tab bar's + is a tab, shown once throne names it", () =>
       Effect.gen(function* () {
         const s = yield* opened()
         s.send(AppMessage.ClickedNewTerminal({ page: "t1" }))
@@ -1205,7 +1205,7 @@ describe("the app", () => {
   it.effect("holds a close for its Undo, and sends it only when the Undo runs out", () =>
     Effect.gen(function* () {
       const s = yield* story()
-      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5, { labels: lassos })) }))
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(done("t1", 5, { labels: thrones })) }))
       // Close always asks first; nothing goes until it is confirmed.
       s.send(AppMessage.ClickedClose({ id: "t1" }))
       assert.strictEqual(s.model.confirm, "t1")
@@ -1239,7 +1239,7 @@ describe("the app", () => {
       const s = yield* story()
       s.send(
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { labels: lassos }), terminal("t2", { labels: lassos })),
+          fleet: fleetOf(terminal("t1", { labels: thrones }), terminal("t2", { labels: thrones })),
         }),
       )
       const of = (id: string, address: string) =>
@@ -1251,7 +1251,7 @@ describe("the app", () => {
         waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : "")),
         ["a2"],
       )
-      // Still gone while lasso archives it, before chat says the ask is withdrawn.
+      // Still gone while throne archives it, before chat says the ask is withdrawn.
       s.resolve(Hold, AppMessage.ElapsedHold({ id: 1 }))
       assert.strictEqual(waiting(shownWorld(s.model)).length, 1)
       s.resolve(ParkTerminal, AppMessage.ParkedTerminal()).resolve(LoadParked, Component.noop)
@@ -1264,8 +1264,8 @@ describe("the app", () => {
       s.send(
         AppMessage.ChangedFleet({
           fleet: fleetOf(
-            terminal("t1", { labels: lassos }),
-            terminal("t2", { labels: lassos }),
+            terminal("t1", { labels: thrones }),
+            terminal("t2", { labels: thrones }),
             terminal("t3"),
           ),
         }),
@@ -1637,7 +1637,7 @@ describe("the app", () => {
   )
 
   it.effect(
-    "each agent's Chat or Terminal is lasso's: restored on load, kept on a switch, not undone by a poll",
+    "each agent's Chat or Terminal is throne's: restored on load, kept on a switch, not undone by a poll",
     () =>
       Effect.gen(function* () {
         const s = yield* story()
@@ -1655,7 +1655,7 @@ describe("the app", () => {
           SaveAgentView,
         )
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, { id: "t1", view: "terminal" })
-        // A poll that read lasso before the switch reached it leaves the switch alone.
+        // A poll that read throne before the switch reached it leaves the switch alone.
         s.send(
           AppMessage.LoadedUiState({
             folded: {},
@@ -1665,7 +1665,7 @@ describe("the app", () => {
         )
         assert.strictEqual(viewOf(s.model, t1()), "terminal")
         s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "t1", ok: true }))
-        // Kept: lasso's word holds again, for this tab and every other.
+        // Kept: throne's word holds again, for this tab and every other.
         s.send(
           AppMessage.LoadedUiState({
             folded: {},
@@ -1678,7 +1678,7 @@ describe("the app", () => {
   )
 
   it.effect(
-    "a bot's Chat or Terminal is kept by lasso: a bare link opens the last pick, ⌘⇧J switches it",
+    "a bot's Chat or Terminal is kept by throne: a bare link opens the last pick, ⌘⇧J switches it",
     () =>
       Effect.gen(function* () {
         const s = yield* story()
@@ -1718,7 +1718,7 @@ describe("the app", () => {
   )
 
   it.effect(
-    "a bot opened with no tab before lasso's kept views arrive moves to its kept view when they do",
+    "a bot opened with no tab before throne's kept views arrive moves to its kept view when they do",
     () =>
       Effect.gen(function* () {
         const s = yield* story(botRoute("jessica"), {}, { "bot:jessica": "terminal" })
@@ -1784,7 +1784,7 @@ describe("the app", () => {
       const s = yield* story()
       const omp = done("t5", 5, {
         program: "omp",
-        labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+        labels: { "throne.kind": "agent", "throne.harness": "omp" },
       })
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(omp) }))
       const shown = s.model.world.terminals[0]!
@@ -1850,7 +1850,7 @@ describe("the app", () => {
       s.resolve(StartAgent, AppMessage.FailedStart({ reason: "the prompt is empty" }))
       assert.strictEqual(s.model.creator.problem, "the prompt is empty")
       assert.strictEqual(s.model.creator.open, true)
-      // A refused Create saves nothing; one that starts saves its picks as lasso's defaults.
+      // A refused Create saves nothing; one that starts saves its picks as throne's defaults.
       assert.isUndefined(s.pending.find((one) => one.command.name === SaveAgentDefaults.name))
       s.send(created)
       s.resolve(StartAgent, AppMessage.Started({ address: "t9", title: "Fix login", open: false }))
@@ -1873,7 +1873,7 @@ describe("the app", () => {
         },
       )
       s.resolve(SaveAgentDefaults, Component.noop)
-      // Its prompt went with it: lasso's draft of it is cleared.
+      // Its prompt went with it: throne's draft of it is cleared.
       assert.deepStrictEqual(
         s.pending.find((one) => one.command.name === SaveDraft.name)?.command.args,
         { draft: "" },
@@ -1956,7 +1956,7 @@ describe("the app", () => {
   )
 
   it.effect(
-    "the sidebar's folds and order are lasso's: read, written a field at a time, seeded once from this browser",
+    "the sidebar's folds and order are throne's: read, written a field at a time, seeded once from this browser",
     () =>
       Effect.gen(function* () {
         const s = yield* story()

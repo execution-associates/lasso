@@ -1,23 +1,25 @@
-# The dev sandbox for lasso. Only this directory is
+# The dev sandbox for throne. Only this directory is
 # mounted: installs, builds and tests run in here, never on the host.
 #
 # Each checkout has a sandbox of its own, named by infra/src/checkout.ts.
 # The mise tasks and the scripts set its name; a bare isb command is
 # `scripts/isb.ts …`.
-name: lasso
+name: throne
 
 services:
   dev:
-    container_name: "${LASSO_SANDBOX:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
+    container_name: "${THRONE_SANDBOX:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
     image: dev-base
     cpus: 8
     mem_limit: 8g
     idmap: auto
     labels:
-      owner: lasso
-      lasso.checkout: "${LASSO_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
+      owner: throne
+      # titan's prune finds a gone checkout's sandbox by the former-name label.
+      lasso.checkout: "${THRONE_CHECKOUT}" # former-name
+      throne.checkout: "${THRONE_CHECKOUT:?not set. Use the mise tasks, or scripts/isb.ts in place of isb}"
     volumes:
-      - ".:/home/dev/lasso"
+      - ".:/home/dev/throne"
       # One sccache store for every checkout's sandbox, so a new checkout's
       # first desktop build reuses the crates another one compiled instead of
       # compiling ~5G of target/ from nothing. Written tmp-then-rename, so
@@ -25,7 +27,7 @@ services:
       # owner=dev: a fresh volume's root is container-root owned.
       - "sccache:/home/dev/.cache/sccache:device=sccache,owner=dev"
     user: dev
-    working_dir: /home/dev/lasso
+    working_dir: /home/dev/throne
     exec:
       env:
         HOME: /home/dev

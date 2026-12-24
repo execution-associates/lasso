@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { Limits } from "@lasso/chat-protocol"
+import { Limits } from "@throne/chat-protocol"
 import { type Harness, harness, world } from "./helpers.ts"
 
 let h: Harness

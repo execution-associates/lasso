@@ -1,6 +1,6 @@
 import { Command, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
-import { GatewayInput, GatewayView } from "@lasso/protocol"
+import { GatewayInput, GatewayView } from "@throne/protocol"
 import { Effect, Schema as S, Stream } from "effect"
 import { agoLong, ago } from "../domain/time.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"

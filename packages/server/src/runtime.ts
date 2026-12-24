@@ -1,9 +1,9 @@
-// Lasso's production startup resources, each acquired as a scoped Effect Layer
+// Throne's production startup resources, each acquired as a scoped Effect Layer
 // and released in reverse acquisition order. main.ts composes these layers with
 // the rest of the server's wiring; tests and the e2e harness can build the same
 // resources against their own process environment.
 import { Context, Effect, Layer, ManagedRuntime } from "effect"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { mkdirSync, realpathSync } from "node:fs"
 import { accessFromEnv, type AccessIdentity, type AccessVerifier } from "./access.ts"
 import {
@@ -24,15 +24,15 @@ import { Lease } from "./lease.ts"
 import { type Started, startSettings } from "./server-settings.ts"
 import { openStore, stateDir } from "./store.ts"
 
-export class Database extends Context.Service<Database, Db>()("lasso/Database") {}
+export class Database extends Context.Service<Database, Db>()("throne/Database") {}
 export class ServerSettings extends Context.Service<
   ServerSettings,
   {
     readonly started: Started
     readonly runsLoops: boolean
   }
->()("lasso/Settings") {}
-export class RunnerLease extends Context.Service<RunnerLease, Lease>()("lasso/RunnerLease") {}
+>()("throne/Settings") {}
+export class RunnerLease extends Context.Service<RunnerLease, Lease>()("throne/RunnerLease") {}
 
 const asError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)))
 
@@ -51,9 +51,9 @@ const databaseLive = Layer.effect(
     Effect.tryPromise({
       try: () =>
         openStore({
-          owner: process.env.LASSO_RUNNER !== "0",
+          owner: process.env.THRONE_RUNNER !== "0",
           lost: (why) => {
-            console.error(`lasso: lost the database's owner lock (${why}); exiting to start again`)
+            console.error(`throne: lost the database's owner lock (${why}); exiting to start again`)
             process.exit(1)
           },
         }),
@@ -67,7 +67,7 @@ const settingsLive = Layer.effect(
   ServerSettings,
   Effect.gen(function* () {
     const store = yield* Database
-    const runsLoops = process.env.LASSO_RUNNER !== "0"
+    const runsLoops = process.env.THRONE_RUNNER !== "0"
     const started = yield* Effect.tryPromise({
       try: () => startSettings(store, process.env, runsLoops),
       catch: asError,
@@ -114,7 +114,7 @@ export function buildLayer<ROut, E>(
   return runtime.runPromise(Layer.buildWithMemoMap(layer, runtime.memoMap, runtime.scope))
 }
 
-export class FrontDoor extends Context.Service<FrontDoor, Access>()("lasso/FrontDoor") {}
+export class FrontDoor extends Context.Service<FrontDoor, Access>()("throne/FrontDoor") {}
 
 export interface FrontDoorOptions {
   readonly bots: () => ReadonlyArray<string>
@@ -129,16 +129,16 @@ export function frontDoorLive(options: FrontDoorOptions): Layer.Layer<FrontDoor,
       const env = options.env ?? process.env
       const settings: CloudflareSettings = {
         get token() {
-          return env.LASSO_CLOUDFLARE_API_TOKEN || undefined
+          return env.THRONE_CLOUDFLARE_API_TOKEN || undefined
         },
         get account() {
-          return env.LASSO_CLOUDFLARE_ACCOUNT_ID || undefined
+          return env.THRONE_CLOUDFLARE_ACCOUNT_ID || undefined
         },
         get hostname() {
           return publicHostname(env)
         },
         get envAdmins() {
-          return (env.LASSO_ACCESS_EMAILS ?? "")
+          return (env.THRONE_ACCESS_EMAILS ?? "")
             .split(",")
             .map((one) => one.trim())
             .filter((one) => one !== "")
@@ -152,14 +152,14 @@ export function frontDoorLive(options: FrontDoorOptions): Layer.Layer<FrontDoor,
   )
 }
 
-export class ModelGateway extends Context.Service<ModelGateway, Gateway>()("lasso/Gateway") {}
+export class ModelGateway extends Context.Service<ModelGateway, Gateway>()("throne/Gateway") {}
 
 export interface GatewayOptions {
   readonly port: number
   readonly listeners: () => HttpListenersResource | undefined
   readonly env?: Record<string, string | undefined>
   readonly home?: string
-  /** What stdio upstreams need from the rest of lasso (gateway/stdio.ts). */
+  /** What stdio upstreams need from the rest of throne (gateway/stdio.ts). */
   readonly stdio?: StdioOptions
 }
 
@@ -178,7 +178,7 @@ export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, 
             home: options.home ?? realpathSync(stateDir()),
             origins: () => {
               const hostname = publicHostname(env)
-              const extra = env.LASSO_LISTEN_BOTS
+              const extra = env.THRONE_LISTEN_BOTS
               // The registry opens before the listeners. Once bound, port zero
               // must resolve to the actual callback and self-origin addresses.
               const bound = options.listeners()
@@ -189,7 +189,7 @@ export function gatewayLive(options: GatewayOptions): Layer.Layer<ModelGateway, 
               ]
               return [
                 ...(hostname ? [`https://${hostname}`] : []),
-                ...(env.LASSO_HOSTNAMES ?? "")
+                ...(env.THRONE_HOSTNAMES ?? "")
                   .split(",")
                   .map((h) => h.trim())
                   .filter(Boolean)
@@ -227,7 +227,7 @@ export interface AccessResource {
 
 /** Cloudflare Access verification and the dynamic Access listener. */
 export class ServerAccess extends Context.Service<ServerAccess, AccessResource>()(
-  "lasso/ServerAccess",
+  "throne/ServerAccess",
 ) {}
 
 export interface AccessOptions {
@@ -275,7 +275,7 @@ export interface HttpListenersResource {
 
 /** The local and bot HTTP listeners, stopped before the database closes. */
 export class HttpListeners extends Context.Service<HttpListeners, HttpListenersResource>()(
-  "lasso/HttpListeners",
+  "throne/HttpListeners",
 ) {}
 
 export interface HttpListenersOptions {
@@ -298,7 +298,7 @@ export function httpListenersLive(options: HttpListenersOptions): Layer.Layer<Ht
         stop,
       )
       let bots: BoundServer | undefined
-      const botsAddress = env.LASSO_LISTEN_BOTS
+      const botsAddress = env.THRONE_LISTEN_BOTS
       if (botsAddress) {
         const at = loopback(botsAddress)
         bots = yield* Effect.acquireRelease(
@@ -329,7 +329,7 @@ export interface DurableResource {
 }
 
 /** DBOS durable work; closed before the database its steps write to. */
-export class Durable extends Context.Service<Durable, DurableResource>()("lasso/Durable") {}
+export class Durable extends Context.Service<Durable, DurableResource>()("throne/Durable") {}
 
 export function durableLive(options: DurableOptions): Layer.Layer<Durable> {
   const log = options.log ?? ((line: string) => console.log(line))

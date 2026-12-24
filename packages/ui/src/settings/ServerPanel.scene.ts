@@ -14,7 +14,7 @@ import {
 const loaded = {
   settings: [
     {
-      name: "LASSO_ACCESS_EMAILS",
+      name: "THRONE_ACCESS_EMAILS",
       section: "access" as const,
       label: "Admins",
       hint: "Who reaches everything.",
@@ -25,10 +25,10 @@ const loaded = {
       set: true,
     },
     {
-      name: "LASSO_PUBLIC_HOSTNAME",
+      name: "THRONE_PUBLIC_HOSTNAME",
       section: "access" as const,
       label: "Public host name",
-      hint: "The name lasso is reached at.",
+      hint: "The name throne is reached at.",
       kind: "text" as const,
       localOnly: true,
       live: true,
@@ -36,7 +36,7 @@ const loaded = {
       set: false,
     },
     {
-      name: "LASSO_CLOUDFLARE_API_TOKEN",
+      name: "THRONE_CLOUDFLARE_API_TOKEN",
       section: "access" as const,
       label: "Cloudflare API token",
       hint: "An account token.",
@@ -46,7 +46,7 @@ const loaded = {
       set: true,
     },
     {
-      name: "LASSO_ASK_PUSH",
+      name: "THRONE_ASK_PUSH",
       section: "notifications" as const,
       label: "Type answers into terminals",
       hint: "Off: agents pull them.",
@@ -57,7 +57,7 @@ const loaded = {
       set: false,
     },
     {
-      name: "LASSO_PAGE_PUSH",
+      name: "THRONE_PAGE_PUSH",
       section: "notifications" as const,
       label: "Type page events into terminals",
       hint: "When off, agents read page events with page_events.",
@@ -68,7 +68,7 @@ const loaded = {
       set: false,
     },
     {
-      name: "LASSO_PAGE_QUIET_SECONDS",
+      name: "THRONE_PAGE_QUIET_SECONDS",
       section: "notifications" as const,
       label: "Page event quiet time (seconds)",
       hint: "Defaults to 20 seconds.",
@@ -80,9 +80,9 @@ const loaded = {
     },
   ],
   process: [
-    { name: "LASSO_PORT", value: "8290" },
-    { name: "LASSO_LISTEN_ACCESS", value: "127.0.0.1:8096" },
-    { name: "LASSO_LISTEN_BOTS", value: "" },
+    { name: "THRONE_PORT", value: "8290" },
+    { name: "THRONE_LISTEN_ACCESS", value: "127.0.0.1:8096" },
+    { name: "THRONE_LISTEN_BOTS", value: "" },
   ],
 }
 
@@ -101,7 +101,7 @@ describe("Settings › Server", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         part: "cloudflare",
         access: true,
-        settings: { LASSO_CLOUDFLARE_API_TOKEN: "op://vault/cloudflare/token" },
+        settings: { THRONE_CLOUDFLARE_API_TOKEN: "op://vault/cloudflare/token" },
       })
       // Through Access the save is refused, and the panel says why.
       s.resolve(
@@ -121,7 +121,7 @@ describe("Settings › Server", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ServerPanel, { parts: ["typing", "process"] })
         s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
-        s.expect(Locator.text("Off: agents pull them. Applies when lasso restarts.")).toExist()
+        s.expect(Locator.text("Off: agents pull them. Applies when throne restarts.")).toExist()
         // Typed and not saved yet: a switch beside it leaves it alone.
         const quiet = HtmlLocator.role("textbox", { name: "Page event quiet time (seconds)" })
         s.type(quiet, "30")
@@ -130,7 +130,7 @@ describe("Settings › Server", () => {
         assert.deepStrictEqual(s.pending[0]?.command.args, {
           part: "typing",
           access: false,
-          settings: { LASSO_ASK_PUSH: "0" },
+          settings: { THRONE_ASK_PUSH: "0" },
         })
         // Refused, it goes back; taken, it stays.
         s.resolve(
@@ -146,10 +146,10 @@ describe("Settings › Server", () => {
             loaded: {
               ...loaded,
               settings: loaded.settings.map((one) =>
-                one.name === "LASSO_ASK_PUSH" ? { ...one, value: "0", set: true } : one,
+                one.name === "THRONE_ASK_PUSH" ? { ...one, value: "0", set: true } : one,
               ),
             },
-            saved: ["LASSO_ASK_PUSH"],
+            saved: ["THRONE_ASK_PUSH"],
           }),
         ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
         s.expect(answers).toBeChecked(false)
@@ -158,11 +158,11 @@ describe("Settings › Server", () => {
         assert.deepStrictEqual(s.pending[0]?.command.args, {
           part: "typing",
           access: false,
-          settings: { LASSO_PAGE_QUIET_SECONDS: "30" },
+          settings: { THRONE_PAGE_QUIET_SECONDS: "30" },
         })
         s.resolve(
           SaveServerSettings,
-          ServerPanelMessage.SucceededSave({ loaded, saved: ["LASSO_PAGE_QUIET_SECONDS"] }),
+          ServerPanelMessage.SucceededSave({ loaded, saved: ["THRONE_PAGE_QUIET_SECONDS"] }),
         ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
         s.expect(Locator.text("127.0.0.1:8096")).toExist()
         s.expect(Locator.text("not set")).toExist()
@@ -211,14 +211,14 @@ describe("Settings › Server", () => {
               problem: "Port 8096 is in use by another program.",
             },
           },
-          saved: ["LASSO_ACCESS_EMAILS"],
+          saved: ["THRONE_ACCESS_EMAILS"],
         }),
       ).emitted(SettingsSectionEvents.Noticed({ text: "Saved the settings." }))
       s.expect(remote).toHaveText(/Port 8096 is in use by another program\./)
     }),
   )
 
-  it.effect("through Cloudflare, who reaches lasso is locked and says so; the rest is not", () =>
+  it.effect("through Cloudflare, who reaches throne is locked and says so; the rest is not", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ServerPanel, { parts: ["admins", "typing"] })
       s.resolve(
@@ -234,46 +234,48 @@ describe("Settings › Server", () => {
     }),
   )
 
-  it.effect("Set up with Cloudflare connects lasso's own application, once changes are saved", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ServerPanel, { parts: ["remote", "admins"] })
-      s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
-      const connect = HtmlLocator.role("button", { name: "Set up with Cloudflare" })
-      // Unsaved changes first: it works from what is saved.
-      s.type(HtmlLocator.role("textbox", { name: "Admins" }), "you@example.com")
-      s.expect(connect).toHaveAttribute("disabled", "")
-      s.type(HtmlLocator.role("textbox", { name: "Admins" }), "me@example.com")
-      s.click(connect).expectExact(ConnectAccess)
-      s.resolve(
-        ConnectAccess,
-        ServerPanelMessage.FailedSave({
-          reason: "lasso has no public hostname: set the Public host name first",
-          part: "remote",
-        }),
-      )
-      s.expect(
-        Locator.text("lasso has no public hostname: set the Public host name first"),
-      ).toExist()
-      s.click(connect).expectExact(ConnectAccess)
-      s.resolve(
-        ConnectAccess,
-        ServerPanelMessage.SucceededConnect({
-          loaded: {
-            ...loaded,
-            accessListener: {
-              address: "127.0.0.1:8096",
-              listening: true,
-              from: "settings",
-              problem: null,
+  it.effect(
+    "Set up with Cloudflare connects throne's own application, once changes are saved",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ServerPanel, { parts: ["remote", "admins"] })
+        s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
+        const connect = HtmlLocator.role("button", { name: "Set up with Cloudflare" })
+        // Unsaved changes first: it works from what is saved.
+        s.type(HtmlLocator.role("textbox", { name: "Admins" }), "you@example.com")
+        s.expect(connect).toHaveAttribute("disabled", "")
+        s.type(HtmlLocator.role("textbox", { name: "Admins" }), "me@example.com")
+        s.click(connect).expectExact(ConnectAccess)
+        s.resolve(
+          ConnectAccess,
+          ServerPanelMessage.FailedSave({
+            reason: "throne has no public hostname: set the Public host name first",
+            part: "remote",
+          }),
+        )
+        s.expect(
+          Locator.text("throne has no public hostname: set the Public host name first"),
+        ).toExist()
+        s.click(connect).expectExact(ConnectAccess)
+        s.resolve(
+          ConnectAccess,
+          ServerPanelMessage.SucceededConnect({
+            loaded: {
+              ...loaded,
+              accessListener: {
+                address: "127.0.0.1:8096",
+                listening: true,
+                from: "settings",
+                problem: null,
+              },
             },
-          },
-        }),
-      ).emitted(SettingsSectionEvents.Noticed({ text: "Connected lasso's Access application." }))
-      s.expect(
-        Locator.text(
-          "Listening for Cloudflare Access on 127.0.0.1:8096: point your tunnel's public hostname at http://127.0.0.1:8096.",
-        ),
-      ).toExist()
-    }),
+          }),
+        ).emitted(SettingsSectionEvents.Noticed({ text: "Connected throne's Access application." }))
+        s.expect(
+          Locator.text(
+            "Listening for Cloudflare Access on 127.0.0.1:8096: point your tunnel's public hostname at http://127.0.0.1:8096.",
+          ),
+        ).toExist()
+      }),
   )
 })

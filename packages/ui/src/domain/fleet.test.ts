@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { blocked, bot, done, lassos, terminal, working as busy } from "./fleet.fixtures.ts"
+import { blocked, bot, done, thrones, terminal, working as busy } from "./fleet.fixtures.ts"
 import {
   agentById,
   besideTitleOf,
@@ -27,7 +27,7 @@ import {
   questionOf,
   questionsOf,
   quiet,
-  startedByLasso,
+  startedByThrone,
   starterOf,
   statusLine,
   terminalOfBot,
@@ -39,7 +39,7 @@ import {
   whereOf,
 } from "./fleet.ts"
 import { ask, at } from "./chat.fixtures.ts"
-import { becameAgent, botParentKey, botParentOf } from "@lasso/protocol"
+import { becameAgent, botParentKey, botParentOf } from "@throne/protocol"
 
 const world = (...terminals: Parameters<typeof agents>[0]["terminals"]) => ({ terminals, asks: [] })
 const addresses = (list: ReadonlyArray<{ readonly address: string }>) =>
@@ -75,7 +75,7 @@ describe("what needs the person", () => {
   })
 
   it("lists quiet agents above quiet terminals", () => {
-    const shell = { labels: { "lasso.kind": "terminal" } }
+    const shell = { labels: { "throne.kind": "terminal" } }
     const fleet = world(
       terminal("t1", shell),
       terminal("t2"),
@@ -208,7 +208,7 @@ describe("an agent's dialog", () => {
 
 describe("names and groups", () => {
   it("groups by the project label, else the folder, ~ for a home", () => {
-    expect(projectOf(terminal("t1", { labels: { "lasso.project": "lasso" } }))).toBe("lasso")
+    expect(projectOf(terminal("t1", { labels: { "throne.project": "throne" } }))).toBe("throne")
     expect(projectOf(terminal("t1", { cwd: "/home/you/projects/chat" }))).toBe("chat")
     expect(folderName("/home/you")).toBe("~")
     expect(folderName("/home/you/x")).toBe("x")
@@ -236,40 +236,40 @@ describe("names and groups", () => {
     expect(titleOf(terminal("t1", { title: "", name: "shell-1" }))).toBe("shell-1")
   })
 
-  it("promotes a lasso shell that runs claude to an agent", () => {
-    const shell = { "lasso.kind": "terminal" }
+  it("promotes a throne shell that runs claude to an agent", () => {
+    const shell = { "throne.kind": "terminal" }
     expect(becameAgent(terminal("t1", { program: "claude", labels: shell }))).toBe(true)
     expect(becameAgent(terminal("t1", { program: "omp", labels: shell }))).toBe(true)
     expect(becameAgent(terminal("t1", { program: "bash", labels: shell }))).toBe(false)
     expect(becameAgent(terminal("t1", { program: "claude", labels: shell, live: false }))).toBe(
       false,
     )
-    // Already an agent, a bot, or a terminal lasso did not start: nothing to relabel.
+    // Already an agent, a bot, or a terminal throne did not start: nothing to relabel.
     expect(
-      becameAgent(terminal("t1", { program: "claude", labels: { "lasso.kind": "agent" } })),
+      becameAgent(terminal("t1", { program: "claude", labels: { "throne.kind": "agent" } })),
     ).toBe(false)
     expect(
-      becameAgent(terminal("t1", { program: "claude", labels: { "lasso.kind": "bot" } })),
+      becameAgent(terminal("t1", { program: "claude", labels: { "throne.kind": "bot" } })),
     ).toBe(false)
     expect(becameAgent(terminal("t1", { program: "claude" }))).toBe(false)
   })
 
   it("tells a plain terminal from an agent", () => {
-    expect(isTerminal(terminal("t1", { labels: { "lasso.kind": "terminal" } }))).toBe(true)
+    expect(isTerminal(terminal("t1", { labels: { "throne.kind": "terminal" } }))).toBe(true)
     expect(isTerminal(terminal("t1", { program: "bash" }))).toBe(true)
-    // Oh My Pi is an agent too, started by lasso or by hand.
+    // Oh My Pi is an agent too, started by throne or by hand.
     expect(isTerminal(terminal("t1", { program: "omp" }))).toBe(false)
     expect(isTerminal(terminal("t1"))).toBe(false)
     // claude exited and its shell took the foreground: a terminal, until `claude -c`.
-    expect(isTerminal(terminal("t1", { program: "bash", labels: { "lasso.kind": "agent" } }))).toBe(
-      true,
-    )
     expect(
-      isTerminal(terminal("t1", { program: "claude", labels: { "lasso.kind": "agent" } })),
+      isTerminal(terminal("t1", { program: "bash", labels: { "throne.kind": "agent" } })),
+    ).toBe(true)
+    expect(
+      isTerminal(terminal("t1", { program: "claude", labels: { "throne.kind": "agent" } })),
     ).toBe(false)
     // An API-credits agent's runner is an agent; its shell after it is not.
-    const sdk = { "lasso.kind": "agent", "lasso.harness": "claude-sdk" }
-    expect(isTerminal(terminal("t1", { program: "lasso", labels: sdk }))).toBe(false)
+    const sdk = { "throne.kind": "agent", "throne.harness": "claude-sdk" }
+    expect(isTerminal(terminal("t1", { program: "throne", labels: sdk }))).toBe(false)
     expect(isTerminal(terminal("t1", { program: "bash", labels: sdk }))).toBe(true)
   })
 
@@ -292,23 +292,23 @@ describe("pins", () => {
 
 describe("child terminals", () => {
   it("nest by herdr-core's own parent too: an agent's hc run --bg child, started by the agent", () => {
-    const parent = terminal("t1", { labels: lassos })
+    const parent = terminal("t1", { labels: thrones })
     const kid = terminal("t2", { program: "bash", parent: "t1" })
     const fleet = world(parent, kid)
     expect(addresses(agents(fleet))).toEqual(["t1"])
     expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t2"])
     expect(starterOf(kid)).toBe("agent")
-    expect(starterOf(terminal("t3", { labels: { "lasso.parent": "t1", "lasso.by": "you" } }))).toBe(
-      "you",
-    )
+    expect(
+      starterOf(terminal("t3", { labels: { "throne.parent": "t1", "throne.by": "you" } })),
+    ).toBe("you")
   })
 
   it("nest under their parent and leave the top level", () => {
-    const parent = terminal("t1", { labels: lassos })
-    const kid = terminal("t2", { program: "bash", labels: { "lasso.parent": "t1" }, createdMs: 2 })
+    const parent = terminal("t1", { labels: thrones })
+    const kid = terminal("t2", { program: "bash", labels: { "throne.parent": "t1" }, createdMs: 2 })
     const older = terminal("t3", {
       program: "bash",
-      labels: { "lasso.parent": "t1" },
+      labels: { "throne.parent": "t1" },
       createdMs: 1,
     })
     const fleet = world(parent, kid, older)
@@ -317,14 +317,14 @@ describe("child terminals", () => {
   })
 
   it("an agent working for another nests under it in the sidebar but keeps a page of its own", () => {
-    const parent = terminal("t1", { labels: lassos })
+    const parent = terminal("t1", { labels: thrones })
     const split = terminal("t2", {
       program: "bash",
-      labels: { "lasso.parent": "t1" },
+      labels: { "throne.parent": "t1" },
       createdMs: 1,
     })
     const helper = terminal("t3", {
-      labels: { "lasso.kind": "agent", "lasso.parent": "t1" },
+      labels: { "throne.kind": "agent", "throne.parent": "t1" },
       createdMs: 2,
     })
     const fleet = world(parent, split, helper)
@@ -341,9 +341,13 @@ describe("child terminals", () => {
   })
 
   it("an agent working for a bot (its fork) nests under the bot by name; a bot and its fork are forkable", () => {
-    const bot = terminal("t1", { labels: { "lasso.kind": "bot", "lasso.bot": "stub" } })
+    const bot = terminal("t1", { labels: { "throne.kind": "bot", "throne.bot": "stub" } })
     const fork = terminal("t4", {
-      labels: { "lasso.kind": "agent", "lasso.parent": botParentKey("stub"), "lasso.forkOf": "s" },
+      labels: {
+        "throne.kind": "agent",
+        "throne.parent": botParentKey("stub"),
+        "throne.forkOf": "s",
+      },
     })
     const fleet = world(bot, fork)
     expect(botParentOf(fork)).toBe("stub")
@@ -355,11 +359,11 @@ describe("child terminals", () => {
     expect(forkable(bot)).toBe(true)
     expect(forkable({ ...bot, live: false })).toBe(false)
     expect(
-      forkable(terminal("t5", { program: "bash", labels: { "lasso.kind": "terminal" } })),
+      forkable(terminal("t5", { program: "bash", labels: { "throne.kind": "terminal" } })),
     ).toBe(false)
     expect(
       forkable(
-        terminal("t6", { labels: { "lasso.kind": "agent", "lasso.harness": "claude-sdk" } }),
+        terminal("t6", { labels: { "throne.kind": "agent", "throne.harness": "claude-sdk" } }),
       ),
     ).toBe(false)
   })
@@ -367,7 +371,7 @@ describe("child terminals", () => {
 
 describe("an agent whose turn ended with a shell left running", () => {
   const serving = terminal("t1", {
-    labels: lassos,
+    labels: thrones,
     status: { state: "working", kind: null, msg: "1 shell still running" },
     statusMs: 1,
   })
@@ -389,12 +393,12 @@ describe("an agent whose turn ended with a shell left running", () => {
 })
 
 describe("parking and closing", () => {
-  it("parks only lasso's own agents between turns", () => {
-    expect(parkable(terminal("t1", { labels: lassos }))).toBe(true)
+  it("parks only throne's own agents between turns", () => {
+    expect(parkable(terminal("t1", { labels: thrones }))).toBe(true)
     expect(parkable(busy("t1"))).toBe(false)
     expect(parkable(terminal("t1"))).toBe(false)
-    expect(startedByLasso(terminal("t1", { labels: lassos }))).toBe(true)
-    expect(startedByLasso(terminal("t1"))).toBe(false)
+    expect(startedByThrone(terminal("t1", { labels: thrones }))).toBe(true)
+    expect(startedByThrone(terminal("t1"))).toBe(false)
   })
 })
 
@@ -422,7 +426,7 @@ describe("bots in the fleet", () => {
     expect(terminalOfBot(fleet.terminals, "stub")?.address).toBe("t9")
   })
 
-  it("says where a bot runs and how lasso reaches that machine", () => {
+  it("says where a bot runs and how throne reaches that machine", () => {
     expect(whereOf({ ...spec, machine: "eba-box" }, "devbox")).toBe("eba-box")
     expect(whereOf(spec, "devbox")).toBe("devbox")
     const machines = [
@@ -478,10 +482,10 @@ describe("groups by machine", () => {
     const groups = byProject(
       [
         terminal("sandbox/t1", { cwd: "/home/dev" }),
-        terminal("sandbox/t2", { cwd: "/w/lasso", labels: { "lasso.project": "lasso" } }),
-        terminal("box/t3", { cwd: "/w/api", labels: { "lasso.project": "api" } }),
+        terminal("sandbox/t2", { cwd: "/w/throne", labels: { "throne.project": "throne" } }),
+        terminal("box/t3", { cwd: "/w/api", labels: { "throne.project": "api" } }),
         terminal("t4", { cwd: "/home/you" }),
-        terminal("t5", { cwd: "/w/app", labels: { "lasso.project": "app" } }),
+        terminal("t5", { cwd: "/w/app", labels: { "throne.project": "app" } }),
       ],
       "devbox",
     ).map((group) => group.name)
@@ -489,7 +493,7 @@ describe("groups by machine", () => {
       "app · devbox",
       "~ · devbox",
       "api · box",
-      "lasso · sandbox",
+      "throne · sandbox",
       "~ · sandbox",
     ])
   })
@@ -499,7 +503,7 @@ describe("rowTitleOf", () => {
   const named = terminal("t1", {
     title: "yup.bet",
     cwd: "/work/yup.bet",
-    labels: { "lasso.project": "yup.bet" },
+    labels: { "throne.project": "yup.bet" },
   })
 
   it("keeps an agent's name when it is its project's, with the harness beside it", () => {

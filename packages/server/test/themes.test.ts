@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { exampleTheme } from "@lasso/protocol"
+import { exampleTheme } from "@throne/protocol"
 import { serveAction } from "../src/actions.ts"
 import { settingsActions } from "../src/api-settings.ts"
 import { Access } from "../src/cloudflare.ts"
@@ -24,7 +24,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 const temp = () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-themes-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-themes-"))
   dirs.push(dir)
   return dir
 }
@@ -40,7 +40,7 @@ const asUi = (theme: Record<string, unknown>) => ({
     label: '"Space Mono", "JetBrains Mono", ui-monospace, monospace',
     display: '"Space Grotesk", system-ui, sans-serif',
   },
-  // The UI holds a theme's grain as the file says, lasso's subtle where it says none.
+  // The UI holds a theme's grain as the file says, throne's subtle where it says none.
   texture: theme.texture ?? "subtle",
   backdrop: "none",
   dim: 0.7,
@@ -48,9 +48,9 @@ const asUi = (theme: Record<string, unknown>) => ({
   builtIn: false,
 })
 
-test("the folder is $XDG_CONFIG_HOME/lasso/themes, LASSO_THEMES_DIR overriding", () => {
-  expect(themesDir({ XDG_CONFIG_HOME: "/c" })).toBe("/c/lasso/themes")
-  expect(themesDir({ LASSO_THEMES_DIR: "/t", XDG_CONFIG_HOME: "/c" })).toBe("/t")
+test("the folder is $XDG_CONFIG_HOME/throne/themes, THRONE_THEMES_DIR overriding", () => {
+  expect(themesDir({ XDG_CONFIG_HOME: "/c" })).toBe("/c/throne/themes")
+  expect(themesDir({ THRONE_THEMES_DIR: "/t", XDG_CONFIG_HOME: "/c" })).toBe("/t")
 })
 
 test("lists each theme file, and names what is wrong with every file that is not one", () => {
@@ -157,7 +157,7 @@ test("the appearance: themes move from the database to files once, then are serv
     themes: new ThemeStore(dir),
   })
   const http = async (method: string, path: string, body?: unknown) => {
-    const url = new URL(`http://lasso.test/api/${path}`)
+    const url = new URL(`http://throne.test/api/${path}`)
     const answer = await serveAction(
       new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
       url,
@@ -189,7 +189,7 @@ test("the appearance: themes move from the database to files once, then are serv
 })
 
 test("a file written into the folder reaches every watcher as the whole listing, once it settles", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-themes-watch-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-themes-watch-"))
   const store = new ThemeStore(dir)
   const seen: Array<ReadonlyArray<string>> = []
   const stop = store.watch((listing) => seen.push(listing.themes.map((one) => one.id)))

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { notActions, runAction } from "../src/actions.ts"
@@ -35,7 +35,7 @@ const fake = () => {
   return { state, resolve }
 }
 
-test("a secret is kept in lasso, served by name and never listed with its value", async () => {
+test("a secret is kept in throne, served by name and never listed with its value", async () => {
   const db = await fresh()
   let now = 1_000_000
   const { state, resolve } = fake()
@@ -55,7 +55,7 @@ test("a secret is kept in lasso, served by name and never listed with its value"
     updatedAt: new Date(1_000_000).toISOString(),
     served: 2,
     readAt: new Date(now).toISOString(),
-    readBy: "lasso",
+    readBy: "throne",
   })
   expect(JSON.stringify(listed)).not.toContain(key)
   const kv = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'agent_secrets'")
@@ -114,11 +114,11 @@ test("names, required values, switching where a value lives, and removal", async
   await secrets.set({ name: "TOKEN", note: "second" })
   expect((await secrets.values(["TOKEN"])).values.TOKEN).toBe("first-value")
   expect((await secrets.list())[0]).toMatchObject({ note: "second" })
-  // To 1Password: the value lasso kept goes.
+  // To 1Password: the value throne kept goes.
   await secrets.set({ name: "TOKEN", value: "op://a/b/c" })
   expect(await db.get("SELECT name FROM secrets WHERE name = 'agent-secret:TOKEN'")).toBeUndefined()
   expect((await secrets.values(["TOKEN"])).values.TOKEN).toBe("value-of-op://a/b/c")
-  // A note alone keeps the reference; a raw value brings it back into lasso.
+  // A note alone keeps the reference; a raw value brings it back into throne.
   await secrets.set({ name: "TOKEN", note: "third" })
   expect((await secrets.list())[0]?.onePassword).toBe("op://a/b/c")
   await secrets.set({ name: "TOKEN", value: "kept-again" })
@@ -165,9 +165,9 @@ test("the values route takes names, answers what it could not serve, and logs wh
   await secrets.set({ name: "A", value: "typed-a" })
   const post = (body: unknown, reader?: string) =>
     serveSecretValues(
-      new Request("http://lasso/api/secrets/values", {
+      new Request("http://throne/api/secrets/values", {
         method: "POST",
-        headers: reader === undefined ? {} : { "x-lasso-reader": reader },
+        headers: reader === undefined ? {} : { "x-throne-reader": reader },
         body: JSON.stringify(body),
       }),
       secrets,
@@ -181,7 +181,7 @@ test("the values route takes names, answers what it could not serve, and logs wh
   expect(await none.json()).toEqual({ values: {}, missing: { B: "no secret B" } })
   expect((await post({ names: "A" })).status).toBe(400)
   expect((await post({})).status).toBe(400)
-  const get = await serveSecretValues(new Request("http://lasso/api/secrets/values"), secrets)
+  const get = await serveSecretValues(new Request("http://throne/api/secrets/values"), secrets)
   expect(get.status).toBe(405)
   expect((await secrets.list())[0]).toMatchObject({ served: 1, readBy: "t12" })
   await post({ names: ["A"] })
@@ -190,7 +190,7 @@ test("the values route takes names, answers what it could not serve, and logs wh
 
 test("a kept value is sealed in the database; one kept in the clear is sealed when read", async () => {
   const db = await fresh()
-  const sealer = new Sealer(join(mkdtempSync(join(tmpdir(), "lasso-seal-")), "key"))
+  const sealer = new Sealer(join(mkdtempSync(join(tmpdir(), "throne-seal-")), "key"))
   const secrets = new AgentSecrets(db, undefined, undefined, undefined, sealer)
   await secrets.set({ name: "STRIPE_API_KEY", value: key })
   const stored = async (name: string) =>
@@ -203,7 +203,7 @@ test("a kept value is sealed in the database; one kept in the clear is sealed wh
   expect(await stored("STRIPE_API_KEY")).toStartWith("sealed:v1:")
   expect(await stored("STRIPE_API_KEY")).not.toContain(key)
   expect((await secrets.values(["STRIPE_API_KEY"])).values.STRIPE_API_KEY).toBe(key)
-  // Written before lasso sealed values: served as it was, sealed on that read.
+  // Written before throne sealed values: served as it was, sealed on that read.
   await db.run("INSERT INTO secrets (name, value) VALUES ('agent-secret:OLD', 'old-value')")
   await db.run(
     `UPDATE kv SET value = jsonb_set(value::jsonb, '{entries}', (value::jsonb->'entries') || '[{"name":"OLD","updatedAt":"2026-12-01T00:00:00.000Z"}]'::jsonb)::text WHERE key = 'agent_secrets'`,
@@ -216,17 +216,17 @@ test("a kept value is sealed in the database; one kept in the clear is sealed wh
   expect(await stored("LEFT")).not.toContain("left-value")
   expect(await secrets.reseal()).toBe(0)
   // Another key cannot open them: named as a problem, never served wrong.
-  const stranger = new Sealer(join(mkdtempSync(join(tmpdir(), "lasso-seal-")), "key"))
+  const stranger = new Sealer(join(mkdtempSync(join(tmpdir(), "throne-seal-")), "key"))
   const other = new AgentSecrets(db, undefined, undefined, undefined, stranger)
   expect((await other.values(["STRIPE_API_KEY"])).missing.STRIPE_API_KEY).toContain(
-    "a key lasso no longer has",
+    "a key throne no longer has",
   )
 })
 
 test("the CLI names its reader: a session's terminal, a bot, else your shell", () => {
   expect(readerOf({ HC_TERMINAL_ID: " t7 " })).toBe("t7")
-  expect(readerOf({ HC_TERMINAL_ID: "t9", LASSO_BOT: "stub" })).toBe("bot stub (t9)")
-  expect(readerOf({ LASSO_BOT: "stub" })).toBe("bot stub")
+  expect(readerOf({ HC_TERMINAL_ID: "t9", THRONE_BOT: "stub" })).toBe("bot stub (t9)")
+  expect(readerOf({ THRONE_BOT: "stub" })).toBe("bot stub")
   expect(readerOf({})).toBe("your shell")
 })
 

@@ -79,7 +79,7 @@ export const ChangeRhythm = Command.make(
     }),
 )
 
-/** How long a pressed ring shows its check before the row leaves and lasso is told. */
+/** How long a pressed ring shows its check before the row leaves and throne is told. */
 export const settleMs = 1000
 
 /** The moment a done row stays, struck through, before it leaves. */
@@ -93,7 +93,7 @@ const Restore = Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChan
 
 /**
  * One change to one task or to several (update_tasks), with each task's way
- * back for the notice's Undo. `words` say it when lasso says nothing.
+ * back for the notice's Undo. `words` say it when throne says nothing.
  */
 export const PatchTasks = Command.make(
   "plan/PatchTasks",
@@ -115,7 +115,7 @@ export const PatchTasks = Command.make(
     }),
 )
 
-/** A message about a task to Duet (send_to_duet, from lasso); the sample Plan sends nothing. */
+/** A message about a task to Duet (send_to_duet, from throne); the sample Plan sends nothing. */
 export const SendToDuet = Command.make(
   "plan/SendToDuet",
   { args: { text: Schema.String } },

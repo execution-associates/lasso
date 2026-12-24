@@ -1,11 +1,11 @@
 ---
 name: wrap
-description: 'Ship a Lasso feature or apply a priority production hotfix. Use for "wrap", "/wrap", "wrap it up", "ship it", "/wrap hotfix", or an explicit request for an emergency deploy without the full release.'
+description: 'Ship a Throne feature or apply a priority production hotfix. Use for "wrap", "/wrap", "wrap it up", "ship it", "/wrap hotfix", or an explicit request for an emergency deploy without the full release.'
 ---
 
 # wrap: land a finished feature, release it, deploy it, close out
 
-Run this from inside a lasso agent whose checkout's branch holds a finished feature. `$ARGUMENTS` may name the bump (`major`, `minor`, `patch`; default `patch`).
+Run this from inside a throne agent whose checkout's branch holds a finished feature. `$ARGUMENTS` may name the bump (`major`, `minor`, `patch`; default `patch`).
 
 **Merging into main publishes it.** A `post-commit`/`post-merge` hook on the host may push `main` to origin the moment it moves. Everything is therefore verified on the feature branch with main already merged into it, where a break costs nothing.
 
@@ -96,15 +96,15 @@ None of this holds the wrap lock. Start the Mac build in the background first, f
 mise run desktop:release -- <version>   # run_in_background
 ```
 
-It builds, signs and notarizes on minime (about ten minutes), waits for the release to exist and for the workflow's `updater-json` job to write `latest.json` for Windows and Linux, then adds the Mac and marks the release Latest once every download is attached. It waits its turn when another Mac build is running. It fails unless the release carries the DMG, the update archive and the Mac in `latest.json`. The Mac app is required: without it the README's download link (`releases/latest/download/Lasso.dmg`) breaks and no Mac copy updates.
+It builds, signs and notarizes on minime (about ten minutes), waits for the release to exist and for the workflow's `updater-json` job to write `latest.json` for Windows and Linux, then adds the Mac and marks the release Latest once every download is attached. It waits its turn when another Mac build is running. It fails unless the release carries the DMG, the update archive and the Mac in `latest.json`. The Mac app is required: without it the README's download link (`releases/latest/download/Throne.dmg`) breaks and no Mac copy updates.
 
-Meanwhile deploy, from this checkout, now equal to main: `mise run deploy:script`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show lasso -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$LASSO_PORT/healthz` (`LASSO_PORT` from `/etc/lasso.env`) answers `ok`.
+Meanwhile deploy, from this checkout, now equal to main: `mise run deploy:script`. It says `this tree is verified` and builds without running step 3's checks again, and waits its turn when another deploy is installing. When a newer release is already installed it prints `NOT INSTALLED` and installs nothing: that release already holds this one, so report it as such, not as a deploy. Otherwise confirm `systemctl show throne -p ActiveEnterTimestamp` moved and `curl -s http://127.0.0.1:$THRONE_PORT/healthz` (`THRONE_PORT` from `/etc/throne.env`) answers `ok`.
 
 Then check the release workflow:
 
 ```bash
-gh run list --repo execution-associates/lasso --workflow release.yml -L 5
-gh run watch <id of this tag's run> --repo execution-associates/lasso --exit-status
+gh run list --repo execution-associates/throne --workflow release.yml -L 5
+gh run watch <id of this tag's run> --repo execution-associates/throne --exit-status
 ```
 
 A failed run means fixing forward: a fix on main, a new patch version and tag. Never move a published tag.

@@ -41,6 +41,7 @@ const checks = (): Array<Job> => [
     command:
       "cd desktop/src-tauri && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings",
   },
+  { kind: "check", name: "names", command: "bun scripts/rename-to-throne.ts --check" },
   { kind: "check", name: "lint", command: "bunx oxlint && bunx oxfmt --check" },
 ]
 
@@ -57,14 +58,14 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command: "bun test --timeout 20000 packages/server",
-          env: { LASSO_TEST_DATABASE_URL: database },
+          command: "bun test --timeout 20000 packages/server packages/protocol",
+          env: { THRONE_TEST_DATABASE_URL: database },
         },
         {
           kind: "test" as const,
           name: "test-chat",
           command: "bun test --timeout 20000 packages/chat",
-          env: { LASSO_TEST_DATABASE_URL: database },
+          env: { THRONE_TEST_DATABASE_URL: database },
         },
       ]),
   {
@@ -72,6 +73,7 @@ const tests = (database: string | undefined): Array<Job> => [
     name: "test-mod",
     command: "cd mod && bunx --package @anthropic-ai/claude-code@2.1.348 claude plugin test .",
   },
+  { kind: "test", name: "test-infra", command: "bun test infra/src" },
   { kind: "test", name: "test-panes", command: "bun test mod/skills/panes" },
   { kind: "test", name: "test-desktop", command: "cd desktop/src-tauri && cargo test --locked" },
   { kind: "test", name: "test-ui", command: "cd packages/ui && bun run test" },
@@ -116,7 +118,7 @@ const early: Array<Result> = []
 let database: string | undefined
 if (what !== "check") {
   try {
-    database = process.env.LASSO_TEST_DATABASE_URL || ensurePostgres()
+    database = process.env.THRONE_TEST_DATABASE_URL || ensurePostgres()
   } catch (error) {
     early.push({
       name: "postgres",

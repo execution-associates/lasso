@@ -5,7 +5,7 @@
 // bot's change shows here the moment the Plan's revision moves.
 import { Command, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { leadYou, PlanSnapshot, type TaskView } from "@lasso/protocol"
+import { leadYou, PlanSnapshot, type TaskView } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { areaRoute, href, projectRoute } from "../routes.ts"
 import { ago } from "../domain/time.ts"

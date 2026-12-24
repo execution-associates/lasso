@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { drawPanes, drawPrompt, swapPicture } from "./ModPanes.ts"
 
-// The tree a real session's demo mod drew, as the lasso mod saw it through `await next(e)`.
+// The tree a real session's demo mod drew, as the throne mod saw it through `await next(e)`.
 const demo = {
   type: "Box",
   props: { flexDirection: "column" },

@@ -6,7 +6,7 @@ import {
   parseMarkdown,
   toMarkdown,
   validateFragment,
-} from "@lasso/docs"
+} from "@throne/docs"
 import * as Y from "yjs"
 import { parseSubmission, prepareRevision, project, reconcile } from "../src/docs-merge.ts"
 

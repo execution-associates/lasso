@@ -119,7 +119,7 @@ export const SaveFallbacks = Command.make(
       try {
         return M.SucceededSave({ fallbacks: decode(read.ok ? read.body : answer.body), text })
       } catch {
-        return M.Failed({ reason: "lasso's answer made no sense" })
+        return M.Failed({ reason: "throne's answer made no sense" })
       }
     }),
 )

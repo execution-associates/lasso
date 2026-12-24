@@ -2,10 +2,10 @@
 // triggers, and their runs with steps and logs. A webhook's key or secret is
 // answered once, when it is made, rotated or given another auth kind, and
 // never listed.
-import { jobUiHelp, type JobUi } from "@lasso/protocol"
+import { jobUiHelp, type JobUi } from "@throne/protocol"
 import { randomBytes } from "node:crypto"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "../actions.ts"
+import { action, ActionError, type ThroneAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
 import { type JobRunner, runLog } from "./runner.ts"
 import { shapeOf, type ShapeStep } from "./shape.ts"
@@ -48,9 +48,9 @@ const guarded =
   }
 
 const scriptHelp =
-  'For Shape, import type { Workflow } from "lasso/jobs" and export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow. This literal array is display only. Link step to a real replay key for timing. Omit next to continue, set next:{} to stop, or next:{"More":"read","Done":"save"} to branch or loop. ' +
+  'For Shape, import type { Workflow } from "throne/jobs" and export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow. This literal array is display only. Link step to a real replay key for timing. Omit next to continue, set next:{} to stop, or next:{"More":"read","Done":"save"} to branch or loop. ' +
   'Use a short, literal description on each SDK call, e.g. step("window", {description: "Record delivery totals"}, fn). Shape shows this instead of the replay key. For sleep and waitFor use the second argument, bot, run and map the third, and agent its options. ' +
-  'A job is a Bun script, main.ts: `import { job } from "lasso/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, hooks, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. Steps may run side by side (Promise.all) and share names; when branches begin with other work than a step, or take from one queue, use map, and make a step branches share before them. map(items, async (item, index) => ..., {concurrency, max}) runs a function over an array however long it turns out to be, concurrency (4) at a time, its steps kept each on its own: read the items in a step first; past max items it fails before any starts. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. hooks.NAME.push(text or {id, title, from, text, note, data, facts}) pushes to a webhook its settings bind as NAME, which takes it to a bot, an agent, Duet or the log: no key or address, sent once, and the same id is taken once (note: what the target reads in place of a long text). secrets.NAME has each secret its settings name; their values are cut out of everything lasso keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as lasso\'s user. A restart of lasso never fails a run: the part it cut off runs again when lasso starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
+  'A job is a Bun script, main.ts: `import { job } from "throne/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, hooks, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. Steps may run side by side (Promise.all) and share names; when branches begin with other work than a step, or take from one queue, use map, and make a step branches share before them. map(items, async (item, index) => ..., {concurrency, max}) runs a function over an array however long it turns out to be, concurrency (4) at a time, its steps kept each on its own: read the items in a step first; past max items it fails before any starts. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. hooks.NAME.push(text or {id, title, from, text, note, data, facts}) pushes to a webhook its settings bind as NAME, which takes it to a bot, an agent, Duet or the log: no key or address, sent once, and the same id is taken once (note: what the target reads in place of a long text). secrets.NAME has each secret its settings name; their values are cut out of everything throne keeps. Bun\'s own `$` runs shell commands. dependencies: npm packages by name and version; any it imports but does not name are installed at their latest, and each save pins them (bun.lock). It runs on this machine as throne\'s user. A restart of throne never fails a run: the part it cut off runs again when throne starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
 
 const triggerHelp =
   'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key or secret once; auth says how callers prove themselves); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask'
@@ -71,7 +71,7 @@ export function jobActions(deps: {
   ) => Promise<Record<string, string>>
   /** What the webhooks with these ids are called now; one that is gone is left out. */
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
-}): ReadonlyArray<LassoAction> {
+}): ReadonlyArray<ThroneAction> {
   const { store, runner } = deps
   const Auth = S.Literals(["bearer", "standard", "github"]).annotate({
     description:
@@ -143,7 +143,7 @@ export function jobActions(deps: {
     action({
       name: "list_jobs",
       description:
-        "Lasso's jobs: each one's name, whether it is on, its script, its triggers with when each next fires, and its last five runs.",
+        "Throne's jobs: each one's name, whether it is on, its script, its triggers with when each next fires, and its last five runs.",
       method: "GET",
       path: "jobs",
       run: async () => ({
@@ -213,7 +213,7 @@ export function jobActions(deps: {
         const current = await store.must(job)
         const bot = current.spec.bot
         if (bot && code !== undefined && code !== current.spec.code) {
-          throw new JobError("a bot job's script is lasso's: it fires its bot", 422)
+          throw new JobError("a bot job's script is throne's: it fires its bot", 422)
         }
         const next = await bound(settings, current.spec)
         const changes =
@@ -427,12 +427,12 @@ export function jobActions(deps: {
 }
 
 /**
- * `test_webhook`: a POST to a webhook made by lasso as its callers make it,
+ * `test_webhook`: a POST to a webhook made by throne as its callers make it,
  * signed with its secret (standard, github), through the same handler the
  * listeners serve, so it is checked, limited and started as theirs are. A
- * bearer webhook's key is kept only as its hash, so lasso vouches for its own.
+ * bearer webhook's key is kept only as its hash, so throne vouches for its own.
  */
-function testWebhook(store: JobStore, hooks: HookDeps): LassoAction {
+function testWebhook(store: JobStore, hooks: HookDeps): ThroneAction {
   return action({
     name: "test_webhook",
     description:
@@ -456,7 +456,7 @@ function testWebhook(store: JobStore, hooks: HookDeps): LassoAction {
         )
       }
       const answer = await serveJobHook(
-        new Request(`http://lasso/hooks/jobs/${found.id}`, {
+        new Request(`http://throne/hooks/jobs/${found.id}`, {
           method: "POST",
           headers,
           body: bytes,
@@ -475,7 +475,7 @@ function testWebhook(store: JobStore, hooks: HookDeps): LassoAction {
   })
 }
 
-function alertRuleActions(alerts: JobAlerts): ReadonlyArray<LassoAction> {
+function alertRuleActions(alerts: JobAlerts): ReadonlyArray<ThroneAction> {
   return [
     action({
       name: "list_job_alerts",

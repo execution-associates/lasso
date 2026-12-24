@@ -1,9 +1,9 @@
 // The theme editor's General tab: how a theme sits on the page for this
 // person (its grain, backdrop, the surfaces' opacity, the dimming), its
 // contrast, and its JSON. These are the person's choices per theme, kept with
-// the appearance, so lasso's own themes have them too.
+// the appearance, so throne's own themes have them too.
 import type { Html } from "@effect/ui/html"
-import { themeSchemaPath } from "@lasso/protocol"
+import { themeSchemaPath } from "@throne/protocol"
 import { SURFACE } from "../domain/character.ts"
 import { contrast, exportTheme, legibleMuted, type ThemeDef } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"

@@ -3,7 +3,7 @@
 // create/update/delete/test_alert_channel.
 // Secrets go in and never come out: a channel lists `secrets_set`.
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import {
   AlertError,
   type AlertSettings,
@@ -66,7 +66,7 @@ const settingsFields = {
   link_base: optional(S.String),
 }
 
-export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
+export function alertActions(alerts: Alerts): ReadonlyArray<ThroneAction> {
   const draftOf = (args: {
     kind?: string | undefined
     name?: string | undefined
@@ -84,7 +84,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "list_bot_alerts",
       description:
-        "Bot liveness: each bot's health as lasso last saw it (ok, starting, stopped, gone, shell, deaf, unknown), whether it is alerted down and since when, its hold, its alert settings, and the most recent alert deliveries (sent or failed, per channel).",
+        "Bot liveness: each bot's health as throne last saw it (ok, starting, stopped, gone, shell, deaf, unknown), whether it is alerted down and since when, its hold, its alert settings, and the most recent alert deliveries (sent or failed, per channel).",
       method: "GET",
       path: "alerts",
       input: S.Struct({ bot: optional(S.String) }),
@@ -93,7 +93,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "get_alert_settings",
       description:
-        "The defaults for bot alerts: whether they are on, whether lasso pushes them to the admin's devices, the channels every bot's alerts go to, and the thresholds in seconds (down_after, up_after, remind_every, remind_max, handle_within) and link_base.",
+        "The defaults for bot alerts: whether they are on, whether throne pushes them to the admin's devices, the channels every bot's alerts go to, and the thresholds in seconds (down_after, up_after, remind_every, remind_max, handle_within) and link_base.",
       method: "GET",
       path: "alerts/settings",
       run: async () => ({ settings: await alerts.settings() }),
@@ -101,7 +101,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "update_alert_settings",
       description:
-        "Change the defaults for bot alerts; what is not given stays. channels lists the ids of non-heartbeat channels every bot's alerts go to unless the bot says otherwise. down_after: seconds a bot must be down before it alerts (default 120); up_after: seconds it must be back before recovered (60); remind_every: 0 or at least 300; handle_within: how long a chat event may wait (300). push: lasso's own push of a bot that is down (also an Inbox card); push_recovered: push its recovery too (off by default: a recovery only closes the down notification).",
+        "Change the defaults for bot alerts; what is not given stays. channels lists the ids of non-heartbeat channels every bot's alerts go to unless the bot says otherwise. down_after: seconds a bot must be down before it alerts (default 120); up_after: seconds it must be back before recovered (60); remind_every: 0 or at least 300; handle_within: how long a chat event may wait (300). push: throne's own push of a bot that is down (also an Inbox card); push_recovered: push its recovery too (off by default: a recovery only closes the down notification).",
       method: "PATCH",
       path: "alerts/settings",
       input: S.Struct(settingsFields),
@@ -116,7 +116,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "list_alert_channels",
       description:
-        "List the channels bot alerts go to (webhook, slack or mattermost, discord, heartbeat), with each kind's fields. Secrets are never shown: secrets_set names the ones that are set. lasso's own push to the admin's devices is built in (update_alert_settings push).",
+        "List the channels bot alerts go to (webhook, slack or mattermost, discord, heartbeat), with each kind's fields. Secrets are never shown: secrets_set names the ones that are set. throne's own push to the admin's devices is built in (update_alert_settings push).",
       method: "GET",
       path: "alerts/channels",
       run: async () => ({ channels: await alerts.channels(), kinds: kindForms() }),
@@ -124,7 +124,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "create_alert_channel",
       description:
-        'Add a channel for bot alerts. A webhook POSTs signed JSON (X-Lasso-Signature: sha256=HMAC-SHA256(signing_secret, X-Lasso-Timestamp + "." + body)); slack takes a Slack or Mattermost incoming webhook; a heartbeat is pinged while its one bot is up (a Monicron or healthchecks ping URL), so its monitor goes down with the bot or with lasso, and is paused while the bot is stopped or held. Route a non-heartbeat channel with update_alert_settings channels or set_bot_alerts. Try it with test_alert_channel.',
+        'Add a channel for bot alerts. A webhook POSTs signed JSON (X-Lasso-Signature: sha256=HMAC-SHA256(signing_secret, X-Lasso-Timestamp + "." + body)); slack takes a Slack or Mattermost incoming webhook; a heartbeat is pinged while its one bot is up (a Monicron or healthchecks ping URL), so its monitor goes down with the bot or with throne, and is paused while the bot is stopped or held. Route a non-heartbeat channel with update_alert_settings channels or set_bot_alerts. Try it with test_alert_channel.',
       method: "POST",
       path: "alerts/channels",
       input: S.Struct({ kind: S.String, ...channelFields }),
@@ -202,7 +202,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "hold_bot",
       description:
-        "Hold a bot down on purpose: while held, lasso does not bring it back and its being gone alerts nobody (its heartbeat monitor is paused), but a bot that is up and not hearing its channel still alerts. Not a stop: a running bot keeps running. Lasts for minutes, until a time, or until release_bot.",
+        "Hold a bot down on purpose: while held, throne does not bring it back and its being gone alerts nobody (its heartbeat monitor is paused), but a bot that is up and not hearing its channel still alerts. Not a stop: a running bot keeps running. Lasts for minutes, until a time, or until release_bot.",
       method: "POST",
       path: "bots/:name/hold",
       input: S.Struct({
@@ -217,7 +217,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "release_bot",
       description:
-        "End a bot's hold (hold_bot): lasso keeps it running and its alerts apply again from the next check.",
+        "End a bot's hold (hold_bot): throne keeps it running and its alerts apply again from the next check.",
       method: "DELETE",
       path: "bots/:name/hold",
       input: S.Struct({ name: S.String }),
@@ -226,7 +226,7 @@ export function alertActions(alerts: Alerts): ReadonlyArray<LassoAction> {
     action({
       name: "dismiss_bot_alert",
       description:
-        "Dismiss a bot's current outage from the Inbox and the person's devices. Its alerts to channels, its heartbeat and lasso keeping it running are unchanged; the next outage shows again. dismissed: false when it is not alerted down.",
+        "Dismiss a bot's current outage from the Inbox and the person's devices. Its alerts to channels, its heartbeat and throne keeping it running are unchanged; the next outage shows again. dismissed: false when it is not alerted down.",
       method: "POST",
       path: "bots/:name/dismiss",
       input: S.Struct({ name: S.String }),

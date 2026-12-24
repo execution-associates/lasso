@@ -7,7 +7,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
 import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
-import type { Parked } from "@lasso/protocol"
+import type { Parked } from "@throne/protocol"
 import { App } from "../App.ts"
 import {
   LoadAppearance,
@@ -41,7 +41,7 @@ const parked = (id: number, title: string, ms: number): Parked => ({
   title,
   cwd: "/home/you/app",
   machine: null,
-  labels: { "lasso.project": "app" },
+  labels: { "throne.project": "app" },
   summary: "Shipped the release notes",
   parkedMs: ms,
 })
@@ -101,7 +101,7 @@ const scene = () =>
     return s
   })
 
-const rail = HtmlLocator.role("navigation", { name: "Lasso" })
+const rail = HtmlLocator.role("navigation", { name: "Throne" })
 const page = Locator.tag("main")
 const done = HtmlLocator.role("region", { name: "Done" })
 const onNow = (locator: Locator.Locator) => Locator.inside(page, locator)

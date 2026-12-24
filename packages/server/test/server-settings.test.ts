@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { refusedRoute, serverSettingActions, toolsFor } from "../src/api-server-settings.ts"
 import {
   pageQuietMs,
@@ -11,15 +11,15 @@ import {
 import { memoryStore } from "../src/store.ts"
 
 const production = {
-  LASSO_PORT: "8290",
-  LASSO_LISTEN_ACCESS: "127.0.0.1:8096",
-  LASSO_ACCESS_EMAILS: "me@example.com",
-  LASSO_ACCESS_SERVICE_TOKENS: "abc123.access",
-  LASSO_HOSTNAMES: "lasso.example.com",
+  THRONE_PORT: "8290",
+  THRONE_LISTEN_ACCESS: "127.0.0.1:8096",
+  THRONE_ACCESS_EMAILS: "me@example.com",
+  THRONE_ACCESS_SERVICE_TOKENS: "abc123.access",
+  THRONE_HOSTNAMES: "throne.example.com",
   GATE_ADMIN_TOKEN: "old",
 }
 
-describe("lasso's own settings", () => {
+describe("throne's own settings", () => {
   let db: Db
   afterEach(async () => {
     await db.close()
@@ -30,18 +30,18 @@ describe("lasso's own settings", () => {
     const env: Record<string, string | undefined> = { ...production }
     const started = await startSettings(db, env)
     expect(started.imported.toSorted()).toEqual(
-      ["LASSO_ACCESS_EMAILS", "LASSO_ACCESS_SERVICE_TOKENS", "LASSO_HOSTNAMES"].toSorted(),
+      ["THRONE_ACCESS_EMAILS", "THRONE_ACCESS_SERVICE_TOKENS", "THRONE_HOSTNAMES"].toSorted(),
     )
     expect(started.unused).toContain("GATE_ADMIN_TOKEN")
-    expect(await settingValue(db, "LASSO_ACCESS_EMAILS")).toBe("me@example.com")
+    expect(await settingValue(db, "THRONE_ACCESS_EMAILS")).toBe("me@example.com")
     // A secret is in the secrets table, never the settings row.
     const row = await db.get<{ value: string }>(
       "SELECT value FROM kv WHERE key = 'server_settings'",
     )
     expect(row?.value).not.toContain("abc123")
-    expect(await settingValue(db, "LASSO_ACCESS_SERVICE_TOKENS")).toBe("abc123.access")
+    expect(await settingValue(db, "THRONE_ACCESS_SERVICE_TOKENS")).toBe("abc123.access")
     // The process's own stay; the retired one is gone.
-    expect(env.LASSO_PORT).toBe("8290")
+    expect(env.THRONE_PORT).toBe("8290")
     expect(env.GATE_ADMIN_TOKEN).toBeUndefined()
     // A second start with the same lines brings nothing in again.
     expect((await startSettings(db, { ...production })).imported).toEqual([])
@@ -51,18 +51,18 @@ describe("lasso's own settings", () => {
     db = await memoryStore()
     await startSettings(db, { ...production })
     const env: Record<string, string | undefined> = { ...production }
-    await setSettings(db, env, { LASSO_ACCESS_EMAILS: "you@example.com", LASSO_HOSTNAMES: "" })
+    await setSettings(db, env, { THRONE_ACCESS_EMAILS: "you@example.com", THRONE_HOSTNAMES: "" })
     // Live: the process's environment has it at once.
-    expect(env.LASSO_ACCESS_EMAILS).toBe("you@example.com")
-    expect(env.LASSO_HOSTNAMES).toBeUndefined()
+    expect(env.THRONE_ACCESS_EMAILS).toBe("you@example.com")
+    expect(env.THRONE_HOSTNAMES).toBeUndefined()
     const restarted: Record<string, string | undefined> = { ...production }
     await startSettings(db, restarted)
-    expect(restarted.LASSO_ACCESS_EMAILS).toBe("you@example.com")
-    expect(restarted.LASSO_HOSTNAMES).toBeUndefined()
+    expect(restarted.THRONE_ACCESS_EMAILS).toBe("you@example.com")
+    expect(restarted.THRONE_HOSTNAMES).toBeUndefined()
     // A release or a person changes the line: that new value comes in.
-    const changed = { ...production, LASSO_ACCESS_EMAILS: "them@example.com" }
-    expect((await startSettings(db, changed)).imported).toEqual(["LASSO_ACCESS_EMAILS"])
-    expect(changed.LASSO_ACCESS_EMAILS).toBe("them@example.com")
+    const changed = { ...production, THRONE_ACCESS_EMAILS: "them@example.com" }
+    expect((await startSettings(db, changed)).imported).toEqual(["THRONE_ACCESS_EMAILS"])
+    expect(changed.THRONE_ACCESS_EMAILS).toBe("them@example.com")
   })
 
   test("what Settings sees has no secret's value, and a wrong value is refused whole", async () => {
@@ -71,26 +71,28 @@ describe("lasso's own settings", () => {
     await startSettings(db, env)
     const view = await settingsView(db, env)
     expect(JSON.stringify(view)).not.toContain("abc123")
-    expect(view.settings.find((one) => one.name === "LASSO_ACCESS_SERVICE_TOKENS")).toMatchObject({
+    expect(view.settings.find((one) => one.name === "THRONE_ACCESS_SERVICE_TOKENS")).toMatchObject({
       set: true,
       kind: "secret",
     })
     expect(view.process).toEqual([
-      { name: "LASSO_PORT", value: "8290" },
-      { name: "LASSO_LISTEN_ACCESS", value: "127.0.0.1:8096" },
-      { name: "LASSO_LISTEN_BOTS", value: "" },
+      { name: "THRONE_PORT", value: "8290" },
+      { name: "THRONE_LISTEN_ACCESS", value: "127.0.0.1:8096" },
+      { name: "THRONE_LISTEN_BOTS", value: "" },
     ])
     await expect(
-      setSettings(db, env, { LASSO_PLAN_BRIEF_TIME: "09:00", LASSO_PLAN_UPDATE_TIME: "noon" }),
-    ).rejects.toThrow("LASSO_PLAN_UPDATE_TIME")
-    expect(await settingValue(db, "LASSO_PLAN_BRIEF_TIME")).toBe("")
-    await expect(setSettings(db, env, { LASSO_ASK_PUSH: "maybe" })).rejects.toThrow('"1" or "0"')
-    await expect(setSettings(db, env, { LASSO_ACCESS_PORT: "80" })).rejects.toThrow("1024 to 65535")
-    await expect(setSettings(db, env, { LASSO_ACCESS_PORT: "0.0.0.0:8096" })).rejects.toThrow(
+      setSettings(db, env, { THRONE_PLAN_BRIEF_TIME: "09:00", THRONE_PLAN_UPDATE_TIME: "noon" }),
+    ).rejects.toThrow("THRONE_PLAN_UPDATE_TIME")
+    expect(await settingValue(db, "THRONE_PLAN_BRIEF_TIME")).toBe("")
+    await expect(setSettings(db, env, { THRONE_ASK_PUSH: "maybe" })).rejects.toThrow('"1" or "0"')
+    await expect(setSettings(db, env, { THRONE_ACCESS_PORT: "80" })).rejects.toThrow(
       "1024 to 65535",
     )
-    await expect(setSettings(db, env, { LASSO_PORT: "9000" })).rejects.toThrow(
-      "not a setting lasso keeps",
+    await expect(setSettings(db, env, { THRONE_ACCESS_PORT: "0.0.0.0:8096" })).rejects.toThrow(
+      "1024 to 65535",
+    )
+    await expect(setSettings(db, env, { THRONE_PORT: "9000" })).rejects.toThrow(
+      "not a setting throne keeps",
     )
   })
 })
@@ -114,20 +116,20 @@ describe("who may change them", () => {
 
   test("the Access settings have an action of their own; the other refuses them", async () => {
     await expect(
-      run("set_server_settings", { settings: { LASSO_ACCESS_EMAILS: "x@example.com" } }),
+      run("set_server_settings", { settings: { THRONE_ACCESS_EMAILS: "x@example.com" } }),
     ).rejects.toThrow("changes only from this machine")
     expect(
-      await run("set_access_settings", { settings: { LASSO_ACCESS_EMAILS: "x@example.com" } }),
+      await run("set_access_settings", { settings: { THRONE_ACCESS_EMAILS: "x@example.com" } }),
     ).toMatchObject({
-      changed: ["LASSO_ACCESS_EMAILS"],
+      changed: ["THRONE_ACCESS_EMAILS"],
     })
     await expect(
-      run("set_access_settings", { settings: { LASSO_MOD_DIR: "/opt/mod" } }),
+      run("set_access_settings", { settings: { THRONE_MOD_DIR: "/opt/mod" } }),
     ).rejects.toThrow("not an Access setting")
     expect(
-      await run("set_server_settings", { settings: { LASSO_MOD_DIR: "/opt/mod" } }),
+      await run("set_server_settings", { settings: { THRONE_MOD_DIR: "/opt/mod" } }),
     ).toMatchObject({
-      changed: ["LASSO_MOD_DIR"],
+      changed: ["THRONE_MOD_DIR"],
     })
   })
 
@@ -176,16 +178,16 @@ test("page delivery defaults to on with twenty seconds of quiet and settings app
   try {
     const env: Record<string, string | undefined> = {}
     await startSettings(db, env)
-    expect(pageQuietMs(env.LASSO_PAGE_QUIET_SECONDS)).toBe(20000)
+    expect(pageQuietMs(env.THRONE_PAGE_QUIET_SECONDS)).toBe(20000)
     expect(
-      (await settingsView(db, env)).settings.find((one) => one.name === "LASSO_PAGE_PUSH"),
+      (await settingsView(db, env)).settings.find((one) => one.name === "THRONE_PAGE_PUSH"),
     ).toMatchObject({ section: "notifications", live: false, kind: "switch", value: "" })
-    await expect(setSettings(db, env, { LASSO_PAGE_PUSH: "no" })).rejects.toThrow()
-    await expect(setSettings(db, env, { LASSO_PAGE_QUIET_SECONDS: "-1" })).rejects.toThrow()
-    await setSettings(db, env, { LASSO_PAGE_PUSH: "0", LASSO_PAGE_QUIET_SECONDS: "7" })
+    await expect(setSettings(db, env, { THRONE_PAGE_PUSH: "no" })).rejects.toThrow()
+    await expect(setSettings(db, env, { THRONE_PAGE_QUIET_SECONDS: "-1" })).rejects.toThrow()
+    await setSettings(db, env, { THRONE_PAGE_PUSH: "0", THRONE_PAGE_QUIET_SECONDS: "7" })
     await startSettings(db, env)
-    expect(env.LASSO_PAGE_PUSH).toBe("0")
-    expect(pageQuietMs(env.LASSO_PAGE_QUIET_SECONDS)).toBe(7000)
+    expect(env.THRONE_PAGE_PUSH).toBe("0")
+    expect(pageQuietMs(env.THRONE_PAGE_QUIET_SECONDS)).toBe(7000)
     expect(pageQuietMs("0")).toBe(0)
   } finally {
     await db.close()

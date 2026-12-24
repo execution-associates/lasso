@@ -19,7 +19,7 @@
 // turn's model, effort and context window (for the Chat's session bar). The credentials go
 // to Anthropic and nowhere else.
 //
-// On the way out, every secret's value lasso handed it (network-secrets.ts)
+// On the way out, every secret's value throne handed it (network-secrets.ts)
 // is replaced with ⟨secret NAME⟩, as typed and as JSON writes it in a
 // string, but those the session unmasked: the model never reads a key a
 // command printed or a file held. A body sent compressed is passed on as it
@@ -99,7 +99,7 @@ export class Tap {
   private masks: ReadonlyArray<{ readonly name: string; readonly value: string }> = []
   private unmasked: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 
-  /** lasso's masks and which session unmasked which (network-secrets.ts); in memory only. */
+  /** throne's masks and which session unmasked which (network-secrets.ts); in memory only. */
   setMasks(
     masks: ReadonlyArray<{ readonly name: string; readonly value: string }>,
     unmasked: Readonly<Record<string, ReadonlyArray<string>>>,
@@ -161,7 +161,7 @@ export class Tap {
       return Response.json(
         {
           type: "error",
-          error: { type: "overloaded_error", message: "lasso's tap could not reach Anthropic" },
+          error: { type: "overloaded_error", message: "throne's tap could not reach Anthropic" },
         },
         { status: 529 },
       )
