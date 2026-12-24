@@ -93,7 +93,8 @@ export interface Context<I = unknown> {
   /**
    * The webhooks this job's settings bind, by the names given there:
    * `hooks.ORDERS.push("2 tickets")`. No key and no address: throne knows the
-   * job. The webhook says where it goes: a bot, an agent, Duet, or the log.
+   * job. The webhook says where it goes: a bot, an agent, Duet, a
+   * Claude project, or the log.
    */
   readonly hooks: Readonly<Record<string, Hook>>
   /** @deprecated By a webhook's name, which breaks when it is renamed: bind it, and use `hooks`. */

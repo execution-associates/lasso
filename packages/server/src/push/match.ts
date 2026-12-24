@@ -176,7 +176,7 @@ const head = ({ entry, route, payload }: Sent): string =>
     .filter(Boolean)
     .join(" · ")
 
-/** An item as a bot or Duet reads it, what came in between two marks nobody outside can know. */
+/** An item as a bot or a coordinator reads it, what came in between two marks nobody outside can know. */
 export function block(sent: Sent, mark: string, cap = inlineCap): string {
   const { payload, entry, pointer } = sent
   if (pointer)

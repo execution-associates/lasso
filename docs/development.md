@@ -873,7 +873,8 @@ A null-only source cannot recover missed events on reconnect.
 
 ### Webhooks and pushes
 
-`packages/server/src/push/` takes what comes in to a bot, an agent or a Duet channel as it happens.
+`packages/server/src/push/` takes what comes in to a bot, an agent, a
+Duet channel or a Claude project as it happens.
 A source (`push_sources`) is where it comes in:
 
 - `webhook`: what throne's jobs push to, by a binding (below). Open to the outside (`auth` set:
@@ -897,8 +898,18 @@ the route's instructions stand outside the marks. An item's `note` is what the t
 text. A digest is one line an item. An event source whose subscription stopped is subscribed again once it
 may be.
 
-`trouble.ts` tells the person what does not get through to a bot or Duet: one Inbox question a target, when
+`trouble.ts` tells the person what does not get through to a bot, Duet or a Claude project: one Inbox question a target, when
 a push has waited 30 minutes or failed for good, withdrawn when what waited has gone.
+
+Two kinds of target are claude.ai sessions that coordinate something, written to with this machine's own Claude
+login (`claude-sessions.ts`). A Duet channel (`duet.ts`, `{"duet": "ticket-500"}`, `Claude` the main one) is
+found by its session's title, among the sessions tagged `config:aibo`, which only Duet's are. A Claude project
+(`claude-projects.ts`, `{"project": "Ticket 500"}` or its `chan_…` id) is kept by its id, and names its
+coordinator itself, so neither a rename nor a rotation loses it. The two can have the same name but for
+capitals: a project's is matched exactly, and only when the route is made. One that has no live coordinator is
+away, and its pushes wait. `send_to_duet` and `send_to_claude_project` write to them directly, and
+`list_coordinators` lists both. `THRONE_CLAUDE_SESSIONS_URL` puts a stand-in in place of Claude's API, for the
+end-to-end tests.
 
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may
 be renamed. `create_job` and `update_job` refuse one that is not there, or make it when given as `{name, to}`.
@@ -943,7 +954,7 @@ Log page, `search_log` and `read_log`. Three kinds:
   checkpoints them), what channel servers push to a bot (chat's store, in the transaction that
   queues it) and what starts a job by its webhook.
 - `message`: bot chats, agents' replies, and what `create_agent`, `send_agent`, `queue_message`,
-  `send_to_duet` and `send_terminal` sent (`messages.ts`, one table over the actions).
+  `send_to_duet`, `send_to_claude_project` and `send_terminal` sent (`messages.ts`, one table over the actions).
   `send_terminal` counts only toward an agent: a shell is typed passwords into.
 - `tool_call`: `tools/call` and `resources/read` through the gateway, at `Gateway.invoke`, which code
   mode and `call_gateway_tool` go through too.

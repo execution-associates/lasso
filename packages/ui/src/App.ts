@@ -786,7 +786,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   items.push({
     id: "log:webhooks",
     label: "Go to Webhooks",
-    hint: "What comes in, which bot, agent or Duet it goes to, and its log",
+    hint: "What comes in, which bot, agent, Duet channel or Claude project it goes to, and its log",
     group: "Actions",
   })
   items.push(...planItems(model))
@@ -6510,7 +6510,7 @@ export const App = Html.component({
   },
 })
 
-/** Whom a push can go to beside Duet: every bot, and the person's own agents. */
+/** Whom a push can go to beside Duet and Claude projects: every bot, and the person's own agents. */
 const pushTargets = (world: AppModel["world"]) => [
   ...world.bots.map((one) => ({ id: `bot:${one.name}`, label: one.name })),
   ...ownAgents(world)

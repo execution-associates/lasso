@@ -46,7 +46,7 @@ describe("Throne through Chrome and its public listeners", () => {
     90_000,
   )
   test(
-    "a webhook reaches a bot across a crash, and an MCP event an agent, each once",
+    "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
     () => journey("push", push),
     240_000,
   )

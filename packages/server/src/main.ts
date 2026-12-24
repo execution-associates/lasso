@@ -122,7 +122,9 @@ import { consume } from "./gateway/events/source.ts"
 import { receive } from "./gateway/events/inbound.ts"
 import { abortOutbound, deliver } from "./gateway/events/outbound.ts"
 import { managedActions } from "./gateway/events/management.ts"
-import { duet, DuetAway } from "./duet.ts"
+import { duet } from "./duet.ts"
+import { claudeProjects } from "./claude-projects.ts"
+import { claudeSessions, DuetAway } from "./claude-sessions.ts"
 import { decisionActions } from "./decisions/actions.ts"
 import { Decisions } from "./decisions/decide.ts"
 import { badQuestions } from "./decisions/model.ts"
@@ -1272,15 +1274,20 @@ if (runsLoops)
       .then((all) => resume(eventRuntime, all))
       .catch((error: unknown) => console.log(`push: events not resumed: ${error}`))
   }, 5000).unref()
-const toDuet = duet({})
+// The address is Claude's own but in the end-to-end tests.
+const sessions = claudeSessions({ base: process.env.THRONE_CLAUDE_SESSIONS_URL })
+const toDuet = duet(sessions)
+const toProjects = claudeProjects(sessions)
+/** No coordinator now is a target that is away, which a push waits for. */
+const awaited = (error: unknown): never => {
+  throw error instanceof DuetAway ? new Away(error.message) : error
+}
 const pushDelivery = new PushDelivery(
   pushStore,
   {
     bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
-    duet: (channel, text) =>
-      toDuet.send(channel, text, "Pushes (throne)").catch((error: unknown) => {
-        throw error instanceof DuetAway ? new Away(error.message) : error
-      }),
+    duet: (channel, text) => toDuet.send(channel, text, "Pushes (throne)").catch(awaited),
+    project: (id, text) => toProjects.send(id, text, "Pushes (throne)").catch(awaited),
     // Plain rules see it all, here; the model only what may leave.
     decide: (item, decision, where) =>
       decideItem(item, decision, async () => {
@@ -1790,6 +1797,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       const found = await eventRuntime.target(principal)
       return found?.kind === "bot" || found?.kind === "agent" ? found : undefined
     },
+    project: (given) => toProjects.resolve(given),
     acting: (caller) => eventLog.acting(caller),
     watch: (source, caller) => watch(eventRuntime, caller, source),
     mayTake: (source, caller) => mayTake(eventRuntime, caller, source),
@@ -1947,8 +1955,8 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     actions: () => actions,
     hostname: machineName().split(".")[0] ?? "this machine",
   }),
-  // Stephan's Duet coordinator, found fresh past its rotations (duet.ts).
-  ...duetActions({ fleet: () => fleet.snapshot() }),
+  // Stephan's Duet and Claude project coordinators, found fresh past their rotations.
+  ...duetActions({ fleet: () => fleet.snapshot(), duet: toDuet, projects: toProjects }),
 ]
 // What they send agents and Duet is kept in the log.
 const actions = logSends(everyAction, eventLog, () => fleet.snapshot())

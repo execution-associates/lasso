@@ -15,6 +15,7 @@ interface Made {
  */
 export async function run(s: System) {
   const { address, bot } = await setupTargets(s)
+  const claude = await claudeStandIn(s)
   // What a session's model was given, from its own transcript.
   const heard = async (where: "bot" | "agent") => {
     const texts: string[] = []
@@ -134,6 +135,45 @@ export async function run(s: System) {
   )
   const told = (await heard("agent")).filter((one) => one.includes("no more events"))
   assert.ok(told.length <= 1, "told once that they stopped")
+
+  // To a Claude project and to the Duet channel of almost the same name, each its own; the
+  // project's first try is refused, and goes again.
+  try {
+    for (const [name, to] of [
+      ["Tickets", { project: "Ticket 500" }],
+      ["Doors", { duet: "ticket-500" }],
+    ] as const) {
+      const made = await s.tool<Made>("create_push", { name, from: { webhook: "bearer" }, to })
+      const answer = await fetch(`${s.base}/hooks/in/${made.source.id}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${made.secret}`, "content-type": "application/json" },
+        body: JSON.stringify({ what: `${name} plover` }),
+      })
+      assert.equal(answer.status, 202)
+    }
+    await s.until(async () => claude.got.length === 2, "both coordinators written to", 45_000)
+    const to = (session: string) => claude.got.filter((one) => one.session === session)
+    assert.ok(to("session_project")[0]!.text.includes("Tickets plover"))
+    assert.ok(to("session_duet")[0]!.text.includes("Doors plover"))
+    assert.equal(claude.refused, 1)
+    const said = await s.tool<{ session: string; project: string }>("send_to_claude_project", {
+      project: "chan_ticket",
+      message: "a godwit",
+      terminal: address,
+    })
+    assert.deepEqual([said.session, said.project], ["session_project", "Ticket 500"])
+    assert.ok(to("session_project")[1]!.text.includes(`(throne ${address})`))
+    // Kept in the log just after it is answered.
+    const kept = await s.until(async () => {
+      const { entries } = await s.tool<{ entries: Array<{ to: string }> }>("search_log", {
+        query: "godwit",
+      })
+      return entries[0]
+    }, "the message in the log")
+    assert.equal(kept.to, "project:Ticket 500")
+  } finally {
+    await claude.stop()
+  }
 
   // A decision model, stood in for as it is paid: what it judges goes on or stays in the log.
   const asked: string[] = []
@@ -374,4 +414,59 @@ export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "aga
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })
   assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)
+}
+
+/** Claude's sessions API, stood in for: a project and a Duet channel whose names differ by capitals. */
+async function claudeStandIn(s: System) {
+  const got: Array<{ session: string; text: string }> = []
+  const state = { got, refused: 0, stop: () => server.stop(true) }
+  const project = {
+    id: "chan_ticket",
+    name: "Ticket 500",
+    caller_own_project: true,
+    overview_session_id: "cse_project",
+  }
+  const session = (id: string, channel: string, tags: string[]) => ({
+    id,
+    title: `Project coordinator ("${channel}")`,
+    session_status: "idle",
+    created_at: "2026-12-24T00:00:00Z",
+    tags: ["hearth-overview", ...tags],
+  })
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const { pathname } = new URL(request.url)
+      if (request.headers.get("authorization") !== "Bearer stand-in")
+        return new Response("", { status: 401 })
+      if (pathname === "/v1/code/channels") return Response.json({ data: [project] })
+      if (pathname === "/v1/code/channels/chan_ticket") return Response.json({ channel: project })
+      if (pathname === "/v1/sessions")
+        return Response.json({
+          data: [
+            session("session_project", "Ticket 500", []),
+            session("session_duet", "ticket-500", ["config:aibo"]),
+          ],
+        })
+      const to = /^\/v1\/sessions\/(\w+)\/events$/.exec(pathname)?.[1]
+      if (to === undefined) return new Response("", { status: 404 })
+      if (to === "session_project" && state.refused === 0) {
+        state.refused++
+        return new Response("busy", { status: 500 })
+      }
+      const { events } = (await request.json()) as {
+        events: Array<{ message: { content: string } }>
+      }
+      got.push({ session: to, text: events[0]!.message.content })
+      return Response.json({})
+    },
+  })
+  await Bun.write(
+    join(s.home, ".claude/.credentials.json"),
+    JSON.stringify({ claudeAiOauth: { accessToken: "stand-in", organizationUuid: "org" } }),
+  )
+  // Read as throne starts, which the crash below has it do.
+  s.env.THRONE_CLAUDE_SESSIONS_URL = `http://127.0.0.1:${server.port}`
+  return state
 }

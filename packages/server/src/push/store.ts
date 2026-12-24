@@ -662,7 +662,9 @@ export const whoOfTarget = (target: PushTarget | null): string | undefined =>
       ? `bot:${target.name}`
       : target.kind === "agent"
         ? `agent:${target.address}`
-        : `duet:${target.channel}`
+        : target.kind === "duet"
+          ? `duet:${target.channel}`
+          : `project:${target.name}`
 
 /** The headers that say what a webhook is about; never one that could carry a credential. */
 const keptHeaders = (headers: Headers): Record<string, string> =>

@@ -1,8 +1,8 @@
 // What is pushed into throne and where it goes (docs/development.md, "Pushes").
 // A source is where it comes in: a webhook, which throne's jobs push to and which
 // may be open to outside services too, or an MCP event.
-// A route takes a source's items to a bot, an agent or Duet, or only looks at
-// them. An item is one thing that came in, a delivery that item on one route.
+// A route takes a source's items to a bot, an agent, Duet or a Claude project, or
+// only looks at them. An item is one thing that came in, a delivery that item on one route.
 import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 
@@ -32,6 +32,8 @@ export type PushTarget =
       readonly owner: string
     }
   | { readonly kind: "duet"; readonly channel: string }
+  /** A Claude project's coordinator, by the project's id; the name is for reading. */
+  | { readonly kind: "project"; readonly id: string; readonly name: string }
 
 /** All of a route's conditions must hold. */
 export interface Condition {

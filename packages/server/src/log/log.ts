@@ -27,13 +27,13 @@ export type LogState = "full" | "masked" | "excluded" | "names"
 export interface NewEntry {
   readonly at?: number
   readonly kind: LogKind
-  /** Where it came in: `mcp:<server>`, `channel:<name>`, `webhook:<id>`, `chat`, `agents`, `duet`. */
+  /** Where it came in: `mcp:<server>`, `channel:<name>`, `webhook:<id>`, `chat`, `agents`, `duet`, `project`. */
   readonly source: string
   /** What the source is called, when `source` does not say: an exclusion may name it. */
   readonly via?: string | undefined
   /** The source's own id for it: the same one again is kept once. */
   readonly externalId?: string | undefined
-  /** `agent:<address>`, `bot:<name>`, `duet:<channel>`, `server:<id>`, or a person. */
+  /** `agent:<address>`, `bot:<name>`, `duet:<channel>`, `project:<name>`, `server:<id>`, or a person. */
   readonly from: string
   readonly to: string
   readonly thread?: string | undefined
