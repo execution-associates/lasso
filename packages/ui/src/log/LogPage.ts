@@ -4,6 +4,7 @@ import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { bodyClass, pageClass, Problem } from "../jobs/parts.ts"
+import { JobsTabs } from "../jobs/JobsIndex.ts"
 import { href, settingsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
@@ -343,8 +344,9 @@ export const LogPage = Html.component({
 
     return h.div.class(pageClass).children(
       Bar(h, {
-        title: "Log",
+        title: "Jobs",
         controls: [
+          JobsTabs(h, "logs"),
           ButtonLink(h, href(settingsRoute("server", "log")), {
             label: "What is kept",
             hook: "log-settings",

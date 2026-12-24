@@ -2,9 +2,8 @@ import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
-import { href, jobNewRoute, jobRoute, jobsRoute, type JobsTab } from "../routes.ts"
+import { href, jobRoute, jobsRoute, logRoute, type JobsTab } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
-import { ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
@@ -37,22 +36,22 @@ const LoadJobs = Command.make("jobs/LoadJobs", {}, () =>
 
 const Tab = Schema.Literals(["jobs", "runs"])
 
-const tabWords = { jobs: "Jobs", runs: "Runs", webhooks: "Webhooks" } as const
-/** Jobs' three faces: the jobs, their runs, and the webhooks. */
-export const JobsTabs = <N>(h: Html.H<N>, tab: JobsTab) =>
+const tabWords = { jobs: "Jobs", runs: "Runs", webhooks: "Webhooks", logs: "Logs" } as const
+/** Jobs' four faces: the jobs, their runs, the webhooks, and the log. */
+export const JobsTabs = <N>(h: Html.H<N>, tab: JobsTab | "logs") =>
   Segmented(h, {
     label: "Jobs",
     hook: "jobs-tabs",
-    items: (["jobs", "runs", "webhooks"] as const).map((one) => ({
+    items: (["jobs", "runs", "webhooks", "logs"] as const).map((one) => ({
       label: tabWords[one],
       on: tab === one,
-      href: href(jobsRoute(one)),
+      href: href(one === "logs" ? logRoute : jobsRoute(one)),
     })),
   })
 
 /**
  * Jobs: every job as a card, those needing a look first; and every run.
- * A card opens its job; New job, in the bar, starts one from a starter.
+ * A card opens its job; New job, in the New… menu, starts one from a starter.
  */
 export const JobsIndex = Html.component({
   name: "JobsIndex",
@@ -242,15 +241,7 @@ export const JobsIndex = Html.component({
                 jobs.length === 1 ? "1 job" : `${jobs.length} jobs`,
                 ...(off > 0 ? [`${off} off`] : []),
               ],
-        controls: [
-          tabs,
-          ButtonLink(h, href(jobNewRoute()), {
-            kind: "primary",
-            label: "New job",
-            icon: "plus",
-            hook: "jobs-new",
-          }),
-        ],
+        controls: [tabs],
       }),
       h.div.class(bodyClass).children(
         Problem(h, model.error),
