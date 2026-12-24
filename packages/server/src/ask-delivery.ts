@@ -251,7 +251,10 @@ export class AskDelivery {
     // From here the ask is this push's alone: a pull does not hand it out too.
     if (!(await this.deps.asks.hold(ask.ask_id, this.sendMs))) return "held"
     try {
-      await this.deps.send(target.address, pushLine(ask.status, target.labels[formerSessionLabel] === "1"))
+      await this.deps.send(
+        target.address,
+        pushLine(ask.status, target.labels[formerSessionLabel] === "1"),
+      )
     } catch (error) {
       await this.deps.asks.release(ask.ask_id)
       if ((error as { kind?: unknown })?.kind === "blocked") return "blocked"

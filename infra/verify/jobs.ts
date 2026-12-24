@@ -58,7 +58,7 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command: "bun test --timeout 20000 packages/server",
+          command: "bun test --timeout 20000 packages/server packages/protocol",
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {

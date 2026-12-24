@@ -231,7 +231,10 @@ test("failures back off per machine, report changed reasons and reset on success
   clock += 120_000
   code = 1
   expect(await install("mini", root)).toBeNull()
-  expect(logs).toEqual(["throne mod on mini: probe timed out", "throne mod on mini: probe exited 1"])
+  expect(logs).toEqual([
+    "throne mod on mini: probe timed out",
+    "throne mod on mini: probe exited 1",
+  ])
   clock += 180_000
   expect(await install("mini", root)).toBeNull()
   expect(logs).toHaveLength(2)

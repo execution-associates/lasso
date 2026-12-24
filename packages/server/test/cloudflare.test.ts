@@ -210,7 +210,9 @@ test("a refused token says why, and reconnect checks again", async () => {
 })
 
 test("the public hostname", () => {
-  expect(publicHostname({ THRONE_PUBLIC_HOSTNAME: "Throne.Example.com" })).toBe("throne.example.com")
+  expect(publicHostname({ THRONE_PUBLIC_HOSTNAME: "Throne.Example.com" })).toBe(
+    "throne.example.com",
+  )
   expect(publicHostname({ THRONE_HOSTNAMES: "a.example.com,b.example.com" })).toBe("a.example.com")
   expect(publicHostname({ THRONE_PUBLIC_HOSTNAME: "evil.com/x" })).toBe("")
 })

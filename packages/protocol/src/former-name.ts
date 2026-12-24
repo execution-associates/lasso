@@ -21,14 +21,16 @@ type Values<T> = Record<string, T>
 const present = <T>(values: Readonly<Values<T>>, is: RegExp): Values<T> => {
   const out: Values<T> = {}
   for (const [key, value] of Object.entries(values)) if (!is.test(key)) out[key] = value
-  for (const [key, value] of Object.entries(values)) if (is.test(key)) out[presentName(key)] ??= value
+  for (const [key, value] of Object.entries(values))
+    if (is.test(key)) out[presentName(key)] ??= value
   return out
 }
 
 /** `values` with each key that `is` present under its former name too; one already there is kept. */
 const both = <T>(values: Readonly<Values<T>>, is: RegExp): Values<T> => {
   const out: Values<T> = { ...values }
-  for (const [key, value] of Object.entries(values)) if (is.test(key)) out[formerName(key)] ??= value
+  for (const [key, value] of Object.entries(values))
+    if (is.test(key)) out[formerName(key)] ??= value
   return out
 }
 
@@ -46,10 +48,12 @@ export const presentLabels = (labels: Readonly<Values<string>>): Values<string> 
     ? { ...present(labels, formerLabel), [formerSessionLabel]: "1" }
     : present(labels, formerLabel)
 /** A terminal's labels as they are written: an older release beside or after this one reads them. */
-export const bothLabels = ({
-  [formerSessionLabel]: _,
-  ...labels
-}: Readonly<Values<string>>): Values<string> => both(labels, presentLabel)
+export function bothLabels(labels: Readonly<Values<string>>): Values<string> {
+  const out = both(labels, presentLabel)
+  delete out[formerSessionLabel]
+  delete out[formerName(formerSessionLabel)]
+  return out
+}
 
 /** What herdr-core answered, each terminal's labels in it as throne reads them. */
 export function presentRecords<T>(value: T): T {

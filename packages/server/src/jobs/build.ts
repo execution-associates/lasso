@@ -60,8 +60,7 @@ export function dependenciesOf(spec: JobSpec): Record<string, string> {
 /** Whether `dir` holds this build, ready to run. */
 export const built = (dir: string, lock: string | undefined): boolean =>
   builtMarks.some(
-    (name) =>
-      existsSync(join(dir, name)) && readFileSync(join(dir, name), "utf8") === (lock ?? ""),
+    (name) => existsSync(join(dir, name)) && readFileSync(join(dir, name), "utf8") === (lock ?? ""),
   )
 
 /**

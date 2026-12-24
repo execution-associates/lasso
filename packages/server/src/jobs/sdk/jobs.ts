@@ -228,7 +228,8 @@ const suspendedExit = 75
 
 const env = (name: string): string => {
   const value = process.env[name]
-  if (value === undefined) throw new Error(`throne/jobs: ${name} is not set; throne runs this script`)
+  if (value === undefined)
+    throw new Error(`throne/jobs: ${name} is not set; throne runs this script`)
   return value
 }
 

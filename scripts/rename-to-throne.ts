@@ -10,7 +10,8 @@
 // KEEP is what stays: names kept in databases, hashed or signed, registered
 // with Apple or Cloudflare, or shared with an older install. FALLBACK files
 // hold both names on purpose and are left as they are written.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 const root = join(import.meta.dir, "..")
@@ -38,20 +39,22 @@ const KEEP: ReadonlyArray<RegExp> = [
   // Hashed, signed or sealed: another spelling is another value.
   /\blasso-share-v1\b/,
   /\blasso:bot-generation:/,
-  /\blasso-llm:(?:codex:)?(?=["'`])/,
+  /\blasso-llm:(?! )/,
   // The sharing worker's name, bucket, routes, cookies and signed headers.
   /"lasso-share"/,
   /\/_lasso\b/,
   /__(?:Host|Secure)-lasso\b/,
   /\b[Xx]-[Ll]asso-(?:[Ss]ignature|[Tt]ime|SHA256|sha256)\b/,
   // An alert webhook's headers, which its receiver checks.
-  /\bx-lasso-(?:event|delivery|timestamp)\b/,
+  /\b[Xx]-[Ll]asso-(?:[Ee]vent|[Dd]elivery|[Tt]imestamp)\b/,
   // Apple, and what is signed with it.
   /com\.orangecountyai\.Lasso(?:\.ios|\.uitests)?/,
   /Lasso iOS App Store/,
   // What an installed app kept, and the links it opens.
   /"lasso\.(?:current|recent)"/,
-  /<string>lasso<\/string>|\["throne", "lasso"\]/,
+  /<string>lasso<\/string>|\["throne", "lasso"\]|"throne" \| "lasso"/,
+  // Claude Code wants a variable's name written out where a mod reads it.
+  /\$\.env\.get\("LASSO_\w+"\)/,
   /LASSO_IOS_SIGNING_KEYCHAIN/,
   // Alchemy's state: the stack, its resource types and ids, its folder.
   /\bLassoNext\b/,
@@ -80,7 +83,28 @@ export const renamed = (text: string): string => {
 }
 
 if (import.meta.main) {
-  const listed = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root })
+  let listed = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root })
+  // A sandbox has a worktree's files and not its repository: what .gitignore lets through.
+  if (check && listed.exitCode !== 0) {
+    const git = mkdtempSync(join(tmpdir(), "names-"))
+    try {
+      Bun.spawnSync(["git", "init", "-q", "--bare", git])
+      listed = Bun.spawnSync(
+        [
+          "git",
+          `--git-dir=${git}`,
+          `--work-tree=${root}`,
+          "ls-files",
+          "-z",
+          "-o",
+          "--exclude-standard",
+        ],
+        { cwd: root },
+      )
+    } finally {
+      rmSync(git, { recursive: true, force: true })
+    }
+  }
   if (listed.exitCode !== 0) throw new Error("git ls-files failed")
   const files = listed.stdout.toString().split("\0").filter(Boolean)
   let changed = 0

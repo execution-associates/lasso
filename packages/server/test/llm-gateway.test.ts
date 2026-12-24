@@ -273,7 +273,7 @@ test("streaming: reasoning, then text", async () => {
   ])
   expect(all[1]?.data.content_block).toEqual({ type: "thinking", thinking: "", signature: "" })
   expect(joined(all, 0, "thinking")).toBe("Let me think.")
-  expect(joined(all, 0, "signature")).toBe("throne-llm:fake/chat-1")
+  expect(joined(all, 0, "signature")).toBe("lasso-llm:fake/chat-1")
 })
 
 const toolChunk = (index: number, more: Json) => chunk({ tool_calls: [{ index, ...more }] })
@@ -557,7 +557,10 @@ test("the error table", async () => {
   expect(unknownProvider.status).toBe(404)
   expect(await unknownProvider.json()).toMatchObject({
     type: "error",
-    error: { type: "not_found_error", message: "throne's model gateway has no model missing/model" },
+    error: {
+      type: "not_found_error",
+      message: "throne's model gateway has no model missing/model",
+    },
   })
   expect((await post(ask({}, "fake/other"))).status).toBe(404)
   expect((await post(ask({}, "claude-fable-5-2"))).status).toBe(404)
@@ -741,7 +744,7 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
           {
             role: "assistant",
             content: [
-              { type: "thinking", thinking: "not claude's", signature: "throne-llm:fake/chat-1" },
+              { type: "thinking", thinking: "not claude's", signature: "lasso-llm:fake/chat-1" },
               { type: "text", text: "hi" },
             ],
           },
@@ -953,7 +956,7 @@ const environment = { role: "system", content: "# Environment\nYou are in /work.
 const wrote = {
   role: "assistant",
   content: [
-    { type: "thinking", thinking: "Write, then cat.", signature: "throne-llm:fake/chat-1" },
+    { type: "thinking", thinking: "Write, then cat.", signature: "lasso-llm:fake/chat-1" },
     { type: "tool_use", id: "call_w", name: "Write", input: { file_path: "proof.txt" } },
   ],
 }

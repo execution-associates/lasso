@@ -9,6 +9,7 @@ import {
   queuePageState,
   type StateRequest,
 } from "./page-bridge.ts"
+import { FORMER_NAME } from "@throne/protocol"
 
 it("only the mounted frame can announce readiness and emit small JSON events", () => {
   const frame = document.createElement("iframe")
@@ -161,14 +162,14 @@ it("the shell binds state requests and responses to one frame and skips it for c
     })
     pageStateResult(req, { ok: true, rev: 1 })
     expect(origin.postMessage).toHaveBeenCalledWith(
-      { throne: 1, type: "state.result", id: 42, ok: true, rev: 1 },
+      { throne: 1, [FORMER_NAME]: 1, type: "state.result", id: 42, ok: true, rev: 1 },
       "https://example.test",
     )
     expect(peer.postMessage).not.toHaveBeenCalled()
     const change = { scope: "shared", key: "count", value: 1, rev: 1, by: "owner" }
     pageStateChange({ ...change, page: "agent", id: "app", origin: req.frame })
     expect(peer.postMessage).toHaveBeenCalledWith(
-      { ...change, throne: 1, type: "state.change" },
+      { ...change, throne: 1, [FORMER_NAME]: 1, type: "state.change" },
       "https://example.test",
     )
     expect(origin.postMessage).toHaveBeenCalledTimes(1)
@@ -180,7 +181,7 @@ it("the shell binds state requests and responses to one frame and skips it for c
     await pageStateChange(hint, load)
     expect(load).toHaveBeenCalledTimes(1)
     expect(peer.postMessage).toHaveBeenLastCalledWith(
-      { ...change, value: 2, rev: 2, throne: 1, type: "state.change" },
+      { ...change, value: 2, rev: 2, throne: 1, [FORMER_NAME]: 1, type: "state.change" },
       "https://example.test",
     )
     await pageStateChange({ ...hint, rev: 1 }, load)
@@ -510,7 +511,7 @@ it("the shell returns only the sending frame's outcome, even for identical Page 
     b.send(2)
     const check = (result: object) =>
       expect(a.postMessage).toHaveBeenLastCalledWith(
-        { throne: 1, type: "event.result", id: "1", ...result },
+        { throne: 1, [FORMER_NAME]: 1, type: "event.result", id: "1", ...result },
         "https://example.test",
       )
     a.send("é".repeat(4096))
@@ -557,7 +558,13 @@ it("an address Page receives only the role even if its caller supplies a name", 
       new MessageEvent("message", { source, origin, data: { throne: 1, type: "ready" } }),
     )
     expect(postMessage).toHaveBeenCalledWith(
-      { throne: 1, type: "hello", viewer: { role: "owner" }, page: { id: "app", title: "App" } },
+      {
+        throne: 1,
+        [FORMER_NAME]: 1,
+        type: "hello",
+        viewer: { role: "owner" },
+        page: { id: "app", title: "App" },
+      },
       origin,
     )
   } finally {

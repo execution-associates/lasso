@@ -198,10 +198,13 @@ export class Profiles {
       "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       key,
       JSON.stringify(
-        profiles.map(({ authTokenSet: _, ...profile }) =>
+        profiles.map((one) => {
+          const profile = { ...one, authTokenSet: undefined }
           // Kept in the word an earlier release reads: it drops a profile whose endpoint it does not know.
-          profile.baseUrl === gatewayEndpoint ? { ...profile, baseUrl: FORMER_NAME } : profile,
-        ),
+          return profile.baseUrl === gatewayEndpoint
+            ? { ...profile, baseUrl: FORMER_NAME }
+            : profile
+        }),
       ),
     )
   }

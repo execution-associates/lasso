@@ -126,7 +126,8 @@ export function heldChatToken(entry: Record<string, unknown> | undefined): strin
   if (typeof auth === "string" && /^Bearer\s+pb_/i.test(auth))
     return auth.replace(/^Bearer\s+/i, "")
   const env = entry?.env as Record<string, unknown> | undefined
-  const token = env?.THRONE_CHAT_TOKEN ?? env?.[formerName("THRONE_CHAT_TOKEN")] ?? env?.[formerTokenVar]
+  const token =
+    env?.THRONE_CHAT_TOKEN ?? env?.[formerName("THRONE_CHAT_TOKEN")] ?? env?.[formerTokenVar]
   return typeof token === "string" ? token : undefined
 }
 
@@ -180,8 +181,7 @@ async function writeChat(
   // An entry already there keeps its token while that is still the bot's,
   // and is pointed at this throne: connecting again is how a bot moves.
   const former = servers[formerChatServer] as Record<string, unknown> | undefined
-  const formerIsOurs =
-    typeof former?.command === "string" && CHAT_RELAY.test(former.command)
+  const formerIsOurs = typeof former?.command === "string" && CHAT_RELAY.test(former.command)
   const held =
     heldChatToken(servers[chatServer]) ?? heldChatToken(formerIsOurs ? former : undefined)
   if (formerIsOurs) delete servers[formerChatServer]

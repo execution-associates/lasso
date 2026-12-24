@@ -66,7 +66,7 @@ import { API_TOOLS, apiRequest } from "./api-tools"
 import { DOC_TOOLS, docRequest } from "./docs"
 import { draftBridge } from "./draft"
 import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
-import { FORMER_CONNECTORS, formerVariable, INBOX_MARK, NAMES } from "./former-name.ts"
+import { FORMER_CONNECTORS, INBOX_MARK, NAMES } from "./former-name.ts"
 
 const workers = subagents()
 const gatewayHere = () =>
@@ -134,9 +134,14 @@ const trimmed = (read: Promise<string | undefined>): Promise<string> =>
     () => "",
   )
 
-/** One of throne's variables, or what is set under its former name. */
-const variable = async ($: EngineInterface, name: string): Promise<string> =>
-  (await trimmed($.env.get(name))) || (await trimmed($.env.get(formerVariable(name))))
+/** A variable, or what is set under its former name. Claude Code wants each name written out where it is read. */
+const either = async (
+  now: Promise<string | undefined>,
+  former: Promise<string | undefined>,
+): Promise<string> => {
+  const [value, was] = await Promise.all([trimmed(now), trimmed(former)])
+  return value || was
+}
 
 /** The address of the terminal this session runs in, from herdr-core's environment. */
 async function ownTerminal($: EngineInterface): Promise<string | null> {
@@ -172,7 +177,7 @@ async function ownTitle($: EngineInterface): Promise<string> {
  * its loopback when throne answers there. One request at most, at session start.
  */
 async function localThrone($: EngineInterface): Promise<string | null> {
-  const own = (await variable($, "THRONE_URL")).replace(/\/+$/, "")
+  const own = (await either($.env.get("THRONE_URL"), $.env.get("LASSO_URL"))).replace(/\/+$/, "")
   if (/^https?:\/\/[^/\s]+$/.test(own)) return own
   try {
     const r = await $.http.fetch(`${LOOPBACK}/api/agent-asks/mine`, {
@@ -187,7 +192,10 @@ async function localThrone($: EngineInterface): Promise<string | null> {
 
 /** `throne llm` on this machine, as throne gave it: only throne knows it reads throne's own database. */
 async function givenLlm($: EngineInterface): Promise<string | null> {
-  const given = (await variable($, "THRONE_LLM_URL")).replace(/\/+$/, "")
+  const given = (await either($.env.get("THRONE_LLM_URL"), $.env.get("LASSO_LLM_URL"))).replace(
+    /\/+$/,
+    "",
+  )
   return /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(given) ? given : null
 }
 
@@ -196,7 +204,8 @@ async function givenLlm($: EngineInterface): Promise<string | null> {
 type Answered = { status: number; text: string; json: any }
 
 /** THRONE_ASKS_QUIET=1: every ask this session files goes without a push (tests, a session the person watches). */
-const quiet = async ($: EngineInterface) => (await variable($, "THRONE_ASKS_QUIET")) === "1"
+const quiet = async ($: EngineInterface) =>
+  (await either($.env.get("THRONE_ASKS_QUIET"), $.env.get("LASSO_ASKS_QUIET"))) === "1"
 
 async function askCall(
   $: EngineInterface,
@@ -404,7 +413,8 @@ async function settleAsk(
 }
 
 async function onAsksCommand($: EngineInterface) {
-  if (!local) return { text: "No throne answers on this machine.", isTextDisplayOnly: true as const }
+  if (!local)
+    return { text: "No throne answers on this machine.", isTextDisplayOnly: true as const }
   await reloadAsks($)
   if (asksError) return { text: asksError, isTextDisplayOnly: true as const }
   if (shownAsks.length === 0) return { text: asksLine(0, false), isTextDisplayOnly: true as const }
@@ -1122,7 +1132,8 @@ async function onStop($: EngineInterface, e: any, next: any) {
       return result
     }
     if (!(await ownTerminal($))) return result
-    if ((await variable($, "THRONE_ASKS_GUARD")) === "0") return result
+    if ((await either($.env.get("THRONE_ASKS_GUARD"), $.env.get("LASSO_ASKS_GUARD"))) === "0")
+      return result
     const said = String(e.last_assistant_message ?? "").trim()
     if (!said) return result
     const open = await askCall($, "GET", "/api/agent-asks/mine?state=open")

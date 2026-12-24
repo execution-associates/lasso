@@ -12,6 +12,7 @@ import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
 import { run as push } from "./push.ts"
+import { run as formerName } from "./former-name.ts"
 
 describe("Throne through Chrome and its public listeners", () => {
   beforeAll(async () => {
@@ -26,6 +27,11 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "settings and a live terminal survive a server restart",
     () => journey("restart", restart),
+    90_000,
+  )
+  test(
+    "an install from before throne had its name keeps its state, agents, asks, jobs and pages",
+    () => journey("former-name", formerName),
     90_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)

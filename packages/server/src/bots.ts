@@ -830,7 +830,8 @@ export class Bots {
     try {
       const gatewayServers = await this.core.gatewayServers?.(spec)
       if (gatewayServers?.length)
-        (params.labels as Record<string, string>)["throne.gatewayServers"] = gatewayServers.join(",")
+        (params.labels as Record<string, string>)["throne.gatewayServers"] =
+          gatewayServers.join(",")
       this.gatewayProblems.delete(row.name)
     } catch (error) {
       const invalid = error instanceof InvalidMcpFile

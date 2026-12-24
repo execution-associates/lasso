@@ -119,7 +119,9 @@ export class HcClient {
   call<T = unknown>(method: string, params: object = {}): Promise<T> {
     if (this.closed) return Promise.reject(new Error("herdr-core is not connected"))
     const id = this.nextId++
-    const message = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params: sent(params) }))
+    const message = Buffer.from(
+      JSON.stringify({ jsonrpc: "2.0", id, method, params: sent(params) }),
+    )
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject })
       this.send(0, Kind.Data, message)

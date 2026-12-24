@@ -14,7 +14,8 @@ export function projectFromPath(cwd: string): string | null {
   const at = (name: string) => parts.indexOf(name)
   // throne's own worktrees: ~/.throne/worktrees/<repo>/<branch>.
   const throne = Math.max(at(".throne"), at(`.${FORMER_NAME}`))
-  if (throne >= 0 && parts[throne + 1] === "worktrees" && parts[throne + 2]) return parts[throne + 2]!
+  if (throne >= 0 && parts[throne + 1] === "worktrees" && parts[throne + 2])
+    return parts[throne + 2]!
   // <repo>/.claude/worktrees/<name> and <repo>/.worktrees/<name>.
   const claude = at(".claude")
   if (claude > 0 && parts[claude + 1] === "worktrees") return parts[claude - 1]!

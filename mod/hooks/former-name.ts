@@ -9,6 +9,3 @@ export const NAMES = "(?:throne|lasso)"
 
 /** `[throne inbox]`, as throne types it, under either name. */
 export const INBOX_MARK = new RegExp(`\\[${NAMES} inbox\\]`)
-
-/** A variable's name before. */
-export const formerVariable = (name: string): string => name.replace(/^THRONE_/, "LASSO_")

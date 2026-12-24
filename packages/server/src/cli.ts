@@ -86,5 +86,3 @@ if (process.argv[2] === "llm") {
 }
 
 await import("./main.ts")
-
-export {}

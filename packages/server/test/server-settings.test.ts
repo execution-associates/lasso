@@ -85,7 +85,9 @@ describe("throne's own settings", () => {
     ).rejects.toThrow("THRONE_PLAN_UPDATE_TIME")
     expect(await settingValue(db, "THRONE_PLAN_BRIEF_TIME")).toBe("")
     await expect(setSettings(db, env, { THRONE_ASK_PUSH: "maybe" })).rejects.toThrow('"1" or "0"')
-    await expect(setSettings(db, env, { THRONE_ACCESS_PORT: "80" })).rejects.toThrow("1024 to 65535")
+    await expect(setSettings(db, env, { THRONE_ACCESS_PORT: "80" })).rejects.toThrow(
+      "1024 to 65535",
+    )
     await expect(setSettings(db, env, { THRONE_ACCESS_PORT: "0.0.0.0:8096" })).rejects.toThrow(
       "1024 to 65535",
     )

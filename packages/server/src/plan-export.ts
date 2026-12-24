@@ -75,7 +75,8 @@ export async function exportPlanDocs(
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
   const lines = (values: ReadonlyArray<unknown>) =>
     values.map((one) => `${JSON.stringify(one)}\n`).join("")
-  const withId = (rows: ReadonlyArray<Row>) => rows.map((row) => ({ ...row.data, throneId: row.id }))
+  const withId = (rows: ReadonlyArray<Row>) =>
+    rows.map((row) => ({ ...row.data, throneId: row.id }))
 
   const areas = await db.all<Row>("SELECT id, data FROM plan_areas ORDER BY id")
   const projects = await db.all<Row>("SELECT id, data FROM plan_projects ORDER BY id")

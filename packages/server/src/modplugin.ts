@@ -27,7 +27,8 @@ async function syncedFromAccount(claudeDir: string): Promise<boolean> {
     const manifest = (await readJson(join(root, account, "manifest.json")).catch(() => null)) as {
       plugins?: ReadonlyArray<{ name?: string }>
     } | null
-    if (manifest?.plugins?.some((one) => one.name === "throne" || one.name === FORMER_NAME)) return true
+    if (manifest?.plugins?.some((one) => one.name === "throne" || one.name === FORMER_NAME))
+      return true
   }
   return false
 }

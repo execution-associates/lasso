@@ -695,7 +695,9 @@ test("a remote bot selects its mod using its own fnox config on start and restar
   for (const run of runs) {
     const argv = run.argv as string[]
     expect(argv.slice(0, 4)).toEqual(["fnox", "exec", "--", "claude"])
-    expect(argv[argv.indexOf("--plugin-dir") + 1]).toMatch(/^\/remote\/\.throne\/mod\/[a-f0-9]{64}$/)
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toMatch(
+      /^\/remote\/\.throne\/mod\/[a-f0-9]{64}$/,
+    )
   }
   expect(JSON.stringify(runs)).not.toContain("/private/config")
 })

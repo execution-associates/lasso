@@ -20,7 +20,7 @@
 // A dialog's asks go to the throne on the session's machine, else through the
 // person's throne connector, where the asker is the session the mod names.
 
-import { FORMER_CONNECTORS } from "./former-name.ts"
+import { FORMER_CONNECTORS, INBOX_MARK } from "./former-name.ts"
 
 /** The person's throne connector, as /mcp lists it. */
 export const CONNECTOR = "claude.ai throne"
@@ -380,6 +380,11 @@ export function blockedAnswer(call: string, choice: string): string {
 /** The ask id and choice of each `[throne inbox]` line in a prompt. */
 export function inboxAnswers(text: string): Array<{ id: string; choice: string }> {
   return [
-    ...text.matchAll(/\[(?:throne|lasso) inbox\] (aask_[A-Za-z0-9_-]+) (answered (\S+)|dismissed|expired)/g), // former-name
+    ...text.matchAll(
+      new RegExp(
+        `${INBOX_MARK.source} (aask_[A-Za-z0-9_-]+) (answered (\\S+)|dismissed|expired)`,
+        "g",
+      ),
+    ),
   ].map((m) => ({ id: m[1]!, choice: m[3] ?? m[2]! }))
 }

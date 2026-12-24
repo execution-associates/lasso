@@ -273,7 +273,10 @@ export class SecretLinks {
     }
     const vault = vaults.find((one) => one.id === given.vault || one.name === given.vault)
     if (!vault)
-      throw new SecretLinkError(`${provider.label} has no vault ${given.vault} throne can read`, 404)
+      throw new SecretLinkError(
+        `${provider.label} has no vault ${given.vault} throne can read`,
+        404,
+      )
     let item: ProviderItem | undefined
     if (given.item !== undefined && given.item.trim() !== "") {
       try {

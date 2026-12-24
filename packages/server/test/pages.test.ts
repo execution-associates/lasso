@@ -446,7 +446,9 @@ test("all pages get the bridge, with declared rules escaped in the script", asyn
   await open.run({ path, terminal: "t1" })
   expect(await pageEventsConfig(store, "agent-one", id)).toBeUndefined()
   const plain = await get("agent-one", id)
-  expect(plain.headers.get("throne-page-version")).not.toBe(answer.headers.get("throne-page-version"))
+  expect(plain.headers.get("throne-page-version")).not.toBe(
+    answer.headers.get("throne-page-version"),
+  )
   expect(await plain.text()).toContain("window.throne.forward([])")
 })
 
@@ -957,9 +959,9 @@ test("an address and name reused by another terminal do not identify the same Pa
     later = { ...first, createdMs: 2 }
   const identity = pageOwnerAt([first], "t1")!.identity
   expect(pageOwnerAt([later], "t1")!.identity).not.toBe(identity)
-  expect(pageOwnerAt([first, agent("t2", "split", { "throne.parent": "t1" })], "t2")!.identity).toBe(
-    identity,
-  )
+  expect(
+    pageOwnerAt([first, agent("t2", "split", { "throne.parent": "t1" })], "t2")!.identity,
+  ).toBe(identity)
 })
 
 test("file bridge survives restart and repeated opens but rotates after closing", async () => {

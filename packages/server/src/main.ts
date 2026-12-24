@@ -1,3 +1,4 @@
+import { adoptFolders } from "./former-name.ts"
 import type { BotPlace } from "@throne/chat-server"
 import { libraryActions } from "./library.ts"
 import { Context, Layer } from "effect"
@@ -194,6 +195,9 @@ import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
 import { Drafts } from "./drafts.ts"
+
+// Before anything opens a folder of throne's: an earlier install's are found.
+adoptFolders()
 
 /** A terminal viewer, a browser DevTools client, or a Doc editor. */
 const modPanes = new ModPanes()

@@ -97,7 +97,12 @@ const code = await (async () => {
     return address
   }
   const agent = terminal(["throne.kind=agent", "throne.project=app"])
-  terminal(["throne.kind=terminal", "throne.project=app", `throne.parent=${agent}`, "throne.by=you"])
+  terminal([
+    "throne.kind=terminal",
+    "throne.project=app",
+    `throne.parent=${agent}`,
+    "throne.by=you",
+  ])
   terminal(["throne.kind=terminal", "throne.project=app"])
   await fetch(`http://127.0.0.1:${port}/api/bots`, {
     method: "POST",

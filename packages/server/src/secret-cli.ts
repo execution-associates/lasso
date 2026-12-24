@@ -234,7 +234,9 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
   } catch (error) {
     if (error instanceof CliError) {
       console.error(
-        error.message.startsWith("throne secret") ? error.message : `throne secret: ${error.message}`,
+        error.message.startsWith("throne secret")
+          ? error.message
+          : `throne secret: ${error.message}`,
       )
       return error.code
     }

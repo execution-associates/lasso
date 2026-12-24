@@ -1451,7 +1451,9 @@ export class Alerts {
         held: r.held === 1,
         hold_until: r.hold_until,
         hold_reason: r.hold_reason,
-        chatChannel: [r.channel, ...channels].some((one) => one !== null && presentName(one) === "throne-chat"),
+        chatChannel: [r.channel, ...channels].some(
+          (one) => one !== null && presentName(one) === "throne-chat",
+        ),
         alerts,
       }
     })

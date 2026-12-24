@@ -517,7 +517,9 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 /// `throne://agent/t7` opens /agent/t7 on the current server.
 fn on_deep_link(app: &AppHandle, urls: &[Url]) {
-    if let Some(url) = urls.iter().find(|url| matches!(url.scheme(), "throne" | "lasso")) // former-name
+    if let Some(url) = urls
+        .iter()
+        .find(|url| matches!(url.scheme(), "throne" | "lasso"))
     {
         let path = format!(
             "{}{}{}",

@@ -6,6 +6,7 @@
 import { checkJobUi, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
 import { envNameRule } from "../fnox.ts"
+import { sdkPackages } from "./former-name.ts"
 import { shapeOf } from "./shape.ts"
 
 const S = Schema
@@ -75,7 +76,6 @@ export type BotTarget = typeof BotTarget.Type
 /** The script shown for a job that fires a bot. Throne does what it says itself (runner.ts's firePart). */
 export const botTargetCode = `// Fires the bot its spec's bot names: its prompt, or its watch's command's output.
 import { job } from "throne/jobs"
-import { sdkPackages } from "./former-name.ts"
 
 export default job({ run: (ctx) => ctx.botJob() })
 `

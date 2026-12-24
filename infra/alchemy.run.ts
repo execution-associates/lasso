@@ -100,7 +100,9 @@ const ADMIN_EMAILS = (optional("THRONE_ADMIN_EMAILS") ?? "")
   .map((one) => one.trim())
   .filter((one) => one !== "")
 if (target === "host" && ACCESS_APP_ID === undefined && ADMIN_EMAILS.length === 0) {
-  throw new Error("THRONE_ADMIN_EMAILS is not set: a new Access application needs someone it admits")
+  throw new Error(
+    "THRONE_ADMIN_EMAILS is not set: a new Access application needs someone it admits",
+  )
 }
 // Cloudflare's "Access: Apps and Policies Write" permission group at account
 // scope, the same id in every account. The name alone resolves to the
@@ -200,10 +202,7 @@ const machine = (runtime?: {
         .replace(/^/, `mkdir -p ${Host.quote(`${account.home}/.local/bin`)} && `)
         .concat(
           "\n",
-          formerLinks(
-            Host.quote(`${account.home}/.local/bin`),
-            Host.quote(`${installDir}/throne`),
-          ),
+          formerLinks(Host.quote(`${account.home}/.local/bin`), Host.quote(`${installDir}/throne`)),
         ),
       triggers: [installDir],
     })

@@ -775,7 +775,10 @@ test("a resume keeps a picked model on throne's gateway after the pool changes, 
     ANTHROPIC_MODEL: "refuseless/glm-5",
     CLAUDE_CODE_SUBAGENT_MODEL: "refuseless/glm-5",
   })
-  expect(resumed.labels).toMatchObject({ "throne.gateway": "1", "throne.model": "refuseless/glm-5" })
+  expect(resumed.labels).toMatchObject({
+    "throne.gateway": "1",
+    "throne.model": "refuseless/glm-5",
+  })
   // Archived is the same: its model, on the gateway, again.
   const parked = (await deps.parked.park(ended, {
     id: "abc",
@@ -948,8 +951,14 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   })
   expect(profiled.text).toContain("omp uses its own providers")
   expect(
-    (await tool("create_agent", { project: "throne", prompt: "x", harness: "omp", effort: "ultra" }))
-      .text,
+    (
+      await tool("create_agent", {
+        project: "throne",
+        prompt: "x",
+        harness: "omp",
+        effort: "ultra",
+      })
+    ).text,
   ).toContain("omp's thinking levels")
   // Claude Code takes its own --model and --effort, kept on the terminal for a resume.
   const sized = await tool("create_agent", {
@@ -997,7 +1006,12 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   const look = join(lookHome, ".throne/claude-look")
   process.env.HOME = lookHome
   try {
-    await tool("create_agent", { project: "throne", prompt: "y", checkout: "none", scheme: "light" })
+    await tool("create_agent", {
+      project: "throne",
+      prompt: "y",
+      checkout: "none",
+      scheme: "light",
+    })
     expect(runs.at(-1)).toMatchObject({
       argv: [
         "claude",
@@ -1038,7 +1052,8 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     (await tool("create_agent", { project: "throne", prompt: "x", extraArgs: `--x "open` })).text,
   ).toContain("not closed")
   expect(
-    (await tool("create_agent", { project: "throne", prompt: "x", attachments: ["rel/path"] })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", attachments: ["rel/path"] }))
+      .text,
   ).toContain("absolute paths")
   expect(
     (await tool("create_agent", { project: "throne", prompt: "x", advisor: true })).text,
@@ -1316,7 +1331,10 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
   child.terminals.push(...terminals.slice(1))
   await child.tool("create_agent", { fork: true, caller: "t2", prompt: "x" })
   expect(child.runs.at(-1)?.argv).toContain("s-child")
-  expect(child.runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t2", "throne.forkFrom": "t2" })
+  expect(child.runs.at(-1)?.labels).toMatchObject({
+    "throne.parent": "t2",
+    "throne.forkFrom": "t2",
+  })
   // get_agent and list_agents say what it was forked from.
   terminals.push(terminal("t3", { labels: run.labels as Record<string, string> }))
   const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
@@ -1449,7 +1467,9 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t7" })
   expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
   // The bot's agents' own children and forks nest under them, the sidebar's second level.
-  terminals.push(terminal("t8", { labels: { "throne.kind": "agent", "throne.parent": "bot:stub" } }))
+  terminals.push(
+    terminal("t8", { labels: { "throne.kind": "agent", "throne.parent": "bot:stub" } }),
+  )
   await tool("create_agent", { fork: true, caller: "t8", prompt: "x" })
   expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t8", "throne.forkOf": "s-kid" })
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t8" })
@@ -2086,7 +2106,11 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
     argv: ["claude", "--continue"],
     cwd: "/p/exa/throne/wt",
     stay: true,
-    labels: { "throne.kind": "agent", "throne.title": "fix it", "throne.checkout": "/p/exa/throne/wt" },
+    labels: {
+      "throne.kind": "agent",
+      "throne.title": "fix it",
+      "throne.checkout": "/p/exa/throne/wt",
+    },
   })
   expect(w.calls).toContain('terminal.rm {"terminal":"t3"}')
   expect(w.calls.some((one) => one.startsWith("terminal.kill"))).toBe(false)
@@ -2420,7 +2444,11 @@ test("omp discovers granted servers without dirtying git and loads skill directo
   expect(git("status", "--porcelain")).toBe("")
   expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
   terminals.push(
-    terminal("t5", { cwd, live: false, labels: { "throne.kind": "agent", "throne.harness": "omp" } }),
+    terminal("t5", {
+      cwd,
+      live: false,
+      labels: { "throne.kind": "agent", "throne.harness": "omp" },
+    }),
   )
   await registry.set({ principal: "agent:t5", kind: "skill", target: "summarize", tools: null })
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)

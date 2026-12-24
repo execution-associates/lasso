@@ -166,7 +166,7 @@ test("a conversation goes as Codex sends it: instructions, the system as develop
           role: "assistant",
           content: [
             { type: "thinking", thinking: "hmm", signature },
-            { type: "thinking", thinking: "not mine", signature: "throne-llm:other/x" },
+            { type: "thinking", thinking: "not mine", signature: "lasso-llm:other/x" },
             { type: "text", text: "Calling" },
             { type: "tool_use", id: "call_1", name: "mcp__throne chat__reply", input: { a: 1 } },
           ],

@@ -45,32 +45,35 @@ async function store() {
   return { root, folder, env, key }
 }
 
-test.skipIf(!fnox)("a store throne makes keeps secrets encrypted to the bot's own key", async () => {
-  const { folder, env, key } = await store()
-  expect(await env.list()).toEqual([])
-  expect(await env.exists()).toBe(false)
-  // The value goes in on stdin, never in an argument; fnox trims surrounding whitespace.
-  await env.set("ISB_TOKEN", "  s3cret value\n")
-  await env.set("MODE", "quiet", false)
-  const file = await readFile(join(folder, "fnox.toml"), "utf8")
-  expect(file).toContain(key.recipient)
-  expect(file).not.toContain("s3cret")
-  expect(file).toContain('value = "quiet"')
-  expect((await stat(join(folder, "fnox.toml"))).mode & 0o777).toBe(0o600)
-  expect(await env.list()).toEqual([
-    { name: "ISB_TOKEN", secret: true, provider: "throne" },
-    // A plain value is shown; a secret never is.
-    { name: "MODE", secret: false, provider: "plain", value: "quiet" },
-  ])
-  expect(await env.get("ISB_TOKEN")).toBe("s3cret value")
-  // A value that was plain becomes a secret when it is set again as one.
-  await env.set("MODE", "loud")
-  expect((await env.list()).find((one) => one.name === "MODE")?.secret).toBe(true)
-  await env.remove("MODE")
-  expect((await env.list()).map((one) => one.name)).toEqual(["ISB_TOKEN"])
-  await expect(env.get("MODE")).rejects.toMatchObject({ status: 404 })
-  await expect(env.set("BAD NAME", "x")).rejects.toMatchObject({ status: 400 })
-})
+test.skipIf(!fnox)(
+  "a store throne makes keeps secrets encrypted to the bot's own key",
+  async () => {
+    const { folder, env, key } = await store()
+    expect(await env.list()).toEqual([])
+    expect(await env.exists()).toBe(false)
+    // The value goes in on stdin, never in an argument; fnox trims surrounding whitespace.
+    await env.set("ISB_TOKEN", "  s3cret value\n")
+    await env.set("MODE", "quiet", false)
+    const file = await readFile(join(folder, "fnox.toml"), "utf8")
+    expect(file).toContain(key.recipient)
+    expect(file).not.toContain("s3cret")
+    expect(file).toContain('value = "quiet"')
+    expect((await stat(join(folder, "fnox.toml"))).mode & 0o777).toBe(0o600)
+    expect(await env.list()).toEqual([
+      { name: "ISB_TOKEN", secret: true, provider: "throne" },
+      // A plain value is shown; a secret never is.
+      { name: "MODE", secret: false, provider: "plain", value: "quiet" },
+    ])
+    expect(await env.get("ISB_TOKEN")).toBe("s3cret value")
+    // A value that was plain becomes a secret when it is set again as one.
+    await env.set("MODE", "loud")
+    expect((await env.list()).find((one) => one.name === "MODE")?.secret).toBe(true)
+    await env.remove("MODE")
+    expect((await env.list()).map((one) => one.name)).toEqual(["ISB_TOKEN"])
+    await expect(env.get("MODE")).rejects.toMatchObject({ status: 404 })
+    await expect(env.set("BAD NAME", "x")).rejects.toMatchObject({ status: 400 })
+  },
+)
 
 test.skipIf(!fnox)(
   "the session runs under fnox exec with the bot's own key, whatever the login shell sets",

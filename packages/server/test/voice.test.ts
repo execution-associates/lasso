@@ -246,7 +246,9 @@ test("list_hosts names this machine and the others; list_repos is list_projects"
     "devbox",
     "macmini",
   ])
-  expect((await tool("list_repos")).json().repos).toEqual([{ name: "exa/throne", path: "/p/throne" }])
+  expect((await tool("list_repos")).json().repos).toEqual([
+    { name: "exa/throne", path: "/p/throne" },
+  ])
   expect((await tool("list_repos", { host: "macmini" })).json().repos).toEqual([])
 })
 

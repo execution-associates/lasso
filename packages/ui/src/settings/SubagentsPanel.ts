@@ -241,7 +241,10 @@ export const SubagentsPanel = Html.component({
       model.editing !== null &&
       h.form
         .class("subagent-form flex flex-col gap-3 border-t border-line pt-4")
-        .attr("aria-label", model.editing === "new" ? "Add a subagent" : `Edit throne:${draft.name}`)
+        .attr(
+          "aria-label",
+          model.editing === "new" ? "Add a subagent" : `Edit throne:${draft.name}`,
+        )
         .on("submit", M.Submitted(), { preventDefault: true })
         .children(
           field("name", "Name", "name", "deepseek-flash"),

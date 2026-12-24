@@ -3216,7 +3216,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         ),
       }),
       run: async ({ name, wait_seconds }): Promise<{ check: ChannelCheck }> => {
-        if (!deps.channelWatch) throw new ActionError("this throne does not watch bot channels", 409)
+        if (!deps.channelWatch)
+          throw new ActionError("this throne does not watch bot channels", 409)
         await bots.get(name)
         const ms = Math.min(600, Math.max(0, wait_seconds ?? 0)) * 1000
         return {

@@ -38,7 +38,8 @@ const fileLimit = 256 * 1024
 const filesLimit = 200
 
 export const themesDir = (env: NodeJS.ProcessEnv = process.env): string =>
-  env.THRONE_THEMES_DIR || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "throne", "themes")
+  env.THRONE_THEMES_DIR ||
+  join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "throne", "themes")
 
 /** How the folder is named to a person: under ~ when it is. */
 export const shownDir = (dir: string): string => {

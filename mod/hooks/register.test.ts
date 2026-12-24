@@ -1,6 +1,7 @@
 // Run with: claude plugin test mod
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
 // the engine: the environment, the network, the connector and the dialog itself.
+import { CONNECTORS } from "./asks.ts"
 import { describe, expect, test } from "claude-code/testing"
 
 declare const setTimeout: (fn: () => void, ms: number) => unknown
@@ -511,6 +512,8 @@ describe("finding throne", () => {
       // Whether this is a cloud session, which waits for its connector as it starts.
       "CLAUDE_CODE_REMOTE",
       "HC_TERMINAL_ID",
+      "LASSO_ASKS_QUIET", // former-name
+      "LASSO_URL", // former-name
       "THRONE_ASKS_QUIET",
       "THRONE_URL",
     ])
@@ -745,7 +748,7 @@ describe("AskUserQuestion, through the person's throne connector", () => {
     expect((await ask($)).result).toBe("from the terminal")
     expect((await ask($)).result).toBe("from the terminal")
     // The session's start (the subagent types) and the first dialog.
-    expect(w.connects).toEqual(["claude.ai throne", "throne", "claude.ai throne", "throne"])
+    expect(w.connects).toEqual([...CONNECTORS, ...CONNECTORS])
     expect(w.called).toEqual([])
   })
 
@@ -1373,7 +1376,7 @@ describe("subagent types with no throne on this machine", () => {
     expect(w.logs[0]).toContain("had not joined")
     expect(w.logs[0]).toContain("failed")
     // The session's start and its twelve looks, each by both names.
-    expect(w.connects.length).toBe(26)
+    expect(w.connects.length).toBe(13 * CONNECTORS.length)
     // What it saw is left where whoever debugs it can read it.
     const trace = w.written["/tmp/throne-mod-start.log"] ?? ""
     expect(trace).toContain("claude.ai throne: failed")
@@ -1402,7 +1405,7 @@ describe("subagent types with no throne on this machine", () => {
   test("outside the cloud a session with no connector starts at once", async ($, on) => {
     const w = world(on, { throne: false, connector: false })
     await start($)
-    expect(w.connects.length).toBe(2)
+    expect(w.connects.length).toBe(CONNECTORS.length)
     expect(w.logs).toEqual([])
   })
 })

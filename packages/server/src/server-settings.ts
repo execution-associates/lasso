@@ -359,7 +359,9 @@ const writeJson = (db: Db, key: string, value: Record<string, string>) =>
 export async function planScheduleSettings(db: Db) {
   const values = await readJson(db, kvKey)
   return {
-    timeZone: values[formerName("THRONE_PLAN_TIME_ZONE")] || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    timeZone:
+      values[formerName("THRONE_PLAN_TIME_ZONE")] ||
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
     enabled: values[formerName("THRONE_PLAN_BRIEFS")] !== "0",
     weekday: values[formerName("THRONE_PLAN_BRIEF_TIME")] || "08:00",
     friday: values[formerName("THRONE_PLAN_UPDATE_TIME")] || "15:00",
@@ -389,7 +391,8 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 /** The digest a setting was last brought in at; a secret's lives with the secrets, like the secret. */
 const importedDigest = async (db: Db, seen: Record<string, string>, setting: ServerSetting) =>
-  setting.kind === "secret" ? await readSecret(db, `${formerName(setting.name)}#imported`)
+  setting.kind === "secret"
+    ? await readSecret(db, `${formerName(setting.name)}#imported`)
     : seen[formerName(setting.name)]
 const rememberDigest = async (
   db: Db,
@@ -397,7 +400,8 @@ const rememberDigest = async (
   setting: ServerSetting,
   value: string,
 ): Promise<void> => {
-  if (setting.kind === "secret") await writeSecret(db, `${formerName(setting.name)}#imported`, digest(value))
+  if (setting.kind === "secret")
+    await writeSecret(db, `${formerName(setting.name)}#imported`, digest(value))
   else seen[formerName(setting.name)] = digest(value)
 }
 

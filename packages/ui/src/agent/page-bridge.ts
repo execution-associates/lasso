@@ -176,7 +176,12 @@ export function listenToPage(
   let documentVersion = 0
   const receive = (event: MessageEvent) => {
     const source = frame.contentWindow
-    if (!source || event.source !== source || (event.data?.throne ?? event.data?.[FORMER_NAME]) !== 1) return
+    if (
+      !source ||
+      event.source !== source ||
+      (event.data?.throne ?? event.data?.[FORMER_NAME]) !== 1
+    )
+      return
     const origin = target(args)
     if (
       origin === "*" ? !args.secret || event.data.secret !== args.secret : origin !== event.origin

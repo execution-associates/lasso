@@ -354,7 +354,10 @@ describe("the band above the prompt", () => {
     expect(await list.find({ type: "Text", text: /Heads up/ })).toBeDefined()
     expect(await list.find({ type: "Text", text: /Ship it/ })).toBeUndefined()
     await list.unmount()
-    list = await $.ui.mount({ ...LIST, props: { ...BAND.props, rows: [row("throne", "Ship it?")] } })
+    list = await $.ui.mount({
+      ...LIST,
+      props: { ...BAND.props, rows: [row("throne", "Ship it?")] },
+    })
     expect(await list.find({ type: "Text", text: /Ship it/ })).toBeDefined()
     await list.unmount()
   })

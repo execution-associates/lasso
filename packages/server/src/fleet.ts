@@ -7,6 +7,7 @@ import type {
   QueuedMessage,
   Terminal,
 } from "@throne/protocol"
+import { presentRecords } from "@throne/protocol"
 import { HcClient } from "./hc.ts"
 import { GitProjects, projectFromPath } from "./project-of.ts"
 

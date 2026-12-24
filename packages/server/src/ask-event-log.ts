@@ -127,7 +127,8 @@ export function eventLineOf(row: EventRow): AskEventLine {
   const deadline = agent ? isoMs(a.deadline_ms) : isoMs(a.deadline_at)
   const by = row.settled_by?.split(":") ?? []
   const settled: SettledBy | undefined =
-    (by[0] === "throne" || by[0] === FORMER_NAME) && (row.kind === "withdrawn" || row.kind === "expired")
+    (by[0] === "throne" || by[0] === FORMER_NAME) &&
+    (row.kind === "withdrawn" || row.kind === "expired")
       ? "throne"
       : row.kind === "answered" || row.kind === "dismissed" || row.kind === "reopened"
         ? "person"

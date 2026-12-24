@@ -132,7 +132,11 @@ test("send: a reference is read once, not on every push", async () => {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
   process.env.THRONE_APNS_TEST_KEY = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
   const apns = new Apns({
-    settings: () => ({ keyId: "KEY1234567", teamId: "TEAM123456", key: "env:THRONE_APNS_TEST_KEY" }),
+    settings: () => ({
+      keyId: "KEY1234567",
+      teamId: "TEAM123456",
+      key: "env:THRONE_APNS_TEST_KEY",
+    }),
     request: async () => ({ status: 200 }),
   })
   const notice = JSON.stringify({ title: "a", body: "b", tag: "t", url: "/" })

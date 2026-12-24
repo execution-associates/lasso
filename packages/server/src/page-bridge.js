@@ -328,7 +328,13 @@
     channel.port1.onmessage = receive
     // An older shell replies on the window. Never accept data on that channel.
     window.addEventListener("message", ({ source, data }) => {
-      if (source !== window.parent || (data?.throne ?? data?.[former]) !== 1 || data.type !== "hello" || hello) return
+      if (
+        source !== window.parent ||
+        (data?.throne ?? data?.[former]) !== 1 ||
+        data.type !== "hello" ||
+        hello
+      )
+        return
       const notice = document.createElement("div")
       notice.setAttribute("role", "alert")
       notice.textContent = "Reload the throne tab to reconnect this Page."

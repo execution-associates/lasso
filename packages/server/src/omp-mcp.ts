@@ -43,7 +43,8 @@ function read(path: string): File {
   if (!lstatSync(path).isFile()) throw new ActionError(`Expected a regular file at ${path}`)
   try {
     const file: File = JSON.parse(readFileSync(path, "utf8"))
-    if (object(file) && (file.mcpServers === undefined || object(file.mcpServers))) return present(file)
+    if (object(file) && (file.mcpServers === undefined || object(file.mcpServers)))
+      return present(file)
   } catch {}
   throw new ActionError(`Cannot merge MCP servers into ${path}`)
 }

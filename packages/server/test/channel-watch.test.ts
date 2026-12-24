@@ -18,7 +18,11 @@ const whatsapp = stdio("whatsapp-channel", ["run", "/x/flaco/whatsapp-channel.ts
 const gmail = stdio("gmail-channel", ["run", "/x/gmail-channel/src/shim/server.ts"])
 const throne = "http://127.0.0.1:8390"
 const now = 10_000_000
-const proc = (pid: number, server: BotMcpServer, pushUrl: string | null = throne): ChildProcess => ({
+const proc = (
+  pid: number,
+  server: BotMcpServer,
+  pushUrl: string | null = throne,
+): ChildProcess => ({
   pid,
   args: `bun ${server.args.join(" ")}`,
   pushUrl,

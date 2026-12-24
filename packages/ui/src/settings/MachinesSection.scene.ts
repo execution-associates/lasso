@@ -44,7 +44,10 @@ describe("MachinesSection", () => {
           listed([
             machine("server"),
             machine("laptop", { state: "ssh: connection refused", target: "you@laptop" }),
-            machine("throne-bot-stub", { via: true, target: "isb exec -i throne-bot-stub -- sh -c" }),
+            machine("throne-bot-stub", {
+              via: true,
+              target: "isb exec -i throne-bot-stub -- sh -c",
+            }),
           ]),
         )
           .expect(table)

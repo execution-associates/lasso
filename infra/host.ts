@@ -35,7 +35,8 @@ const newerInstalled = async (checkout: string): Promise<boolean> => {
     home,
   )
   const dest =
-    process.env.THRONE_INSTALL_DIR || join(process.env.THRONE_HOST_HOME || home, ".local/share/throne")
+    process.env.THRONE_INSTALL_DIR ||
+    join(process.env.THRONE_HOST_HOME || home, ".local/share/throne")
   const user = process.env.THRONE_HOST_USER || (attempt(["id", "-un"]) ?? "")
   const version = JSON.parse(await output(["git", "show", "HEAD:package.json"], { cwd: checkout }))
     .version as string

@@ -256,7 +256,9 @@ const UiFrame = Mount.makeStream(
           const channel = new MessageChannel()
           port = channel.port1
           port.onmessage = asked
-          frame.contentWindow?.postMessage({ throneJob: 1, type: "port", key }, "*", [channel.port2])
+          frame.contentWindow?.postMessage({ throneJob: 1, type: "port", key }, "*", [
+            channel.port2,
+          ])
           post({ type: "data", data: JSON.parse(data) })
         }
         yield* Effect.acquireRelease(

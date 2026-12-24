@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { BotSpec } from "@throne/protocol"
+import { type BotSpec, FORMER_NAME } from "@throne/protocol"
 import { localFolder } from "../src/folder.ts"
 import { entries } from "../src/gateway-handoff.ts"
 import { removeStaleBrowserEntries } from "../src/stale-browser-entries.ts"
@@ -437,4 +437,39 @@ test("a start connects no bot that was not, and takes over no server of its own"
   await writeFile(join(folder, ".mcp.json"), own)
   expect(await refresh()).toBe(false)
   expect(await readFile(join(folder, ".mcp.json"), "utf8")).toBe(own)
+})
+
+test("a bot connected before throne had its name keeps its tokens under the present ones", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "former-name-"))
+  const s = services()
+  s.chat.valid.add("pb_old")
+  s.tools.valid.add("lbt_old")
+  const own = { type: "http", url: "https://example.test/mcp" }
+  const entry = (path: string, token: string) => ({
+    type: "http",
+    url: `http://127.0.0.1:8390${path}`,
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  const file = join(folder, ".mcp.json")
+  const read = async () => JSON.parse(await readFile(file, "utf8")).mcpServers
+  await writeFile(
+    file,
+    JSON.stringify({
+      mcpServers: {
+        [`${FORMER_NAME}-chat`]: entry("/mcp", "pb_old"),
+        [FORMER_NAME]: entry("/bot-mcp", "lbt_old"),
+        mine: own,
+      },
+    }),
+  )
+  expect(await refreshChat(bot(folder), settings(s).chat, localFolder(folder))).toBe(true)
+  expect(await read()).toEqual({
+    "throne-chat": entry("/mcp", "pb_old"),
+    throne: entry("/bot-mcp", "lbt_old"),
+    mine: own,
+  })
+  // A server of the bot's own by the former name is left to it.
+  await writeFile(file, JSON.stringify({ mcpServers: { [FORMER_NAME]: own } }))
+  await connectBot(bot(folder), settings(s), localFolder(folder))
+  expect((await read())[FORMER_NAME]).toEqual(own)
 })

@@ -39,7 +39,14 @@ import {
   toolInputSchema,
   type WatchRun,
 } from "@throne/chat-protocol"
-import { FORMER_NAME, mcpMediaError, prefix, RpcError, validateVersion, versions } from "@throne/protocol"
+import {
+  FORMER_NAME,
+  mcpMediaError,
+  prefix,
+  RpcError,
+  validateVersion,
+  versions,
+} from "@throne/protocol"
 import { ApiError, notFound, unauthorized } from "./errors.ts"
 import { instructions } from "./instructions.ts"
 import type { BotAuth, Store } from "./store.ts"
@@ -159,10 +166,7 @@ const CONTROL =
   // oxlint-disable-next-line eslint/no-control-regex -- control characters are what it strips
   /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
 /** A bracket, at the start of a body, that opens as one of throne's marks does. */
-const OPENS = new RegExp(
-  `^\\s*\\[\\s*(?:chat|webhook|(?:throne|${FORMER_NAME})\\s+inbox)\\b`,
-  "i",
-)
+const OPENS = new RegExp(`^\\s*\\[\\s*(?:chat|webhook|(?:throne|${FORMER_NAME})\\s+inbox)\\b`, "i")
 /** A whole mark: `[throne inbox]`, or a chat or webhook one with its quoted name or attributes. */
 const MARK = new RegExp(
   `^\\s*\\[\\s*(?:(?:throne|${FORMER_NAME})\\s+inbox\\s*|(?:chat|webhook)\\b[^\\]]*["=][^\\]]*)\\]\\s*`,

@@ -261,9 +261,9 @@ describe("names and groups", () => {
     expect(isTerminal(terminal("t1", { program: "omp" }))).toBe(false)
     expect(isTerminal(terminal("t1"))).toBe(false)
     // claude exited and its shell took the foreground: a terminal, until `claude -c`.
-    expect(isTerminal(terminal("t1", { program: "bash", labels: { "throne.kind": "agent" } }))).toBe(
-      true,
-    )
+    expect(
+      isTerminal(terminal("t1", { program: "bash", labels: { "throne.kind": "agent" } })),
+    ).toBe(true)
     expect(
       isTerminal(terminal("t1", { program: "claude", labels: { "throne.kind": "agent" } })),
     ).toBe(false)
@@ -298,9 +298,9 @@ describe("child terminals", () => {
     expect(addresses(agents(fleet))).toEqual(["t1"])
     expect(addresses(childrenOf(fleet, "t1"))).toEqual(["t2"])
     expect(starterOf(kid)).toBe("agent")
-    expect(starterOf(terminal("t3", { labels: { "throne.parent": "t1", "throne.by": "you" } }))).toBe(
-      "you",
-    )
+    expect(
+      starterOf(terminal("t3", { labels: { "throne.parent": "t1", "throne.by": "you" } })),
+    ).toBe("you")
   })
 
   it("nest under their parent and leave the top level", () => {
@@ -343,7 +343,11 @@ describe("child terminals", () => {
   it("an agent working for a bot (its fork) nests under the bot by name; a bot and its fork are forkable", () => {
     const bot = terminal("t1", { labels: { "throne.kind": "bot", "throne.bot": "stub" } })
     const fork = terminal("t4", {
-      labels: { "throne.kind": "agent", "throne.parent": botParentKey("stub"), "throne.forkOf": "s" },
+      labels: {
+        "throne.kind": "agent",
+        "throne.parent": botParentKey("stub"),
+        "throne.forkOf": "s",
+      },
     })
     const fleet = world(bot, fork)
     expect(botParentOf(fork)).toBe("stub")

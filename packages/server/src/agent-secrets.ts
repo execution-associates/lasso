@@ -819,7 +819,8 @@ export async function serveSecretValues(
   const names = strings(body?.names)
   if (!names) return Response.json({ error: "expected { names: string[] }" }, { status: 400 })
   if (names.length > 200) return Response.json({ error: "at most 200 at once" }, { status: 400 })
-  const reader = (headerOf(request.headers, "x-throne-reader") ?? "").trim().slice(0, 200) || shellCaller
+  const reader =
+    (headerOf(request.headers, "x-throne-reader") ?? "").trim().slice(0, 200) || shellCaller
   const answer = await secrets.values(names, body?.fresh === true, reader)
   return Response.json(answer, {
     status:

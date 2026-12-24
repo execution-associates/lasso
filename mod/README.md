@@ -41,12 +41,12 @@ Where a throne is on the session's machine, the session also has:
 
 ## How it finds throne
 
-| Where the session runs                      | How asks reach throne                                                             | Who the card says asked                                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| On throne's machine                          | HTTP, to the address throne gave the session (`THRONE_URL`) or throne's loopback    | The agent's title and a link to it, or `Claude Code in <folder> on <machine>` outside throne's terminals |
-| Anywhere else, with the throne connector     | The connector (`claude.ai throne`), over Claude Code's own connection and sign-in | `Claude Code in <folder> on <machine>`                                                                  |
-| One of throne's terminals on another machine | Not filed: throne shows that terminal's dialogs itself                            |                                                                                                         |
-| Anywhere else                               | Not filed                                                                        |                                                                                                         |
+| Where the session runs                       | How asks reach throne                                                             | Who the card says asked                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| On throne's machine                          | HTTP, to the address throne gave the session (`THRONE_URL`) or throne's loopback  | The agent's title and a link to it, or `Claude Code in <folder> on <machine>` outside throne's terminals |
+| Anywhere else, with the throne connector     | The connector (`claude.ai throne`), over Claude Code's own connection and sign-in | `Claude Code in <folder> on <machine>`                                                                   |
+| One of throne's terminals on another machine | Not filed: throne shows that terminal's dialogs itself                            |                                                                                                          |
+| Anywhere else                                | Not filed                                                                         |                                                                                                          |
 
 The loopback is asked once, at session start. The connector is not touched until a dialog comes up; one that does not answer is left alone for five minutes.
 

@@ -234,46 +234,48 @@ describe("Settings › Server", () => {
     }),
   )
 
-  it.effect("Set up with Cloudflare connects throne's own application, once changes are saved", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ServerPanel, { parts: ["remote", "admins"] })
-      s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
-      const connect = HtmlLocator.role("button", { name: "Set up with Cloudflare" })
-      // Unsaved changes first: it works from what is saved.
-      s.type(HtmlLocator.role("textbox", { name: "Admins" }), "you@example.com")
-      s.expect(connect).toHaveAttribute("disabled", "")
-      s.type(HtmlLocator.role("textbox", { name: "Admins" }), "me@example.com")
-      s.click(connect).expectExact(ConnectAccess)
-      s.resolve(
-        ConnectAccess,
-        ServerPanelMessage.FailedSave({
-          reason: "throne has no public hostname: set the Public host name first",
-          part: "remote",
-        }),
-      )
-      s.expect(
-        Locator.text("throne has no public hostname: set the Public host name first"),
-      ).toExist()
-      s.click(connect).expectExact(ConnectAccess)
-      s.resolve(
-        ConnectAccess,
-        ServerPanelMessage.SucceededConnect({
-          loaded: {
-            ...loaded,
-            accessListener: {
-              address: "127.0.0.1:8096",
-              listening: true,
-              from: "settings",
-              problem: null,
+  it.effect(
+    "Set up with Cloudflare connects throne's own application, once changes are saved",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ServerPanel, { parts: ["remote", "admins"] })
+        s.resolve(LoadServerSettings, ServerPanelMessage.Loaded({ loaded }))
+        const connect = HtmlLocator.role("button", { name: "Set up with Cloudflare" })
+        // Unsaved changes first: it works from what is saved.
+        s.type(HtmlLocator.role("textbox", { name: "Admins" }), "you@example.com")
+        s.expect(connect).toHaveAttribute("disabled", "")
+        s.type(HtmlLocator.role("textbox", { name: "Admins" }), "me@example.com")
+        s.click(connect).expectExact(ConnectAccess)
+        s.resolve(
+          ConnectAccess,
+          ServerPanelMessage.FailedSave({
+            reason: "throne has no public hostname: set the Public host name first",
+            part: "remote",
+          }),
+        )
+        s.expect(
+          Locator.text("throne has no public hostname: set the Public host name first"),
+        ).toExist()
+        s.click(connect).expectExact(ConnectAccess)
+        s.resolve(
+          ConnectAccess,
+          ServerPanelMessage.SucceededConnect({
+            loaded: {
+              ...loaded,
+              accessListener: {
+                address: "127.0.0.1:8096",
+                listening: true,
+                from: "settings",
+                problem: null,
+              },
             },
-          },
-        }),
-      ).emitted(SettingsSectionEvents.Noticed({ text: "Connected throne's Access application." }))
-      s.expect(
-        Locator.text(
-          "Listening for Cloudflare Access on 127.0.0.1:8096: point your tunnel's public hostname at http://127.0.0.1:8096.",
-        ),
-      ).toExist()
-    }),
+          }),
+        ).emitted(SettingsSectionEvents.Noticed({ text: "Connected throne's Access application." }))
+        s.expect(
+          Locator.text(
+            "Listening for Cloudflare Access on 127.0.0.1:8096: point your tunnel's public hostname at http://127.0.0.1:8096.",
+          ),
+        ).toExist()
+      }),
   )
 })

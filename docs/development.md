@@ -1728,28 +1728,28 @@ adds the audience and sets the listener's port to 8096 when none is set
 (`Access.connectFrontDoor`, `cloudflare.ts`). An adopted application's policies
 are never changed.
 
-| setting                                 | section       | applies |                                                                                                                                      |
-| --------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `THRONE_ACCESS_EMAILS`                   | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                        |
+| setting                                   | section       | applies |                                                                                                                                      |
+| ----------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `THRONE_ACCESS_EMAILS`                    | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                        |
 | `THRONE_ACCESS_TEAM`, `THRONE_ACCESS_AUD` | Access        | at once | the Access team and application audiences that are accepted                                                                          |
-| `THRONE_ACCESS_PORT`                     | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port |
-| `THRONE_ACCESS_SERVICE_TOKENS`           | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                       |
-| `THRONE_HOSTNAMES`                       | Access        | at once | extra host names the local listener answers to, comma-separated                                                                      |
-| `THRONE_PUBLIC_HOSTNAME`                 | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `THRONE_HOSTNAMES`)                                  |
-| `THRONE_CLOUDFLARE_API_TOKEN`            | Access        | at once | throne's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                            |
-| `THRONE_CLOUDFLARE_ACCOUNT_ID`           | Access        | at once | the Cloudflare account those apps are in                                                                                             |
-| `THRONE_VAPID_SUBJECT`                   | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                 |
-| `THRONE_ASK_PUSH`                        | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                    |
-| `THRONE_PAGE_PUSH`                       | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                    |
-| `THRONE_PAGE_QUIET_SECONDS`              | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                          |
-| `THRONE_APNS_KEY_P8`                     | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                |
-| `THRONE_APNS_KEY_ID`                     | Notifications | at once | that key's 10-character id                                                                                                           |
-| `THRONE_APNS_TEAM_ID`                    | Notifications | at once | the Apple developer team the key belongs to                                                                                          |
-| `THRONE_APNS_TOPIC`                      | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                      |
-| `THRONE_LAUNCH_SHELL`                    | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                     |
-| `THRONE_MOD_DIR`                         | Machines      | at once | where the throne mod for Claude Code is installed from (default: the release's own)                                                   |
-| `THRONE_NAMING_CLAUDE_MODEL`             | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                             |
-| `THRONE_ADMIN_PERSON`                    | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                    |
+| `THRONE_ACCESS_PORT`                      | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port |
+| `THRONE_ACCESS_SERVICE_TOKENS`            | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                       |
+| `THRONE_HOSTNAMES`                        | Access        | at once | extra host names the local listener answers to, comma-separated                                                                      |
+| `THRONE_PUBLIC_HOSTNAME`                  | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `THRONE_HOSTNAMES`)                                 |
+| `THRONE_CLOUDFLARE_API_TOKEN`             | Access        | at once | throne's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                           |
+| `THRONE_CLOUDFLARE_ACCOUNT_ID`            | Access        | at once | the Cloudflare account those apps are in                                                                                             |
+| `THRONE_VAPID_SUBJECT`                    | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                 |
+| `THRONE_ASK_PUSH`                         | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                    |
+| `THRONE_PAGE_PUSH`                        | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                    |
+| `THRONE_PAGE_QUIET_SECONDS`               | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                          |
+| `THRONE_APNS_KEY_P8`                      | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                |
+| `THRONE_APNS_KEY_ID`                      | Notifications | at once | that key's 10-character id                                                                                                           |
+| `THRONE_APNS_TEAM_ID`                     | Notifications | at once | the Apple developer team the key belongs to                                                                                          |
+| `THRONE_APNS_TOPIC`                       | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                      |
+| `THRONE_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                     |
+| `THRONE_MOD_DIR`                          | Machines      | at once | where the throne mod for Claude Code is installed from (default: the release's own)                                                  |
+| `THRONE_NAMING_CLAUDE_MODEL`              | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                             |
+| `THRONE_ADMIN_PERSON`                     | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                    |
 
 ### Sending a secret to a host
 
@@ -1813,22 +1813,22 @@ What it covers and what it does not:
 
 ### In the environment
 
-| variable              |                                                                                                                                                                                                                |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `THRONE_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                  |
+| variable               |                                                                                                                                                                                                                 |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `THRONE_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                   |
 | `THRONE_LISTEN_ACCESS` | the Access listener's address, which wins over `THRONE_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
-| `THRONE_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
-| `THRONE_STATE_DIR`     | throne's own state (default `~/.throne/state`)                                                                                                                                                                   |
-| `THRONE_DATABASE_URL`  | the Postgres server throne keeps its database on, such as `postgresql://throne@127.0.0.1:5432/throne`, its password in `~/.pgpass` (required)                                                                     |
+| `THRONE_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                               |
+| `THRONE_STATE_DIR`     | throne's own state (default `~/.throne/state`)                                                                                                                                                                  |
+| `THRONE_DATABASE_URL`  | the Postgres server throne keeps its database on, such as `postgresql://throne@127.0.0.1:5432/throne`, its password in `~/.pgpass` (required)                                                                   |
 | `THRONE_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.throne/sdk`)                                                                                                             |
 | `THRONE_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.throne/checkouts`)                                                                                                                                                      |
-| `THRONE_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
+| `THRONE_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                       |
 | `THRONE_MODELS_FILE`   | the mod's subagent types (default `~/.config/throne/models.json`)                                                                                                                                               |
-| `THRONE_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                               |
-| `THRONE_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
+| `THRONE_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                              |
+| `THRONE_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
 | `THRONE_TAP_PORT`      | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
 | `THRONE_RUNNER`        | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
-| `THRONE_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                 |
+| `THRONE_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
 
 ### Bot alerts
 

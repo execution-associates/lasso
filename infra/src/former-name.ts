@@ -30,7 +30,15 @@ export const adoptSettings = (env: Record<string, string | undefined> = process.
 adoptSettings()
 
 /** Resources of the host stack that were the former install's. */
-const former = ["Bin-lasso", "Mod", "Env", "PathLinks", "Unit-lasso", "Unit-lasso-tap", "Unit-lasso-llm"]
+const former = [
+  "Bin-lasso",
+  "Mod",
+  "Env",
+  "PathLinks",
+  "Unit-lasso",
+  "Unit-lasso-tap",
+  "Unit-lasso-llm",
+]
 
 /**
  * Marks the former install's resources in Alchemy's state as kept: the program

@@ -585,7 +585,9 @@ test("header references resolve at use and server deletion clears grants and cre
     expect((await gateway.refresh(s, owner.user)).status).toBe("needs_auth")
     process.env.THRONE_TEST_GATEWAY_ROTATION = "private-typed"
     expect((await gateway.refresh(s, owner.user)).status).toBe("connected")
-    expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain("THRONE_TEST_GATEWAY_ROTATION")
+    expect(JSON.stringify(gateway.view(s, owner.user))).not.toContain(
+      "THRONE_TEST_GATEWAY_ROTATION",
+    )
     process.env.THRONE_TEST_GATEWAY_ROTATION = "private-replaced"
     expect(await gateway.callTool(owner, s.id, "look_up", {})).toEqual(output)
     const changed = await save("headers", { auth: "headers" })

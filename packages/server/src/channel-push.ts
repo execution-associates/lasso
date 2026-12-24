@@ -58,7 +58,8 @@ export function unpinText(
         file,
         server,
         key,
-        was: presentName(key) === "THRONE_URL" && typeof values[key] === "string" ? values[key] : null,
+        was:
+          presentName(key) === "THRONE_URL" && typeof values[key] === "string" ? values[key] : null,
       })
       delete values[key]
     }

@@ -447,7 +447,9 @@ describe("the app on screen", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: thrones })),
+          fleet: fleetOf(
+            terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
+          ),
         }),
       )
       if (s.pending.some((run) => run.command.name === MarkSeen.name))
@@ -1271,7 +1273,9 @@ describe("a chat whose session is not read", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: thrones })),
+          fleet: fleetOf(
+            terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
+          ),
         }),
       )
       if (s.pending.some((run) => run.command.name === MarkSeen.name))
@@ -1542,7 +1546,9 @@ describe("a chat's attachments", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: thrones })),
+          fleet: fleetOf(
+            terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
+          ),
         }),
       )
       if (s.pending.some((run) => run.command.name === MarkSeen.name))
