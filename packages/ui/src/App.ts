@@ -264,6 +264,7 @@ import {
   botRoute,
   botsRoute,
   type BotTab,
+  jobNewRoute,
   jobsRoute,
   logRoute,
   nowRoute,
@@ -920,6 +921,7 @@ const menuItemsOf = (
         { id: "terminal", label: "New terminal", danger: false },
         { id: "task", label: "New task", danger: false, apart: true },
         { id: "doc", label: "New doc", danger: false },
+        { id: "job", label: "New job", danger: false },
       ],
     }
   if (kind === "group") {
@@ -2509,6 +2511,7 @@ export const App = Html.component({
         if (kind === "new") {
           const closed = { ...model, menu: null }
           if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
+          if (message.id === "job") return $.set(closed).run(go(jobNewRoute()))
           if (message.id === "task")
             return $.set({
               ...closed,

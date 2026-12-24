@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import type { System } from "./system.ts"
+import { chooseMenu, type System } from "./system.ts"
 
 interface Run {
   id: string
@@ -118,6 +118,10 @@ export async function run(s: System) {
   })
   assert.equal(saved.job.revision, 1)
   assert.equal(saved.job.spec.code, bundle)
+  // The sidebar's New… menu starts a job.
+  await page.goto(`${base}/jobs`)
+  await chooseMenu(page, ".rail-foot .new-menu", "New job")
+  await page.waitForFunction(() => location.pathname === "/jobs/new")
   await page.goto(`${base}/jobs/coloured%20log`)
   await page.waitForSelector(".job-description p")
   assert.equal(

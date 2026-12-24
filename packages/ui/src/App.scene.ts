@@ -212,6 +212,7 @@ describe("the app on screen", () => {
         s.expect(withClass("rail-jobs")).toHaveAttribute("href", "/jobs")
         s.click(Locator.inside(withClass("rail-foot"), button("New…")))
         s.expect(HtmlLocator.role("menuitem", { name: "New doc" })).toExist()
+        s.expect(HtmlLocator.role("menuitem", { name: "New job" })).toExist()
         s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "doc" }))
         const route = AppRoute.Doc({ params: { id: "d2" } })
         s.resolve(MakeDoc, AppMessage.ClickedGo({ route })).expectHas(Router.Push)

@@ -57,7 +57,8 @@ export async function run(s: System) {
   assert.deepEqual(await find("mangrove"), [])
 
   // In the app: found by its words, opened in place.
-  await page.goto(`${base}/log`)
+  await page.goto(`${base}/jobs`)
+  await page.click('.jobs-tabs a[href="/log"]')
   await page.waitForSelector(".log-entry")
   await page.type(".log-search", "sequoia")
   await page.waitForFunction(() => document.querySelectorAll(".log-entry").length === 1)

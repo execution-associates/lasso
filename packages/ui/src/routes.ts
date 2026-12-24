@@ -164,7 +164,8 @@ export const inJobs = (place: Place): boolean =>
   place.kind === "webhooks" ||
   place.kind === "job" ||
   place.kind === "jobNew" ||
-  place.kind === "run"
+  place.kind === "run" ||
+  place.kind === "log"
 export const botsRoute: AppRoute = AppRoute.Bots()
 
 export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
