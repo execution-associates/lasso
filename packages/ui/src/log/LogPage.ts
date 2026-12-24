@@ -347,10 +347,6 @@ export const LogPage = Html.component({
         title: "Jobs",
         controls: [
           JobsTabs(h, "logs"),
-          ButtonLink(h, href(settingsRoute("server", "log")), {
-            label: "What is kept",
-            hook: "log-settings",
-          }),
         ],
       }),
       h.div.class(bodyClass).children(
@@ -374,6 +370,11 @@ export const LogPage = Html.component({
                 message: M.PickedKind({ kind }),
               })),
             ],
+          }),
+          // Here, not in the bar: the bar has no room for it beside the tabs on a phone.
+          ButtonLink(h, href(settingsRoute("server", "log")), {
+            label: "What is kept",
+            hook: "log-settings",
           }),
         ),
         model.error !== null && Problem(h, model.error),

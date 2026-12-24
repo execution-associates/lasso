@@ -118,6 +118,11 @@ export async function run(s: System) {
   })
   assert.equal(saved.job.revision, 1)
   assert.equal(saved.job.spec.code, bundle)
+  // The sidebar's New… menu starts a job.
+  await page.goto(`${base}/jobs`)
+  await page.click(".rail-foot .new-menu")
+  await page.locator('::-p-aria([name="New job"][role="menuitem"])').click()
+  await page.waitForFunction(() => location.pathname === "/jobs/new")
   await page.goto(`${base}/jobs/coloured%20log`)
   await page.waitForSelector(".job-description p")
   assert.equal(
