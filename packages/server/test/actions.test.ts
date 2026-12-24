@@ -3013,3 +3013,16 @@ test("a permission is answered only while its screen shows the dialog the card s
   expect(later.error).not.toBe(true)
   expect(pressed).toEqual([["1"], ["1"]])
 })
+
+test("create_agent trusts the folder a symlinked path resolves to", async () => {
+  const { tool, runs } = await world({
+    call: async <T>(method: string, params: Record<string, unknown>) =>
+      (method === "machine.exec" && String(params.argv).includes("pwd -P")
+        ? { code: 0, stdout: Buffer.from("/real/work\n").toString("base64") }
+        : {}) as T,
+  })
+  expect((await tool("create_agent", { cwd: "/work", checkout: "none" })).error).toBe(false)
+  expect((runs[0] as { labels: Record<string, string> }).labels["throne.trusted"]).toBe(
+    "/real/work",
+  )
+})
