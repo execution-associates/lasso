@@ -56,6 +56,7 @@ import { ReplyInbox } from "./replies.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { throneActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
+import { resolveTrusted } from "./trusted-folder.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
 import { botLabel, Bots } from "./bots.ts"
@@ -326,9 +327,9 @@ const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
 }
 
 /** Starts a program in a new terminal, from the person's login shell. */
-const runProgram = (params: Record<string, unknown>): Promise<{ address?: string }> => {
+const runProgram = async (params: Record<string, unknown>): Promise<{ address?: string }> => {
   // `stay`: a shell takes the program's place when it exits (agents).
-  const { stay, ...rest } = params
+  const { stay, ...rest } = await resolveTrusted(call, params)
   return call<{ address?: string }>("terminal.run", {
     ...rest,
     env: programEnv(rest.env as Record<string, string> | undefined),

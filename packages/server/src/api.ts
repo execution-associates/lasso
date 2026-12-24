@@ -2050,12 +2050,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             }
           }
           // Whoever started it chose the folder: throne answers its trust dialog.
-          // It is labelled resolved, as the terminal reports it: a symlink in the
-          // path (~/.throne) would otherwise never match.
-          const resolved = await shellOn(machine, ["sh", "-c", 'cd -- "$1" && pwd -P', "sh", cwd])
-            .then((ran) => (ran.code === 0 ? ran.stdout.trim() : ""))
-            .catch(() => "")
-          labels[trustedLabel] = resolved || cwd
+          labels[trustedLabel] = cwd
           if (!omp && !sdk) claude.splice(1, 0, ...(await agentModArgs(machine, cwd, env)))
           const off = await botServersOff(cwd)
           if (off.length > 0) {
