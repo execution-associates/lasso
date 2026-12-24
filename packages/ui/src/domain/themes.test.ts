@@ -6,7 +6,7 @@ import {
   themeFileOfUi,
   themeFileProblems,
   themeJsonSchema,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { describe, expect, it } from "vitest"
 import {
   ansiFromUi,
@@ -67,9 +67,9 @@ describe("the theme file and its JSON Schema", () => {
   })
 
   it("is draft 2020-12 with every field described, so an agent can write a theme from it alone", () => {
-    const schema = themeJsonSchema("https://lasso.example")
+    const schema = themeJsonSchema("https://throne.example")
     expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema")
-    expect(schema.$id).toBe("https://lasso.example/api/theme/schema.json")
+    expect(schema.$id).toBe("https://throne.example/api/theme/schema.json")
     const undescribed: Array<string> = []
     const walk = (node: Record<string, unknown>, path: string) => {
       const props = node.properties as Record<string, Record<string, unknown>> | undefined

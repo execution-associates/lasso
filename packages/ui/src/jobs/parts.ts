@@ -132,7 +132,7 @@ export const JobLink = <M>(h: Html.H<M>, name: string, extra?: string) =>
     .attr("href", href(jobRoute(name)))
     .children(name)
 
-/** An error from lasso, where the page shows it. */
+/** An error from throne, where the page shows it. */
 export const Problem = <M>(h: Html.H<M>, text: string | null) =>
   text !== null && h.p.class("jobs-problem text-13 text-bad").attr("role", "alert").children(text)
 

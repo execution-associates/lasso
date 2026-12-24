@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { readable } from "../../push/match.ts"
 import { writeSecret } from "../../secrets.ts"
 import type { EventOccurrence } from "./beta/schema.ts"
@@ -87,7 +87,7 @@ async function toSource(
       await push?.(source, {
         id: event.eventId,
         at: Date.parse(event.timestamp) || Date.now(),
-        from: sub.server ?? "lasso",
+        from: sub.server ?? "throne",
         title: sub.name,
         text: readable(event.data),
         data: event.data,
@@ -121,9 +121,9 @@ async function enqueue(rt: Journal, sub: Subscription, events: EventOccurrence[]
       await log.record({
         at: Date.parse(event.timestamp) || Date.now(),
         kind: "push",
-        source: sub.server === null ? "lasso" : `mcp:${sub.server}`,
+        source: sub.server === null ? "throne" : `mcp:${sub.server}`,
         externalId: hash([sub.id, event.eventId]),
-        from: sub.server === null ? "lasso" : `server:${sub.server}`,
+        from: sub.server === null ? "throne" : `server:${sub.server}`,
         to:
           target.kind === "agent"
             ? `agent:${target.address}`
@@ -172,11 +172,11 @@ async function notice(
     await rt.push?.(sub.target.id, {
       ...(kind === "terminated" ? { id: `ended:${n}` } : {}),
       title: `${sub.name}: ${kind === "gap" ? "some events may be missing" : "no more events"}`,
-      from: sub.server ?? "lasso",
+      from: sub.server ?? "throne",
       text:
         kind === "gap"
           ? "Delivery was interrupted. Read the source again if every event matters."
-          : `The subscription stopped${sub.last_error ? ` (${sub.last_error})` : ""}. Lasso subscribes again once it may; list_pushes shows how it stands.`,
+          : `The subscription stopped${sub.last_error ? ` (${sub.last_error})` : ""}. Throne subscribes again once it may; list_pushes shows how it stands.`,
     })
     return
   }

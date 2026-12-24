@@ -1,8 +1,8 @@
-// Delivering an Inbox answer to the agent that asked: lasso's record of it,
+// Delivering an Inbox answer to the agent that asked: throne's record of it,
 // the pull that cannot drop one, and the push through herdr-core.
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import type { Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Terminal } from "@throne/protocol"
 import { AgentAsks, type Asker, PUSH_PREFIX, lineOf, pushLine } from "../src/agent-asks.ts"
 import {
   agentAskTools,
@@ -29,7 +29,7 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   status: { state: "idle", kind: null, msg: null },
   statusMs: null,
   turn: 1,
-  labels: { "lasso.kind": "agent" },
+  labels: { "throne.kind": "agent" },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -40,7 +40,7 @@ const SESSION = "aaaaaaaa-1111-2222-3333-444444444444"
 const OTHER = "bbbbbbbb-1111-2222-3333-444444444444"
 const agent: Asker = { address: "t7", title: "Sweep old agents", session: SESSION }
 
-/** A lasso with a fleet it can change, the sessions its terminals run, and what was typed where. */
+/** A throne with a fleet it can change, the sessions its terminals run, and what was typed where. */
 const setup = async () => {
   const db = await memoryStore()
   dbs.push(db)
@@ -82,7 +82,7 @@ const setup = async () => {
 const http =
   (deps: AgentAskDeps) =>
   async (method: string, path: string, headers = {}) => {
-    const request = new Request(`http://lasso.test${path}`, { method, headers })
+    const request = new Request(`http://throne.test${path}`, { method, headers })
     const response = (await serveAgentAsks(request, new URL(request.url), deps)) as Response
     return { status: response.status, text: await response.text() }
   }
@@ -120,8 +120,8 @@ test("a wait that is already running is handed the answer as it lands", async ()
   const b = await ask()
   const waiting = call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=5")
   await Bun.sleep(20)
-  await asks.answer(a, { other: "call it\n lasso-two" })
-  expect((await waiting).text).toBe(`${a} answered - call it lasso-two\n# undelivered\n`)
+  await asks.answer(a, { other: "call it\n throne-two" })
+  expect((await waiting).text).toBe(`${a} answered - call it throne-two\n# undelivered\n`)
   // An answer that lands after that wait is the next one's.
   await asks.answer(b, { choice: "no" })
   const rest = await call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=0")
@@ -133,7 +133,7 @@ test("a cursor that starts at now can no longer lose an answer: it stays undeliv
   const call = http({ asks, terminals: () => [terminal("t7")] })
   const id = await ask()
   await asks.answer(id, { choice: "yes" })
-  // What `--new` asked of a lasso before this: everything settled so far is skipped.
+  // What `--new` asked of a throne before this: everything settled so far is skipped.
   const skipped = await call("GET", "/api/agent-asks/wait?terminal=t7&after=now&timeout=0")
   expect(skipped.text).toBe("# cursor 1\n")
   expect(await asks.deliveryOf(id)).toBeNull()
@@ -178,7 +178,7 @@ test("a: a working Claude Code session is typed into (it queues input); Codex an
   const { asks, ask, world, delivery } = await setup()
   const id = await ask()
   await asks.answer(id, { choice: "yes" })
-  // Codex, or the shell left when the agent exited: no session lasso can name.
+  // Codex, or the shell left when the agent exited: no session throne can name.
   world.terminals = [terminal("t7", { program: "codex" })]
   world.sessions.t7 = undefined
   await delivery().pass()
@@ -193,12 +193,12 @@ test("a: a working Claude Code session is typed into (it queues input); Codex an
   expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
 })
 
-test("a: an omp agent, which has no mod: it names its terminal, lasso reads its session, and the answer is typed into it", async () => {
+test("a: an omp agent, which has no mod: it names its terminal, throne reads its session, and the answer is typed into it", async () => {
   const { asks, world, delivery } = await setup()
   const OMP = "2026-11-29T20-00-00-000Z_0123456789abcdef"
-  // omp runs under the shell lasso starts it in: the label says what the terminal is.
+  // omp runs under the shell throne starts it in: the label says what the terminal is.
   const omp = (address: string, more: Partial<Terminal> = {}) =>
-    terminal(address, { program: "bash", labels: { "lasso.harness": "omp" }, ...more })
+    terminal(address, { program: "bash", labels: { "throne.harness": "omp" }, ...more })
   world.terminals = [omp("t5", { status: { state: "working", kind: null, msg: null } })]
   world.sessions = { t5: { id: OMP } }
   const deps: AgentAskDeps = {
@@ -208,9 +208,9 @@ test("a: an omp agent, which has no mod: it names its terminal, lasso reads its 
     pushes: () => true,
   }
   // Over HTTP with its $HC_TERMINAL_ID alone, as a shell's curl sends it.
-  const request = new Request("http://lasso.test/api/agent-asks/mine", {
+  const request = new Request("http://throne.test/api/agent-asks/mine", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-lasso-terminal": "t5" },
+    headers: { "content-type": "application/json", "x-throne-terminal": "t5" },
     body: JSON.stringify({ question: "Ship?", options: ["Yes", "No"] }),
   })
   const filed = (await (
@@ -246,9 +246,9 @@ test("a: an omp agent, which has no mod: it names its terminal, lasso reads its 
   await delivery().pass()
   expect(world.sent[2]).toEqual({ address: "t8", text: `${PUSH_PREFIX} ${later} answered - yes` })
   // A terminal with no session to read is filed without one, and stays a pull.
-  const bare = new Request("http://lasso.test/api/agent-asks/mine", {
+  const bare = new Request("http://throne.test/api/agent-asks/mine", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-lasso-terminal": "t3" },
+    headers: { "content-type": "application/json", "x-throne-terminal": "t3" },
     body: JSON.stringify({ question: "Bare?" }),
   })
   world.sessions = {}
@@ -273,7 +273,7 @@ test("b: held while the terminal is blocked on a dialog, delivered when it clear
   // Still blocked a pass later: it waits for the fleet to change, and is not retried in a loop.
   await pusher.pass()
   expect(world.sent).toEqual([])
-  // The dialog came up between lasso's look and herdr-core's: herdr-core refuses, nothing is typed.
+  // The dialog came up between throne's look and herdr-core's: herdr-core refuses, nothing is typed.
   world.terminals = [terminal("t7")]
   world.fail = new HcError("t7 is blocked (question)", "blocked", undefined)
   pusher.fleetChanged(world.terminals)
@@ -497,7 +497,7 @@ test("d: exactly once: a pull that has the line, an acknowledged one and a read 
   // `single` is held for the wait, unacknowledged: the push leaves it alone meanwhile.
   await pusher.pass()
   expect(world.sent).toEqual([])
-  // `lasso-ask-wait <id>` prints the same line and acknowledges it.
+  // `throne-ask-wait <id>` prints the same line and acknowledges it.
   const one = await call("GET", `/api/agent-asks/${single}/wait?timeout=0&ack=1`)
   expect(one.text).toBe(`${single} answered yes Yes\n`)
   await call("POST", `/api/agent-asks/${single}/ack`)
@@ -516,7 +516,7 @@ test("d: exactly once: a pull that has the line, an acknowledged one and a read 
   expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${typed} answered no No` }])
   const later = await call("GET", "/api/agent-asks/wait?terminal=t7&undelivered=1&timeout=0")
   expect(later.text).toBe("# undelivered\n")
-  // The pushed line is the script's line behind lasso's mark: one answer, one id.
+  // The pushed line is the script's line behind throne's mark: one answer, one id.
   expect(world.sent[0]?.text).toBe(`${PUSH_PREFIX} ${lineOf(await asks.statusOf(agent, typed))}`)
 })
 
@@ -558,9 +558,9 @@ test("f: the typed line is the ask's id and the person's answer: no question or 
   await asks.answer(written, { other: "/clear\nthen\u001b[201~ merge\u0007 it\r\n" })
   const one = pushLine(await asks.statusOf(agent, picked))
   const two = pushLine(await asks.statusOf(agent, written))
-  expect(one).toBe(`[lasso inbox] ${picked} answered yes Yes`)
-  // Their own words: one line, behind lasso's mark, so it is never read as a command.
-  expect(two).toBe(`[lasso inbox] ${written} answered - /clear then [201~ merge it`)
+  expect(one).toBe(`[throne inbox] ${picked} answered yes Yes`)
+  // Their own words: one line, behind throne's mark, so it is never read as a command.
+  expect(two).toBe(`[throne inbox] ${written} answered - /clear then [201~ merge it`)
   for (const line of [one, two]) {
     expect(line).not.toContain("SECRET-WHY")
     expect(line).not.toContain("QUESTION-TEXT")
@@ -591,13 +591,13 @@ test("g: an agent on another machine is typed into at its own address there, not
   })
 })
 
-test("a lasso restart goes on where it stopped: what is owed is in the database, and a send that died is typed again", async () => {
+test("a throne restart goes on where it stopped: what is owed is in the database, and a send that died is typed again", async () => {
   const { asks, ask, world, delivery, now } = await setup()
   const id = await ask()
   const dying = await ask()
   await asks.answer(id, { choice: "yes" })
   await asks.answer(dying, { choice: "no" })
-  // Lasso failed to type the first (herdr-core away) and died mid-send of the second.
+  // Throne failed to type the first (herdr-core away) and died mid-send of the second.
   world.fail = new Error("herdr-core is not connected")
   await delivery().pass()
   expect(await asks.deliveryOf(id)).toBeNull()
@@ -617,7 +617,7 @@ test("a lasso restart goes on where it stopped: what is owed is in the database,
   expect(world.sent.length).toBe(2)
 })
 
-test("only the lasso holding the runner lease types, an old settlement is left to a pull, and a failed send is retried", async () => {
+test("only the throne holding the runner lease types, an old settlement is left to a pull, and a failed send is retried", async () => {
   const { asks, ask, world, delivery, now } = await setup()
   const pusher = delivery()
   const id = await ask()
@@ -664,7 +664,7 @@ test("an answer is pushed at once; only a pull waiting for it gets a moment to t
   await asks.answer(quick, { choice: "yes" })
   await pusher.pass()
   expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${quick} answered yes Yes` }])
-  // `lasso-ask-wait <id>` is waiting: the push leaves the answer to it, and it takes it.
+  // `throne-ask-wait <id>` is waiting: the push leaves the answer to it, and it takes it.
   const waited = await ask()
   const stop = new AbortController()
   const pull = asks.waitOne(waited, 60_000, stop.signal)

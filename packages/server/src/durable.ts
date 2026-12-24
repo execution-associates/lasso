@@ -1,18 +1,19 @@
-// Durable work on DBOS (effect-dbos), in the lasso that owns the database:
+// Durable work on DBOS (effect-dbos), in the throne that owns the database:
 // each job's run is a workflow (jobs/workflow.ts), so one begun before a
 // crash is finished after it; Claude Code updates and the Plan's briefs are
-// schedules; sharing's steps are workflows. DBOS keeps its tables in lasso's
+// schedules; sharing's steps are workflows. DBOS keeps its tables in throne's
 // database, in the schema `dbos`, and wakes on Postgres's notifications.
-import { withPassword } from "@lasso/chat-server/pg"
+import { withPassword } from "@throne/chat-server/pg"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
 import { type ClaudeUpdates, windowMs } from "./claude-updates.ts"
 import type { RunControl } from "./jobs/runner.ts"
 import { jobRun, JobWork, type JobWorkService } from "./jobs/workflow.ts"
+import { FORMER_NAME } from "@throne/protocol"
 
 /**
  * DBOS recovers only the workflows of its own application version, so this
- * is not lasso's release: a deploy must pick up the runs the last one left.
+ * is not throne's release: a deploy must pick up the runs the last one left.
  * Raise it only with a change old runs cannot replay, and keep the old
  * definitions until those runs are done (effect-dbos's README, "Version changes").
  */
@@ -25,7 +26,7 @@ class Work extends Context.Service<
     readonly brief: BriefStep
     readonly updates: ClaudeUpdates
   }
->()("lasso/Work") {}
+>()("throne/Work") {}
 
 const FiringSchema = Schema.Struct({
   job: Schema.String,
@@ -39,7 +40,7 @@ const retry = { maxAttempts: 4, intervalSeconds: 1, backoffRate: 2 }
 
 // A bot's job firing and its watch's run were workflows of their own. A bot's
 // job is a job now (jobs/bot-target.ts), and its runs are `jobRun`'s; these
-// stay registered, doing nothing, so one a lasso left unfinished is recovered
+// stay registered, doing nothing, so one a throne left unfinished is recovered
 // and ends.
 const watchRun = Durable.workflow("watch-run", {
   input: Schema.Struct({ job: Schema.String, run: Schema.String }),
@@ -122,7 +123,7 @@ export interface DurableWork {
   readonly close: () => Promise<void>
 }
 
-/** Launches DBOS in lasso's database, the Postgres server at `url`. */
+/** Launches DBOS in throne's database, the Postgres server at `url`. */
 export async function startDurable(options: {
   readonly brief: BriefStep
   readonly share?: ShareStep
@@ -132,7 +133,7 @@ export async function startDurable(options: {
   readonly runner: JobWorkService
   readonly log: (line: string) => void
 }): Promise<DurableWork> {
-  // Each needs a part of what lasso provides below; together, all of it.
+  // Each needs a part of what throne provides below; together, all of it.
   const workflows: ReadonlyArray<Durable.Definition<Work | JobWork>> = [
     jobFire,
     watchRun,
@@ -143,9 +144,9 @@ export async function startDurable(options: {
   ]
   const worker = Durable.layer(
     {
-      name: "lasso",
+      name: FORMER_NAME, // DBOS finds the runs an earlier release left by it.
       applicationVersion: APPLICATION_VERSION,
-      // The password from ~/.pgpass, as lasso's own pools take it (pg.ts).
+      // The password from ~/.pgpass, as throne's own pools take it (pg.ts).
       systemDatabaseUrl: withPassword(options.url),
     },
     workflows,

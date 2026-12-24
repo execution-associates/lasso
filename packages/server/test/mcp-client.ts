@@ -1,4 +1,4 @@
-import { mcpHeaders, modernParams } from "@lasso/protocol"
+import { mcpHeaders, modernParams } from "@throne/protocol"
 import { serveMcp, type Tools } from "../src/mcp.ts"
 
 interface Message {
@@ -22,7 +22,7 @@ export function mcpRequest(
       jsonrpc: "2.0",
       id,
       method,
-      params: modernParams(params, { name: "lasso-test", version: "1" }),
+      params: modernParams(params, { name: "throne-test", version: "1" }),
     }),
   })
 }

@@ -1,10 +1,10 @@
 // Other mods' panes, and what they draw at the prompt (a companion, a meter),
-// mirrored to lasso, so its Chat shows them beside the conversation. The lasso mod is loaded first, so its `ui.render` hook on
+// mirrored to throne, so its Chat shows them beside the conversation. The throne mod is loaded first, so its `ui.render` hook on
 // every plugin's Pane sits above the pane's own and sees the tree that plugin
-// drew (`await next(e)`), as plain data. Each tree goes to lasso at most every
-// 400 ms and only when it changed; a closed pane is sent as a removal. Lasso
+// drew (`await next(e)`), as plain data. Each tree goes to throne at most every
+// 400 ms and only when it changed; a closed pane is sent as a removal. Throne
 // draws it read only: a mod has no way to press another plugin's Button.
-/** Past this a tree is sent as its text alone, so one pane never floods lasso. */
+/** Past this a tree is sent as its text alone, so one pane never floods throne. */
 export const MAX_TREE = 256 * 1024
 const QUIET_MS = 400
 
@@ -22,14 +22,14 @@ export interface PaneMirror {
 export const PROMPT_SLOTS = ["BesidePrompt", "AbovePrompt"] as const
 
 /**
- * What a mod drew at the prompt, to mirror: null for lasso's own row (its asks
+ * What a mod drew at the prompt, to mirror: null for throne's own row (its asks
  * are in the Chat already) and Claude Code's own mods, which the Chat has no
  * use for. A mod that passes leaves the engine's empty answer, a removal here:
  * one narrow or wide enough moves from one slot to the other.
  */
 export function promptPane(e: any, tree: any): PaneMirror | null {
   const plugin = e?.plugin
-  if (typeof plugin !== "string" || plugin === "lasso" || plugin.startsWith("cc-plugin-"))
+  if (typeof plugin !== "string" || plugin === "throne" || plugin.startsWith("cc-plugin-"))
     return null
   // A desktop or a phone attached to the session draws its own, without pictures.
   if (e.surface !== undefined && e.surface !== "terminal") return null
@@ -90,7 +90,7 @@ export function queuePane(queue: PaneQueue, pane: PaneMirror): boolean {
   return !scheduled
 }
 
-/** Takes a pane's latest for sending: its body, or null when lasso has it already. */
+/** Takes a pane's latest for sending: its body, or null when throne has it already. */
 export function takePane(queue: PaneQueue, key: string, session: string): string | null {
   const pane = queue.waiting.get(key)
   queue.waiting.delete(key)
@@ -128,7 +128,7 @@ export function blitFrame(
   const png = e?.source?.png
   if (typeof plugin !== "string" || typeof png !== "string" || typeof e.key !== "string")
     return null
-  // Past this lasso refuses it: the picture stays as last drawn.
+  // Past this throne refuses it: the picture stays as last drawn.
   if (png.length > MAX_TREE) return null
   const requestId = drawn.get(`${plugin}\u0000${e.requestId}`)
   return requestId === undefined ? null : { plugin, requestId, key: e.key, png }

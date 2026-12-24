@@ -55,12 +55,12 @@ export interface HookDeps {
    */
   readonly started?: (start: HookStart) => void | Promise<void>
   readonly log?: (line: string) => void
-  /** How long a webhook waits for runs to start on a lasso just started (`hookReadyMs`). */
+  /** How long a webhook waits for runs to start on a throne just started (`hookReadyMs`). */
   readonly readyMs?: number
 }
 
 /**
- * A webhook that reaches a lasso still starting waits this long for its runs
+ * A webhook that reaches a throne still starting waits this long for its runs
  * to start before it answers 503: a deploy's restart is shorter, so a sender
  * that never retries (GitHub) loses nothing to one.
  */
@@ -202,8 +202,8 @@ const bearerOf = (request: Request) => {
 
 /**
  * `POST /hooks/jobs/<trigger>`: checked as its trigger's auth kind says.
- * `vouched` is lasso's own test send of a bearer webhook (test_webhook),
- * whose key lasso keeps only as a hash: it goes the whole way but the key.
+ * `vouched` is throne's own test send of a bearer webhook (test_webhook),
+ * whose key throne keeps only as a hash: it goes the whole way but the key.
  */
 export async function serveJobHook(
   request: Request,
@@ -299,7 +299,7 @@ async function startFromHook(
   const input = hookInput(bytes)
   if (!(await deps.runner.ready(deps.readyMs ?? hookReadyMs))) {
     if (delivery !== undefined) await deps.store.releaseDelivery(trigger.id, delivery)
-    return refuse(503, "jobs are not running on this lasso yet", { "retry-after": "30" })
+    return refuse(503, "jobs are not running on this throne yet", { "retry-after": "30" })
   }
   let run
   try {

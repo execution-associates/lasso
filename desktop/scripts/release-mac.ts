@@ -1,18 +1,18 @@
 // Runs ON THE MAC (infra/src/release/desktop.ts runs it over ssh): builds
-// Lasso for Apple silicon and Intel in one app, signs it with the Developer
+// Throne for Apple silicon and Intel in one app, signs it with the Developer
 // ID, notarizes and staples it, does the same for its DMG, and signs the
 // update archive.
 //
 //   bun scripts/release-mac.ts <version>      (from desktop/)
 //
-// Writes dist/Lasso-<version>.dmg, dist/Lasso.app.tar.gz and its .sig.
+// Writes dist/Throne-<version>.dmg, dist/Throne.app.tar.gz and its .sig.
 //
 // The identity goes into a keychain made for this run and notarization uses
 // an App Store Connect API key, so the login keychain is never needed and it
 // works over ssh. Secrets come from fnox by name:
 //   RECAP_SIGN_P12_B64, RECAP_SIGN_P12_PASSWORD   the Developer ID .p12 (base64) and its password
 //   RECAP_ASC_KEY_ID, RECAP_ASC_ISSUER_ID, RECAP_ASC_KEY_P8   the notary API key
-//   LASSO_DESKTOP_UPDATER_KEY, LASSO_DESKTOP_UPDATER_PASSWORD   the updater's signing key
+//   THRONE_DESKTOP_UPDATER_KEY, THRONE_DESKTOP_UPDATER_PASSWORD   the updater's signing key
 // The certificate and the notary key are Recap's (the same team).
 import { randomBytes } from "node:crypto"
 import {
@@ -45,8 +45,8 @@ if (version !== want) {
 
 const fnox = async (name: string) => (await $`fnox get ${name}`.text()).trim()
 
-const work = mkdtempSync(join(tmpdir(), "lasso-release-"))
-const keychain = `${process.env.HOME}/Library/Keychains/lasso-tauri-release-${process.pid}.keychain-db`
+const work = mkdtempSync(join(tmpdir(), "throne-release-"))
+const keychain = `${process.env.HOME}/Library/Keychains/throne-tauri-release-${process.pid}.keychain-db`
 const original = (await $`security list-keychains -d user`.text())
   .split("\n")
   .map((line) => line.trim().replaceAll('"', ""))
@@ -93,12 +93,12 @@ try {
   // The version by value: Cargo judges package.json by its time, which rsync
   // carries over from another checkout, and could reuse the last release's build.
   const config: Array<string> = ["--config", JSON.stringify({ version })]
-  const updater = await $`fnox get LASSO_DESKTOP_UPDATER_KEY`.nothrow().quiet()
+  const updater = await $`fnox get THRONE_DESKTOP_UPDATER_KEY`.nothrow().quiet()
   if (updater.exitCode === 0 && updater.text().trim() !== "") {
     env.TAURI_SIGNING_PRIVATE_KEY = updater.text().trim()
-    env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = await fnox("LASSO_DESKTOP_UPDATER_PASSWORD")
+    env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = await fnox("THRONE_DESKTOP_UPDATER_PASSWORD")
   } else {
-    console.error("no LASSO_DESKTOP_UPDATER_KEY in fnox: building without the update archive")
+    console.error("no THRONE_DESKTOP_UPDATER_KEY in fnox: building without the update archive")
     config.push("--config", "tauri.no-updater.conf.json")
   }
   Object.assign(process.env, env)
@@ -113,22 +113,22 @@ try {
   await $`cargo tauri build --target universal-apple-darwin --bundles app,dmg ${config}`
     .cwd(`${desktop}/src-tauri`)
     .env(process.env)
-  const app = `${bundle}/macos/Lasso.app`
+  const app = `${bundle}/macos/Throne.app`
   await $`xcrun stapler validate ${app}`
   // An app that thinks it is older than its release reinstalls it at every launch.
-  const says = (await $`${app}/Contents/MacOS/lasso-desktop --version`.text()).trim()
+  const says = (await $`${app}/Contents/MacOS/throne-desktop --version`.text()).trim()
   if (says !== version) throw new Error(`the built app says it is ${says}, not ${version}`)
 
   // 4. The DMG: signed, notarized and stapled too, so it opens without a warning.
   mkdirSync("dist", { recursive: true })
   for (const name of readdirSync("dist"))
-    if (name.endsWith(".dmg") || name === "Lasso.app.tar.gz" || name === "Lasso.app.tar.gz.sig")
+    if (name.endsWith(".dmg") || name === "Throne.app.tar.gz" || name === "Throne.app.tar.gz.sig")
       rmSync(join("dist", name), { force: true })
-  const dmg = `dist/Lasso-${version}.dmg`
+  const dmg = `dist/Throne-${version}.dmg`
   const built = readdirSync(`${bundle}/dmg`).find(
-    (name) => name.startsWith(`Lasso_${version}_`) && name.endsWith(".dmg"),
+    (name) => name.startsWith(`Throne_${version}_`) && name.endsWith(".dmg"),
   )
-  if (!built) throw new Error(`no Lasso_${version}_*.dmg in ${bundle}/dmg`)
+  if (!built) throw new Error(`no Throne_${version}_*.dmg in ${bundle}/dmg`)
   copyFileSync(`${bundle}/dmg/${built}`, dmg)
   // Tauri signs the DMG too; sign it again so the copy is ours to notarize.
   await $`codesign --force --sign ${identity} --keychain ${keychain} --timestamp ${dmg}`
@@ -138,9 +138,9 @@ try {
   await $`spctl --assess --type execute -v ${app}`
 
   // 5. The update archive the updater downloads, and its signature.
-  if (existsSync(`${bundle}/macos/Lasso.app.tar.gz`)) {
-    copyFileSync(`${bundle}/macos/Lasso.app.tar.gz`, "dist/Lasso.app.tar.gz")
-    copyFileSync(`${bundle}/macos/Lasso.app.tar.gz.sig`, "dist/Lasso.app.tar.gz.sig")
+  if (existsSync(`${bundle}/macos/Throne.app.tar.gz`)) {
+    copyFileSync(`${bundle}/macos/Throne.app.tar.gz`, "dist/Throne.app.tar.gz")
+    copyFileSync(`${bundle}/macos/Throne.app.tar.gz.sig`, "dist/Throne.app.tar.gz.sig")
   }
   console.log(`released ${dmg} (${identity})`)
 } catch (error) {

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import type { Bot } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Bot } from "@throne/protocol"
 import {
   ClaudeUpdates,
   claudeCodeOf,

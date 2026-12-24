@@ -1,5 +1,5 @@
 {
-  "name": "@lasso/chat-server",
+  "name": "@throne/chat-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
     "./pg": "./src/pg.ts"
   },
   "dependencies": {
-    "@lasso/chat-protocol": "workspace:*",
-    "@lasso/protocol": "workspace:*",
+    "@throne/chat-protocol": "workspace:*",
+    "@throne/protocol": "workspace:*",
     "@types/pg": "8.23.1",
     "effect": "^4.2.1",
     "pg": "8.23.1"

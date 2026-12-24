@@ -1,3 +1,4 @@
+import { FORMER_NAME } from "@throne/protocol"
 /** A frame can name an event, but only the shell knows which page sent it. */
 export interface FramePage {
   readonly page: string
@@ -9,8 +10,8 @@ export interface FramePage {
 
 /** Where a page's frame loads it from: under its token, so relative paths resolve. */
 export const pageDocument = (url: string, headers: Headers): string => {
-  const token = headers.get("lasso-page-token")
-  const site = token ? `~${token}/index.html` : headers.get("lasso-page-site")
+  const token = headers.get("throne-page-token")
+  const site = token ? `~${token}/index.html` : headers.get("throne-page-site")
   return site ? `${url}/${site}` : url
 }
 
@@ -47,7 +48,7 @@ export function postToPage(frame: HTMLIFrameElement | undefined, message: object
     const port = ports.get(frame)
     if (!port || !args.secret) return false
     port.postMessage({ ...message, secret: args.secret })
-  } else frame.contentWindow?.postMessage(message, target(args))
+  } else frame.contentWindow?.postMessage({ ...message, [FORMER_NAME]: 1 }, target(args))
   return true
 }
 const frames = new Map<HTMLIFrameElement, FramePage & { token: string }>()
@@ -72,7 +73,7 @@ export interface StateChange {
 export function pageStateResult(request: StateRequest, result: object) {
   for (const [frame, args] of frames) {
     if (args.token === request.frame && args.page === request.page && args.id === request.id)
-      postToPage(frame, { ...result, lasso: 1, type: "state.result", id: request.requestId })
+      postToPage(frame, { ...result, throne: 1, type: "state.result", id: request.requestId })
   }
 }
 export async function pageStateChange(
@@ -94,7 +95,7 @@ export async function pageStateChange(
     value = result.value
   }
   for (const [frame] of interested()) {
-    postToPage(frame, { lasso: 1, type: "state.change", scope, key, value, rev, by })
+    postToPage(frame, { throne: 1, type: "state.change", scope, key, value, rev, by })
   }
 }
 
@@ -175,7 +176,7 @@ export function listenToPage(
   let documentVersion = 0
   const receive = (event: MessageEvent) => {
     const source = frame.contentWindow
-    if (!source || event.source !== source || event.data?.lasso !== 1) return
+    if (!source || event.source !== source || (event.data?.throne ?? event.data?.[FORMER_NAME]) !== 1) return
     const origin = target(args)
     if (
       origin === "*" ? !args.secret || event.data.secret !== args.secret : origin !== event.origin
@@ -200,7 +201,7 @@ export function listenToPage(
         state({ page: args.page, id: args.id, frame: mounted.token, requestId, body })
       } catch {
         postToPage(frame, {
-          lasso: 1,
+          throne: 1,
           type: "state.result",
           id: requestId,
           ok: false,
@@ -217,7 +218,7 @@ export function listenToPage(
       const hello = (person: Viewer) => {
         if (frames.get(frame) !== mounted || documentVersion !== version) return
         postToPage(frame, {
-          lasso: 1,
+          throne: 1,
           type: "hello",
           viewer: origin === "*" ? person : { role: person.role },
           page: { id: args.id, title: args.title },
@@ -235,7 +236,7 @@ export function listenToPage(
           frames.get(frame) === mounted &&
           documentVersion === version
         )
-          postToPage(frame, { lasso: 1, type: "event.result", id, ...result })
+          postToPage(frame, { throne: 1, type: "event.result", id, ...result })
       }
       if (typeof name !== "string") return reply({ accepted: false, reason: "undeclared" })
       let body: string
@@ -285,7 +286,7 @@ export function sendToPage(page: string, id: string, data: unknown) {
       !frame.hasAttribute("src")
     )
       continue
-    if (postToPage(frame, { lasso: 1, type: "message", data })) count++
+    if (postToPage(frame, { throne: 1, type: "message", data })) count++
   }
   return count
 }

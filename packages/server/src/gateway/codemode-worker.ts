@@ -48,7 +48,7 @@ function normalize(input: string) {
 }
 
 // This worker serves exactly one execution. The guest can only submit JSON to
-// this pump. Upstream identities, credentials and call dispatch stay in Lasso.
+// this pump. Upstream identities, credentials and call dispatch stay in Throne.
 const send = (message: FromWorker) => postMessage(message)
 interface Request {
   code: string

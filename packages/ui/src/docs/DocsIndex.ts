@@ -64,7 +64,7 @@ export interface LibraryPage {
   readonly live: boolean
   /** An https address rather than a file. */
   readonly address: boolean
-  /** What its preview loads: lasso's address for its file, or the address itself. */
+  /** What its preview loads: throne's address for its file, or the address itself. */
   readonly src: string
   readonly openedAt: number
 }
@@ -234,7 +234,7 @@ export const RemoveLibraryPage = Command.make(
     }),
 )
 
-const layoutKey = "lasso.docs.layout"
+const layoutKey = "throne.docs.layout"
 
 /** Cards or a list, as this browser last had it. */
 export const RecallLayout = Command.make("docs/RecallLayout", {}, () =>

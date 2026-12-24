@@ -1,6 +1,6 @@
 // Files three example asks in the owner's Inbox, as a bot would, so the
 // Inbox carousel has something to page through. They go through the bot's own
-// door (lasso's bots-only listener) with the token from the bot's .mcp.json,
+// door (throne's bots-only listener) with the token from the bot's .mcp.json,
 // which never reaches argv or the terminal. Each has a dedupe key, so running
 // it again updates the same three; `--withdraw` takes them back.
 //
@@ -8,16 +8,17 @@
 //
 // The money ask notifies the owner's devices that take money asks.
 import { join } from "node:path"
+import "../infra/src/former-name.ts"
 
 const args = process.argv.slice(2)
 const withdraw = args[0] === "--withdraw"
 if (withdraw) args.shift()
 const folder = args[0] ?? join(process.env.HOME ?? "", "bots/eba")
-const url = process.env.LASSO_CHAT_URL || "http://127.0.0.1:8397"
+const url = process.env.THRONE_CHAT_URL || "http://127.0.0.1:8397"
 const config = await Bun.file(join(folder, ".mcp.json"))
   .json()
   .catch(() => ({}))
-const token: string | undefined = config?.mcpServers?.chat?.env?.LASSO_CHAT_TOKEN
+const token: string | undefined = config?.mcpServers?.chat?.env?.THRONE_CHAT_TOKEN
 if (!token) {
   console.error(`no chat token in ${folder}/.mcp.json`)
   process.exit(1)

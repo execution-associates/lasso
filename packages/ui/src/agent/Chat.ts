@@ -1,6 +1,6 @@
 import { Mount } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { isOmpAgent, type Terminal } from "@lasso/protocol"
+import { isOmpAgent, type Terminal } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream as EffectStream } from "effect"
 import {
   answeredHere,
@@ -69,7 +69,7 @@ import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
 // An agent's session as a chat, after Orca's terminal-backed chat: the
 // session is still Claude Code's TUI in a herdr-core terminal; this view is
 // read from its transcript JSONL, message by message, with the reply under
-// way streamed in beside it from lasso's tap (LiveTurn, domain/sdk.ts), and
+// way streamed in beside it from throne's tap (LiveTurn, domain/sdk.ts), and
 // what the person sends is typed into that terminal (a bracketed paste, then
 // Enter). The terminal is one toggle away.
 
@@ -284,7 +284,7 @@ export const AwayFromLatest = Mount.makeStream(
             let was = false
             // Where this tab left the chat, kept for the tab's session: back at the
             // same place on return; at the bottom it follows the bottom.
-            const key = `lasso.chat-scroll:${address}`
+            const key = `throne.chat-scroll:${address}`
             const check = () => {
               const now = Math.abs(scroller.scrollTop) > Math.max(600, scroller.clientHeight)
               if (now !== was) Queue.offerUnsafe(away, now)
@@ -325,10 +325,10 @@ export const AwayFromLatest = Mount.makeStream(
 let chatFileCount = 0
 
 /**
- * The composer's files, as today's lasso takes them (src/web ChatView): the +
+ * The composer's files, as today's throne takes them (src/web ChatView): the +
  * opens the system's picker (any number of files), and a file pasted into the
  * message or dropped on the composer comes the same way. Each goes at once to
- * the agent's machine (/api/paste-file, under ~/.lasso/uploads/dropped-files)
+ * the agent's machine (/api/paste-file, under ~/.throne/uploads/dropped-files)
  * and is said as it goes, then landed with the path it has there, or refused.
  * Pasted text stays the textarea's own.
  */
@@ -1028,7 +1028,7 @@ const fromBase = (turn: Turn, base: number): Turn =>
         after: turn.after.map((one) => ({ ...one, index: one.index - base })),
       }
 
-/** The question an ask put, while lasso still holds the ask. */
+/** The question an ask put, while throne still holds the ask. */
 const askQuestion = (model: AppModel, id: string): string | undefined =>
   (
     model.world.asks.find((ask) => ask.id === id) ??
@@ -1036,7 +1036,7 @@ const askQuestion = (model: AppModel, id: string): string | undefined =>
   )?.question
 
 /**
- * An answer from lasso's Inbox, heading the turn it started: not a bubble of
+ * An answer from throne's Inbox, heading the turn it started: not a bubble of
  * the person's words but a quiet line, what they chose first and the question
  * under it. The agent reads the raw line; the person reads this.
  */
@@ -1103,7 +1103,7 @@ const Prompt = (
     event.kind === "user" && images.length === 0 ? inboxLines(event.text ?? "") : undefined
   if (inbox) return InboxAnswers(h, model, inbox, index)
   // Blocks a harness wrapped in tags (a job's post, a peer's message, a
-  // reminder) and lasso's own sent messages are metadata: each folds into
+  // reminder) and throne's own sent messages are metadata: each folds into
   // one line. Only the person's own words read as their bubble.
   const bracketed = event.kind === "user" ? bracketedOf(text) : undefined
   const own = bracketed ? bracketed.rest : text
@@ -1155,7 +1155,7 @@ const Prompt = (
 
 /**
  * Metadata handed the agent as a prompt (a job's post, a peer session's or
- * lasso's message, a reminder): one folded line, what it is and its first
+ * throne's message, a reminder): one folded line, what it is and its first
  * words, that opens onto the whole of it.
  */
 const Folded = (
@@ -2151,7 +2151,7 @@ export const ChatView = (
                 label: "Send",
               }).disabled(!sendable),
             ),
-          (terminal.program === "claude" && !terminal.labels["lasso.sdk"]) || isOmpAgent(terminal)
+          (terminal.program === "claude" && !terminal.labels["throne.sdk"]) || isOmpAgent(terminal)
             ? SessionBar(h, model, terminal, id)
             : false,
         ),

@@ -42,7 +42,7 @@ const loaded = (from: NamingSettings = naming) =>
   })
 
 describe("NamingPanel", () => {
-  it.effect("reads the settings as today's lasso's Internal AI: endpoint, key, model, state", () =>
+  it.effect("reads the settings as today's throne's Internal AI: endpoint, key, model, state", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(NamingPanel, {})
       s.expect(Locator.text("Reading the naming settings…")).toExist()

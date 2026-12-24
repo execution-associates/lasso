@@ -172,7 +172,7 @@ it("withholds unsent edits on a downgrade and stops retrying a deleted Doc", () 
 it("renders named selections, merges concurrent typing and undoes only the local edit", async () => {
   const { createEditor } = await import("./rich.ts")
   const { fromParsed, parseMarkdown, toMarkdown, initProseMirrorDoc, updateYFragment, schema } =
-    await import("@lasso/docs")
+    await import("@throne/docs")
   server.destroy()
   server = fromParsed(parseMarkdown("hello world\n\n![Map](page:map)"))
   const peer = (name: string) => {
@@ -254,7 +254,7 @@ it("renders named selections, merges concurrent typing and undoes only the local
 
 it("waits for socket permission and keeps a view-level editor read only", async () => {
   const { openEditor } = await import("./rich.ts")
-  const { fromParsed, parseMarkdown } = await import("@lasso/docs")
+  const { fromParsed, parseMarkdown } = await import("@throne/docs")
   server.destroy()
   server = fromParsed(parseMarkdown("Read me"))
   const node = document.createElement("div")
@@ -318,7 +318,7 @@ it.each([1012, 1013, 1008])(
   "resends unacknowledged and disconnected typing on close %i",
   async (code) => {
     const { createEditor } = await import("./rich.ts")
-    const { fromParsed, parseMarkdown, toMarkdown } = await import("@lasso/docs")
+    const { fromParsed, parseMarkdown, toMarkdown } = await import("@throne/docs")
     server.destroy()
     server = fromParsed(parseMarkdown("Hello"))
     const { socket, ready, status, reset } = start()
@@ -395,7 +395,7 @@ it("keeps offline edits after leaving the Doc until they reach the server, and w
     return event.defaultPrevented
   }
   expect(unload()).toBe(true)
-  // Back to the Docs index before lasso is reachable again.
+  // Back to the Docs index before throne is reachable again.
   stop!()
   stop = undefined
   expect(doc.isDestroyed).toBe(false)

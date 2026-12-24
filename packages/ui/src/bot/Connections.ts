@@ -1,6 +1,6 @@
-// A bot's Connections, as today's lasso draws them (src/web/src/components/
-// BotSettings.tsx, ConnectionsTab and BotLassoChannel): what a channel is,
-// in a sentence; the Lasso channel panel, listing what is sending the bot
+// A bot's Connections, as today's throne draws them (src/web/src/components/
+// BotSettings.tsx, ConnectionsTab and BotThroneChannel): what a channel is,
+// in a sentence; the Throne channel panel, listing what is sending the bot
 // messages now; then the servers as cards, filtered All, Channels or Tools,
 // a channel marked CHANNEL with the radio glyph and a tool server with its
 // type and the wrench. Which servers are channels is the bot's launch (its
@@ -18,7 +18,7 @@ import { SwitchBare } from "../ui/Switch.ts"
 import { BotConnection, loadConnections } from "./client.ts"
 import { emptyClass, errorClass, NotYet } from "./parts.ts"
 
-export const chatServer = "lasso-chat"
+export const chatServer = "throne-chat"
 
 const Filter = Schema.Literals(["all", "channels", "tools"])
 type Filter = typeof Filter.Type
@@ -117,7 +117,7 @@ export const BotConnections = Html.component({
           ? tools
           : [...channels, ...tools]
 
-    // ---- the Lasso channel panel
+    // ---- the Throne channel panel
     const sourceRow = (key: string, kind: string, name: string, detail: string, on: boolean) =>
       h.li
         .key(key)
@@ -171,9 +171,9 @@ export const BotConnections = Html.component({
                 "tag inline-block rounded-chip border border-faint px-1 font-mono text-11 uppercase tracking-label text-muted",
               )
               .children("not connected")
-    const lassoChannel = h.section
-      .class("lasso-channel flex flex-col gap-3 rounded-surface border border-line p-4")
-      .attr("aria-label", "Lasso channel")
+    const throneChannel = h.section
+      .class("throne-channel flex flex-col gap-3 rounded-surface border border-line p-4")
+      .attr("aria-label", "Throne channel")
       .children(
         h.div
           .class("flex flex-col gap-2")
@@ -182,13 +182,13 @@ export const BotConnections = Html.component({
               .class("flex items-center gap-2")
               .children(
                 h.span.class("text-accent").children(Icon(h, "channel")),
-                h.h3.class("text-13 font-medium text-strong").children("Lasso channel"),
+                h.h3.class("text-13 font-medium text-strong").children("Throne channel"),
                 status ?? false,
               ),
             h.p
               .class("text-12 text-muted")
               .children(
-                `How messages reach ${bot} without being asked. Each channel pushes them into its session as Claude Code channel events, and ${bot} answers with that channel's tools. lasso-chat carries lasso's chat (people, messages, asks and jobs).`,
+                `How messages reach ${bot} without being asked. Each channel pushes them into its session as Claude Code channel events, and ${bot} answers with that channel's tools. throne-chat carries throne's chat (people, messages, asks and jobs).`,
               ),
           ),
         h.props.chat !== "absent" &&
@@ -196,8 +196,8 @@ export const BotConnections = Html.component({
           h.div
             .class("flex flex-wrap items-center gap-3")
             .children(
-              h.span.class("text-13 text-muted").children("Not connected to lasso's chat yet."),
-              Button(h, { label: "Connect it to lasso's chat" }).on("click", M.ClickedConnect()),
+              h.span.class("text-13 text-muted").children("Not connected to throne's chat yet."),
+              Button(h, { label: "Connect it to throne's chat" }).on("click", M.ClickedConnect()),
             ),
         model.reading === "ready" &&
           h.div
@@ -240,9 +240,9 @@ export const BotConnections = Html.component({
         s?.inherited
           ? "Inherited from gateway defaults"
           : s?.gateway
-            ? "served by lasso’s gateway"
+            ? "served by throne’s gateway"
             : s?.managed
-              ? "added by lasso"
+              ? "added by throne"
               : null,
       ].filter(Boolean)
       return h.li
@@ -305,7 +305,7 @@ export const BotConnections = Html.component({
           h.b.class("text-strong").children("channel"),
           " also sends the bot messages (WhatsApp, mail, chat) that it answers without being asked; every other server only offers tools it may call. Keep secrets out of .mcp.json: write ${VAR} in a server's env or headers and set VAR under Environment.",
         ),
-      lassoChannel,
+      throneChannel,
       model.reading === "reading" && Loading(h, "Loading its connections…"),
       model.reading === "absent" && NotYet(h, "The bot's connections"),
       model.reading === "failed" &&

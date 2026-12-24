@@ -5,7 +5,7 @@ let asking: string | null = null
 
 /**
  * Files an ask as an agent on any harness does: a command on the PATH, run with
- * only the environment that Lasso and herdr-core gave this process.
+ * only the environment that Throne and herdr-core gave this process.
  */
 async function file(command: string[], question: string) {
   const child = Bun.spawn([...command, question, "--option", "Alpha", "--option", "Beta"], {
@@ -21,14 +21,14 @@ async function file(command: string[], question: string) {
   return (JSON.parse(out) as { ask_id: string }).ask_id
 }
 
-// The agent asks through lasso's ask command, by its link's name (ASK:) or as
-// `lasso ask` (LASSO ASK:). The answer comes back over the PTY.
+// The agent asks through throne's ask command, by its link's name (ASK:) or as
+// `throne ask` (THRONE ASK:). The answer comes back over the PTY.
 async function respond(input: string) {
   status("working")
   if (input.startsWith("ASK: ")) {
-    turn(input, `Filed ${await file(["lasso-ask"], input.slice(5))}`)
-  } else if (input.startsWith("LASSO ASK: ")) {
-    turn(input, `Filed ${await file(["lasso", "ask"], input.slice(11))}`)
+    turn(input, `Filed ${await file(["throne-ask"], input.slice(5))}`)
+  } else if (input.startsWith("THRONE ASK: ")) {
+    turn(input, `Filed ${await file(["throne", "ask"], input.slice(11))}`)
   } else if (input.startsWith("PERMIT: ")) {
     // Blocked until a key answers it: 1 allows, 2 denies.
     asking = input.slice(8)
@@ -38,7 +38,7 @@ async function respond(input: string) {
   } else if (input === "Which mod?") {
     const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
     turn(input, `Mod ${mod ?? "missing"}`)
-  } else if (input.startsWith("[lasso inbox]")) {
+  } else if (input.startsWith("[throne inbox]")) {
     turn(input, `Acknowledged: ${input}`)
   } else {
     turn(input, history.length ? `Remembered ${history[0]}. Received ${input}` : `Echo ${input}`)

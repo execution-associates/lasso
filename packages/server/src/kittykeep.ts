@@ -5,7 +5,7 @@
 // with placeholders (Claude Code's inline images) is two things: the image,
 // transmitted once with `U=1`, and text cells that say where its pieces go.
 // The replay has the text, so a page that reloads (or a second device) gets
-// the cells but never the image. Lasso keeps each such transmission as it
+// the cells but never the image. Throne keeps each such transmission as it
 // passes to a viewer and sends it to every new viewer of that terminal before
 // the replay; the terminal page keeps a `U=1` image without drawing anything
 // (terminal/kittyPlaceholders.ts), so sending it again is harmless. Replayed

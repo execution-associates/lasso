@@ -1,5 +1,5 @@
 /**
- * How a bot hears Chat, and how it answers. Lasso reaches every bot's own
+ * How a bot hears Chat, and how it answers. Throne reaches every bot's own
  * terminal and folder through herdr-core, on whichever machine it runs, so
  * nothing runs beside the bot for it:
  *
@@ -7,19 +7,19 @@
  *   `[chat "<person>" <message_id> reply_token=… is_owner=…] <text>`, or
  *   `[chat <event> …] <text>` for what is not a person's message. A body of
  *   several lines or a long one, and a message's files, are saved first in
- *   the bot's folder under `.lasso-chat/inbox/<id>/`, and the line points
+ *   the bot's folder under `.throne-chat/inbox/<id>/`, and the line points
  *   there. The event is acknowledged once the terminal took the line.
  * - The bot answers with the tools `/mcp` serves here over HTTP, for the
  *   bot's own token: reply, ask, history_read, its jobs.
- * - A reply's files are read from `.lasso-chat/outbox/` in its folder, and a
- *   watch's command runs there (`BotPlace`, which lasso implements).
+ * - A reply's files are read from `.throne-chat/outbox/` in its folder, and a
+ *   watch's command runs there (`BotPlace`, which throne implements).
  *
  * The claim / ack logic is the store's: an event is claimed under this
  * process's session, handed over, and acknowledged; one not taken goes back
  * to the queue, ahead of every later one but a permission verdict, which goes
  * first. One whose text cannot be saved in the bot's folder waits alone: the
  * bot is told, and later events pass it. Only the process that `active`
- * names hands anything over, so two lassos on one database type a line once.
+ * names hands anything over, so two thrones on one database type a line once.
  * A bot that runs nowhere gets nothing: its events wait in the queue.
  */
 import { randomBytes } from "node:crypto"
@@ -38,8 +38,8 @@ import {
   HistoryReadRequest,
   toolInputSchema,
   type WatchRun,
-} from "@lasso/chat-protocol"
-import { mcpMediaError, prefix, RpcError, validateVersion, versions } from "@lasso/protocol"
+} from "@throne/chat-protocol"
+import { FORMER_NAME, mcpMediaError, prefix, RpcError, validateVersion, versions } from "@throne/protocol"
 import { ApiError, notFound, unauthorized } from "./errors.ts"
 import { instructions } from "./instructions.ts"
 import type { BotAuth, Store } from "./store.ts"
@@ -59,7 +59,7 @@ export interface WatchResult {
 }
 
 /**
- * A bot where it runs now: its terminal and its folder, as lasso reaches them.
+ * A bot where it runs now: its terminal and its folder, as throne reaches them.
  * Each refusal of a path is a `PlaceError`, in words the bot may read.
  */
 export interface BotPlace {
@@ -70,9 +70,9 @@ export interface BotPlace {
   readonly hears?: boolean
   /** Hands one event's line to the bot's session: true once it took it, false when it cannot now. */
   readonly send: (line: string, event: { readonly id: number }) => Promise<boolean>
-  /** Writes one new file under `.lasso-chat/inbox/<dir>/`, never over another; answers its path in the folder. */
+  /** Writes one new file under `.throne-chat/inbox/<dir>/`, never over another; answers its path in the folder. */
   readonly saveInbox: (dir: string, name: string, bytes: Uint8Array) => Promise<string>
-  /** A file the bot put in `.lasso-chat/outbox/`, of at most `maxBytes`. */
+  /** A file the bot put in `.throne-chat/outbox/`, of at most `maxBytes`. */
   readonly readOutbox: (
     path: string,
     maxBytes: number,
@@ -87,9 +87,9 @@ export interface BotPlace {
 export class PlaceError extends Error {}
 
 export interface BotDoorOptions {
-  /** Where a bot runs now: undefined while lasso cannot tell, null when nothing runs it. */
+  /** Where a bot runs now: undefined while throne cannot tell, null when nothing runs it. */
   reach?: (botName: string) => Promise<BotPlace | null | undefined>
-  /** Whether this process hands events over (lasso's runner lease). Default: always. */
+  /** Whether this process hands events over (throne's runner lease). Default: always. */
   active?: () => boolean
   /** How often every bot is looked at, beside the wake a queued event gives (2 s). */
   sweepMs?: number
@@ -106,7 +106,7 @@ export interface BotDoor {
 
 const descriptions: Record<BotToolName, string> = {
   reply:
-    "Send a message to the person whose [chat …] line you are answering (or, for a job, to your owner). Pass the reply_token from that line. To attach files, put them in .lasso-chat/outbox/ first.",
+    "Send a message to the person whose [chat …] line you are answering (or, for a job, to your owner). Pass the reply_token from that line. To attach files, put them in .throne-chat/outbox/ first.",
   ask: "Put one question in a person's inbox and carry on; the outcome arrives later as an ask_answered, ask_expired or ask_dropped line. Without `to` it goes to your owner.",
   ask_withdraw: "Take back an open ask you no longer need, by ask_id or dedupe_key.",
   ask_resolve:
@@ -158,15 +158,21 @@ const LINE_BREAKS = /[\n\v\f\r\u0085\u2028\u2029]/
 const CONTROL =
   // oxlint-disable-next-line eslint/no-control-regex -- control characters are what it strips
   /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
-/** A bracket, at the start of a body, that opens as one of lasso's marks does. */
-const OPENS = /^\s*\[\s*(?:chat|webhook|lasso\s+inbox)\b/i
-/** A whole mark: `[lasso inbox]`, or a chat or webhook one with its quoted name or attributes. */
-const MARK = /^\s*\[\s*(?:lasso\s+inbox\s*|(?:chat|webhook)\b[^\]]*["=][^\]]*)\]\s*/i
+/** A bracket, at the start of a body, that opens as one of throne's marks does. */
+const OPENS = new RegExp(
+  `^\\s*\\[\\s*(?:chat|webhook|(?:throne|${FORMER_NAME})\\s+inbox)\\b`,
+  "i",
+)
+/** A whole mark: `[throne inbox]`, or a chat or webhook one with its quoted name or attributes. */
+const MARK = new RegExp(
+  `^\\s*\\[\\s*(?:(?:throne|${FORMER_NAME})\\s+inbox\\s*|(?:chat|webhook)\\b[^\\]]*["=][^\\]]*)\\]\\s*`,
+  "i",
+)
 
 /**
  * A body as it may follow a line's mark: one line, no control characters,
- * and nothing at its start that reads as lasso's mark (`[chat`, `[webhook`,
- * `[lasso inbox]`), so nobody's words can pass as another sender's. A whole
+ * and nothing at its start that reads as throne's mark (`[chat`, `[webhook`,
+ * `[throne inbox]`), so nobody's words can pass as another sender's. A whole
  * mark there is left out; any other such bracket is the person's own words and
  * only loses the bracket, as does a mark that is all they wrote.
  */
@@ -193,11 +199,11 @@ export function attrValue(value: string): string {
 const FIRST = ["reply_token", "is_owner", "person_id", "event_id"]
 
 /**
- * The line an event is typed as. Its mark is lasso's alone: `[chat` and the
+ * The line an event is typed as. Its mark is throne's alone: `[chat` and the
  * attributes Chat set from its own records, at the start of the line, then
  * `] ` and the body, which `lineText` has made one line that cannot start with
  * a mark of its own. Claude Code may hand its model several such lines as one
- * prompt, so a mark is lasso's where a line starts, wherever that line is.
+ * prompt, so a mark is throne's where a line starts, wherever that line is.
  * A message reads `[chat "<person>" <message_id> …]`; a job a webhook started,
  * `[webhook <job> <run_id> …]`; anything else, `[chat <event> …]`.
  */
@@ -270,8 +276,8 @@ interface Deferred {
 export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDoor {
   const log = options.log ?? ((line: string) => console.log(line))
   const active = options.active ?? (() => true)
-  /** This process's claims: one held under another (a restarted lasso) goes back to the queue. */
-  const session = `lasso-${randomBytes(6).toString("hex")}`
+  /** This process's claims: one held under another (a restarted throne) goes back to the queue. */
+  const session = `throne-${randomBytes(6).toString("hex")}`
   const pumping = new Set<string>()
   /** A bot whose last pass failed waits until then, doubling. */
   const backoff = new Map<string, { until: number; failures: number }>()
@@ -439,7 +445,7 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     log(`chat: bot ${bot.id}: event ${event.id} could not be saved: ${why}`)
     const line = chatLine(
       { event: "not_saved", event_id: String(event.id) },
-      `Lasso could not save ${what} in your folder under .lasso-chat/inbox/: ${why}. It is kept and tried again, and later events come first meanwhile. Fix that folder, or tell your owner.`,
+      `Throne could not save ${what} in your folder under .throne-chat/inbox/: ${why}. It is kept and tried again, and later events come first meanwhile. Fix that folder, or tell your owner.`,
     )
     one.told = await place.send(line, event).catch(() => false)
   }
@@ -496,14 +502,14 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
 
   // ---- the tools ----------------------------------------------------------
 
-  /** A reply's files: each read from `.lasso-chat/outbox/` where the bot runs, then stored for that conversation. */
+  /** A reply's files: each read from `.throne-chat/outbox/` where the bot runs, then stored for that conversation. */
   async function uploads(auth: BotAuth, input: ReplyToolInput): Promise<string[]> {
     const paths = input.attachments ?? []
     if (paths.length === 0) return []
     const place = await options.reach?.(auth.botName).catch(() => undefined)
     if (!place) {
       throw new PlaceError(
-        "Not attached: lasso cannot reach your folder right now. Nothing was sent.",
+        "Not attached: throne cannot reach your folder right now. Nothing was sent.",
       )
     }
     const ids: string[] = []

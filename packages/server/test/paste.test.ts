@@ -27,8 +27,8 @@ const refuse = async <T>(): Promise<T> => {
   throw new Error("no herdr-core here")
 }
 
-test("on this machine it lands under ~/.lasso/uploads/dropped-files and answers the path", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-paste-"))
+test("on this machine it lands under ~/.throne/uploads/dropped-files and answers the path", async () => {
+  const home = await mkdtemp(join(tmpdir(), "throne-paste-"))
   const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
   const answer = await servePasteFile(
     new Request("http://x/api/paste-file?name=shot.png", {
@@ -41,7 +41,7 @@ test("on this machine it lands under ~/.lasso/uploads/dropped-files and answers 
   )
   expect(answer.status).toBe(200)
   const { path } = (await answer.json()) as { path: string }
-  const dir = join(home, ".lasso", "uploads", "dropped-files")
+  const dir = join(home, ".throne", "uploads", "dropped-files")
   expect(path.startsWith(`${dir}/`)).toBe(true)
   expect(path.endsWith("-shot.png")).toBe(true)
   expect(new Uint8Array(await readFile(path))).toEqual(bytes)
@@ -49,7 +49,7 @@ test("on this machine it lands under ~/.lasso/uploads/dropped-files and answers 
 })
 
 test("an empty body, a GET and a bad machine are refused; nothing is written", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-paste-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-paste-"))
   const post = (query: string, body: BodyInit | null) =>
     servePasteFile(
       new Request(`http://x/api/paste-file${query}`, { method: "POST", body }),
@@ -74,7 +74,7 @@ test("on another machine it is written there through herdr-core, its stdin the b
     const name = (params.argv as Array<string>)[4]
     return {
       code: 0,
-      stdout: Buffer.from(`/home/dev/.lasso/uploads/dropped-files/${name}`).toString("base64"),
+      stdout: Buffer.from(`/home/dev/.throne/uploads/dropped-files/${name}`).toString("base64"),
     } as T
   }
   const answer = await servePasteFile(
@@ -87,7 +87,7 @@ test("on another machine it is written there through herdr-core, its stdin the b
   )
   const { path } = (await answer.json()) as { path: string }
   expect(path).toMatch(
-    /^\/home\/dev\/\.lasso\/uploads\/dropped-files\/\d{4}-\d\d-\d\d-\d{6}-a\.txt$/,
+    /^\/home\/dev\/\.throne\/uploads\/dropped-files\/\d{4}-\d\d-\d\d-\d{6}-a\.txt$/,
   )
   expect(calls[0]?.method).toBe("machine.exec")
   expect(calls[0]?.params.on).toBe("box")
@@ -95,7 +95,7 @@ test("on another machine it is written there through herdr-core, its stdin the b
 })
 
 test("a name that climbs out lands inside the uploads folder all the same", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-paste-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-paste-"))
   const query = `?name=${encodeURIComponent("../../../.ssh/authorized_keys")}`
   const answer = await servePasteFile(
     new Request(`http://x/api/paste-file${query}`, { method: "POST", body: "key" }),
@@ -103,10 +103,10 @@ test("a name that climbs out lands inside the uploads folder all the same", asyn
     { call: refuse, home },
   )
   const { path } = (await answer.json()) as { path: string }
-  const dir = join(home, ".lasso", "uploads", "dropped-files")
+  const dir = join(home, ".throne", "uploads", "dropped-files")
   expect(path).toMatch(/\/dropped-files\/\d{4}-\d\d-\d\d-\d{6}-authorized_keys$/)
   expect(await readdir(dir)).toEqual([path.slice(dir.length + 1)])
-  expect(await readdir(home)).toEqual([".lasso"])
+  expect(await readdir(home)).toEqual([".throne"])
 })
 
 test("a file over the cap is refused before anything is written or sent on", async () => {
@@ -132,7 +132,7 @@ const served = (uploads: PasteUploads) =>
   Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    // Bun's own limit stays at its default (128 MiB), as lasso's listeners do:
+    // Bun's own limit stays at its default (128 MiB), as throne's listeners do:
     // a file bigger than that has to come in parts.
     fetch: (request) => uploads.serve(request, new URL(request.url)),
   })
@@ -147,7 +147,7 @@ test("a file over 100 MB comes in parts through a real listener and lands whole 
     for (let i = 0; i < size; i += 4096) file[i] = (i / 4096) & 0xff
     file[size - 1] = 0x7f
     const base = `http://127.0.0.1:${server.port}/api/paste-file/uploads`
-    // One request of it all is refused before lasso's code runs: the 413 of the bug.
+    // One request of it all is refused before throne's code runs: the 413 of the bug.
     const whole = await fetch(`http://127.0.0.1:${server.port}/api/paste-file`, {
       method: "POST",
       body: file,
@@ -183,7 +183,7 @@ test("a file over 100 MB comes in parts through a real listener and lands whole 
     const done = await fetch(`${base}/${id}/finish`, { method: "POST" })
     expect(done.status).toBe(200)
     const { path } = (await done.json()) as { path: string }
-    const dir = join(home, ".lasso", "uploads", "dropped-files")
+    const dir = join(home, ".throne", "uploads", "dropped-files")
     expect(path).toMatch(/\/dropped-files\/\d{4}-\d\d-\d\d-\d{6}-IMG_2559\.MOV$/)
     const landed = new Uint8Array(await readFile(path))
     expect(landed.byteLength).toBe(size)
@@ -196,7 +196,7 @@ test("a file over 100 MB comes in parts through a real listener and lands whole 
 }, 60_000)
 
 test("a part out of order is refused with what the server has; finishing early is refused", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-paste-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-paste-"))
   const uploads = new PasteUploads({ call: refuse, home })
   const hit = (method: string, path: string, body?: BodyInit) =>
     uploads.serve(
@@ -217,7 +217,7 @@ test("a part out of order is refused with what the server has; finishing early i
   expect(big.status).toBe(413)
   expect((await hit("DELETE", `uploads/${id}`)).status).toBe(200)
   expect((await hit("PUT", `uploads/${id}?offset=0`, new Uint8Array(1))).status).toBe(404)
-  expect(await readdir(join(home, ".lasso", "uploads", "dropped-files", ".partial"))).toEqual([])
+  expect(await readdir(join(home, ".throne", "uploads", "dropped-files", ".partial"))).toEqual([])
   expect((await hit("POST", `uploads?size=${chunkedMax + 1}`)).status).toBe(413)
   expect((await hit("POST", "uploads?size=0")).status).toBe(400)
 })
@@ -227,7 +227,7 @@ test("in parts to another machine, each part is written at its offset there thro
   const call = async <T>(_method: string, params: Record<string, unknown>): Promise<T> => {
     const argv = params.argv as Array<string>
     calls.push({ argv, input: params.input as string | undefined })
-    const out = argv[2]!.includes("mv ") ? `/home/dev/.lasso/uploads/dropped-files/${argv[5]}` : ""
+    const out = argv[2]!.includes("mv ") ? `/home/dev/.throne/uploads/dropped-files/${argv[5]}` : ""
     return { code: 0, stdout: Buffer.from(out).toString("base64") } as T
   }
   const uploads = new PasteUploads({ call, home: "/nowhere" })
@@ -246,8 +246,8 @@ test("in parts to another machine, each part is written at its offset there thro
   expect(path).toMatch(/\/dropped-files\/\d{4}-\d\d-\d\d-\d{6}-v\.mov$/)
   const writes = calls.filter((one) => one.argv[2]!.startsWith("dd "))
   expect(writes.map((one) => one.argv.slice(4))).toEqual([
-    [`.lasso/uploads/dropped-files/.partial/${id}`, "0"],
-    [`.lasso/uploads/dropped-files/.partial/${id}`, "8"],
+    [`.throne/uploads/dropped-files/.partial/${id}`, "0"],
+    [`.throne/uploads/dropped-files/.partial/${id}`, "8"],
   ])
   expect(Buffer.from(writes[1]!.input!, "base64")).toEqual(Buffer.from([1, 2, 3]))
   // finish checks the size there before it moves the file into place

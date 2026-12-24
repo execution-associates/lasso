@@ -2,13 +2,13 @@
 // setting with a dry run of what the next run would do, and its change. They
 // are Settings' `claude_updates` section (voice.ts) too.
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { type ClaudeUpdates, UpdateError, type UpdateSettings, windowMs } from "./claude-updates.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
 
-export function claudeUpdateActions(updates: ClaudeUpdates): ReadonlyArray<LassoAction> {
+export function claudeUpdateActions(updates: ClaudeUpdates): ReadonlyArray<ThroneAction> {
   const guard = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
       return await run()

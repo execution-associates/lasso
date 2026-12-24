@@ -1,5 +1,5 @@
-import { terminalKind, type Fleet } from "@lasso/protocol"
-import type { Db } from "@lasso/chat-server/pg"
+import { terminalKind, type Fleet } from "@throne/protocol"
+import type { Db } from "@throne/chat-server/pg"
 import { RpcError, type Fields } from "../protocol.ts"
 import { hash, type Runtime } from "./model.ts"
 import type { EventType, PollEventsRequestParams, PollEventsResult } from "./beta/schema.ts"

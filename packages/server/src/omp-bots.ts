@@ -1,6 +1,6 @@
-// What lasso does for a bot that runs omp rather than Claude Code. omp shows a
+// What throne does for a bot that runs omp rather than Claude Code. omp shows a
 // session nothing an MCP server notifies, so a channel event cannot reach it
-// the way it reaches Claude Code. Lasso's omp extension, loaded into the bot's
+// the way it reaches Claude Code. Throne's omp extension, loaded into the bot's
 // omp, takes each event on its private socket instead and hands it to the
 // session as a user turn (`channel` in omp-extension.js). Only the bot's own
 // terminal's omp is asked, and only while the bot's relay holds its events.
@@ -9,6 +9,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { fromLoginShell } from "./launch.ts"
 import { botTrustNote } from "./bots.ts"
+import { terminalHeader } from "@throne/protocol"
 
 /** What an omp bot is told about how people reach it, appended to omp's system prompt. */
 export const ompBotNote = [
@@ -28,14 +29,14 @@ export const ompBotOverlay = { mcp: { shared: false, idleStopMinutes: 30000 } }
 
 /** Writes the overlay where omp on this machine reads it (`--config`), and answers its path. */
 export async function prepareOmpBotOverlay(home = process.env.HOME ?? homedir()): Promise<string> {
-  const dir = join(home, ".lasso", "omp")
+  const dir = join(home, ".throne", "omp")
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const path = join(dir, "bot.yml")
   const temp = `${path}.${crypto.randomUUID()}`
   // JSON is YAML.
   await writeFile(
     temp,
-    `# lasso's omp settings for bots (omp-bots.ts)\n${JSON.stringify(ompBotOverlay, null, 2)}\n`,
+    `# throne's omp settings for bots (omp-bots.ts)\n${JSON.stringify(ompBotOverlay, null, 2)}\n`,
     {
       mode: 0o600,
     },
@@ -132,7 +133,7 @@ async function spawn(argv: ReadonlyArray<string>) {
 
 /**
  * Hands one chat line to the omp running as `pid` in the bot's terminal,
- * through lasso's extension there: true once the session took it.
+ * through throne's extension there: true once the session took it.
  */
 export async function injectOmp(
   home: string,
@@ -143,8 +144,8 @@ export async function injectOmp(
   try {
     const response = await fetch("http://omp/channel", {
       method: "POST",
-      unix: join(home, ".lasso", "omp", "chat", `${pid}.sock`),
-      headers: { "x-lasso-terminal": terminal, "content-type": "application/json" },
+      unix: join(home, ".throne", "omp", "chat", `${pid}.sock`),
+      headers: { ...terminalHeader(terminal), "content-type": "application/json" },
       body: JSON.stringify({
         id: event.id,
         text: event.text,

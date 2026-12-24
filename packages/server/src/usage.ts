@@ -25,7 +25,7 @@ export interface UsageLimit {
   readonly amount?: {
     readonly remainingUsd: number
     readonly grantUsd: number
-    readonly source: "organization" | "lasso"
+    readonly source: "organization" | "throne"
     readonly error?: string
   }
 }
@@ -276,7 +276,7 @@ export class Usage {
           authorization: `Bearer ${token}`,
           "anthropic-beta": "oauth-2025-04-20",
           "content-type": "application/json",
-          "user-agent": "lasso-usage/1",
+          "user-agent": "throne-usage/1",
         },
         signal: AbortSignal.timeout(12_000),
       })

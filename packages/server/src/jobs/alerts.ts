@@ -1,4 +1,4 @@
-// Alerts on jobs: rules that send to lasso's alert channels (alerts.ts) when
+// Alerts on jobs: rules that send to throne's alert channels (alerts.ts) when
 // a run fails, when a job has not succeeded in its time, or when a run goes
 // on too long. A rule is for one job or, with no job, for every job.
 //
@@ -154,7 +154,7 @@ export class JobAlerts {
     }
   }
 
-  /** Sends once for `about`: marked first, so two lassos looking at once send once. */
+  /** Sends once for `about`: marked first, so two thrones looking at once send once. */
   private async fire(
     one: JobAlertRule,
     about: string,

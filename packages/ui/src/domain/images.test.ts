@@ -3,7 +3,7 @@ import { imagePaths, isImagePath, withoutImagePaths } from "./images.ts"
 
 describe("image paths in a prompt", () => {
   it("finds each path once, in order, among the words", () => {
-    const shot = "/home/me/.lasso/uploads/dropped-files/2026-11-29-184634-Shot_10-46-10.png"
+    const shot = "/home/me/.throne/uploads/dropped-files/2026-11-29-184634-Shot_10-46-10.png"
     expect(imagePaths(`fix it\n${shot}\nalso /tmp/a.JPG and ${shot}`)).toEqual([shot, "/tmp/a.JPG"])
   })
 
@@ -14,7 +14,7 @@ describe("image paths in a prompt", () => {
   })
 
   it("takes the paths out of the text, and the lines they leave empty", () => {
-    const shot = "/home/me/.lasso/uploads/dropped-files/2026-12-07-053037-Shot.png"
+    const shot = "/home/me/.throne/uploads/dropped-files/2026-12-07-053037-Shot.png"
     expect(withoutImagePaths(`fix this\n${shot}\n\nthanks`)).toBe("fix this\n\nthanks")
     expect(withoutImagePaths(`see ${shot} here`)).toBe("see here")
     expect(withoutImagePaths(shot)).toBe("")

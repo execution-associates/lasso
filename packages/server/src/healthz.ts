@@ -1,4 +1,4 @@
-// GET /healthz: whether lasso is up and reaches herdr-core, for an uptime
+// GET /healthz: whether throne is up and reaches herdr-core, for an uptime
 // monitor outside. This public response says nothing
 // but "ok": no version, machines, counts or names.
 import { serveClientMetadata } from "./gateway/metadata.ts"

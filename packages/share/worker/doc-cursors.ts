@@ -1,4 +1,4 @@
-import { stampGuestAwareness } from "@lasso/docs"
+import { stampGuestAwareness } from "@throne/docs"
 
 // A single Y-protocols awareness entry with a null state. Stamping replaces
 // both placeholder numbers with the connection's server-side peer and clock.

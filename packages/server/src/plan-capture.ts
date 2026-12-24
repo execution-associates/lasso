@@ -7,7 +7,7 @@ const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const weekday = /^(sun(day)?|mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?)$/i
 export const dayMs = 86400000
 const serverZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-export const planTimeZone = () => process.env.LASSO_PLAN_TIME_ZONE || serverZone
+export const planTimeZone = () => process.env.THRONE_PLAN_TIME_ZONE || serverZone
 let calendar = new Intl.DateTimeFormat("sv-SE")
 let calendarZone = serverZone
 export function localDay(now: number) {

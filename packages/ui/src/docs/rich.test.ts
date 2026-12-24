@@ -1,4 +1,4 @@
-import { fromParsed, parseMarkdown, schema, toMarkdown } from "@lasso/docs"
+import { fromParsed, parseMarkdown, schema, toMarkdown } from "@throne/docs"
 import { Awareness } from "y-protocols/awareness"
 import { expect, it } from "vitest"
 import { createEditor, externalImage, runAction } from "./rich.ts"
@@ -34,7 +34,7 @@ it("renders only off-origin HTTPS images and preserves blocked Markdown", () => 
   }
 })
 
-it("read-only links open outside Lasso even when a mark requests the same tab", () => {
+it("read-only links open outside Throne even when a mark requests the same tab", () => {
   const link = schema.marks["link"]!.create({
     href: "https://example.org/read",
     target: "_self",

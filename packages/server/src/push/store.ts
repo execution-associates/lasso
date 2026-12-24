@@ -2,7 +2,7 @@
 // item is taken in one transaction, its log entry and its deliveries with it,
 // so what a sender was told is accepted is neither lost nor taken twice.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"

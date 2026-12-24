@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { Schema } from "effect"
-import { Store } from "@lasso/chat-server"
+import { Store } from "@throne/chat-server"
 import { PlanSnapshot, NeedsMe, Brief, Review } from "../../protocol/src/plan.ts"
 import { memoryStore } from "../src/store.ts"
 import { PlanStore } from "../src/plan.ts"
@@ -39,13 +39,13 @@ test("private tasks can explicitly belong to you", async () => {
 test("Plan follows Pacific calendar days and DST independently of the server", async () => {
   const { store } = await fixture()
   const plan = new PlanStore(store.db, () => Date.parse("2026-12-15T03:00Z"))
-  const before = process.env.LASSO_PLAN_TIME_ZONE
+  const before = process.env.THRONE_PLAN_TIME_ZONE
   const zone = "America/Los_Angeles"
   try {
     await expect(
-      setSettings(store.db, process.env, { LASSO_PLAN_TIME_ZONE: "Invalid/Zone" }),
+      setSettings(store.db, process.env, { THRONE_PLAN_TIME_ZONE: "Invalid/Zone" }),
     ).rejects.toThrow("IANA")
-    await setSettings(store.db, process.env, { LASSO_PLAN_TIME_ZONE: zone })
+    await setSettings(store.db, process.env, { THRONE_PLAN_TIME_ZONE: zone })
     expect((await plan.read()).snapshot).toMatchObject({ today: "2026-12-14", timeZone: zone })
     expect(await plan.task({ text: "Ship today" }, "owner")).toMatchObject({
       due: "2026-12-14",
@@ -58,8 +58,8 @@ test("Plan follows Pacific calendar days and DST independently of the server", a
     expect(midnight("2026-03-09")).toBe(Date.parse("2026-03-09T07:00Z"))
     expect(midnight("2026-11-02") - midnight("2026-11-01")).toBe(25 * 3600000)
   } finally {
-    if (before === undefined) delete process.env.LASSO_PLAN_TIME_ZONE
-    else process.env.LASSO_PLAN_TIME_ZONE = before
+    if (before === undefined) delete process.env.THRONE_PLAN_TIME_ZONE
+    else process.env.THRONE_PLAN_TIME_ZONE = before
   }
 })
 test("API, MCP, context, leadership and snapshots", async () => {
@@ -267,18 +267,18 @@ test("brief deliveries are quiet when empty or disabled and idempotent on replay
   await sendBriefs(plan, chat, at, false)
   await sendBriefs(plan, chat, at, false)
   expect(await messages()).toEqual([{ text: expect.stringContaining("my_brief()") }])
-  await setSettings(plan.db, {}, { LASSO_PLAN_BRIEFS: "0" })
+  await setSettings(plan.db, {}, { THRONE_PLAN_BRIEFS: "0" })
   await sendBriefs(plan, chat, at + 86400000, false)
   expect(await messages()).toHaveLength(1)
-  await setSettings(plan.db, {}, { LASSO_PLAN_BRIEFS: "1", LASSO_PLAN_UPDATE_TIME: "14:30" })
+  await setSettings(plan.db, {}, { THRONE_PLAN_BRIEFS: "1", THRONE_PLAN_UPDATE_TIME: "14:30" })
   await sendBriefs(plan, chat, new Date("2026-12-18T14:30:00").getTime(), true)
   expect(await messages()).toHaveLength(2)
-  await setSettings(plan.db, {}, { LASSO_PLAN_BRIEF_TIME: "14:30" })
+  await setSettings(plan.db, {}, { THRONE_PLAN_BRIEF_TIME: "14:30" })
   const sameTime = new Date("2026-12-18T14:30:00").getTime()
   await sendBriefs(plan, chat, sameTime, false)
   await sendBriefs(plan, chat, sameTime, true)
   expect(await messages()).toHaveLength(3)
-  await setSettings(plan.db, {}, { LASSO_PLAN_TIME_ZONE: "America/Los_Angeles" })
+  await setSettings(plan.db, {}, { THRONE_PLAN_TIME_ZONE: "America/Los_Angeles" })
   await sendBriefs(plan, chat, Date.parse("2026-12-25T14:30Z"), true)
   expect(await messages()).toHaveLength(3)
   await sendBriefs(plan, chat, Date.parse("2026-12-25T22:30Z"), true)

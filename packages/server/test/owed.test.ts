@@ -5,17 +5,17 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
-import { exampleTheme, type Fleet, type Terminal } from "@lasso/protocol"
+import { exampleTheme, type Fleet, type Terminal } from "@throne/protocol"
 import { serveAction } from "../src/actions.ts"
 import { Drafts } from "../src/drafts.ts"
-import { type ApiDeps, lassoActions } from "../src/api.ts"
+import { type ApiDeps, throneActions } from "../src/api.ts"
 import { Bots, type Core } from "../src/bots.ts"
 import { Access } from "../src/cloudflare.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { localFolder } from "../src/folder.ts"
 import { Projects } from "../src/projects.ts"
 import { frontmatter, listSkills } from "../src/skills.ts"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
 import { ThemeStore } from "../src/themes.ts"
 import { Transcripts } from "../src/transcript.ts"
@@ -28,7 +28,7 @@ afterEach(async () => {
   await Promise.all(dbs.splice(0).map((db) => db.close()))
 })
 const temp = () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-owed-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-owed-"))
   dirs.push(dir)
   return dir
 }
@@ -37,13 +37,13 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   address,
   name: null,
   title: "",
-  cwd: "/p/lasso",
+  cwd: "/p/throne",
   program: "claude",
   live: true,
   status: null,
   statusMs: null,
   turn: 1,
-  labels: { "lasso.kind": "agent" },
+  labels: { "throne.kind": "agent" },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -90,7 +90,7 @@ async function world(
   const bots = new Bots(db, core, Date.now, 5)
   const projectList = new Projects(
     db,
-    options.scan ?? (async (_roots) => [{ name: "lasso", path: "/p/lasso" }]),
+    options.scan ?? (async (_roots) => [{ name: "throne", path: "/p/throne" }]),
   )
   const deps: ApiDeps = {
     fleet,
@@ -120,13 +120,13 @@ async function world(
         { token: undefined, account: undefined, hostname: "", envAdmins: [] },
         () => [],
       ),
-      // Never the person's own ~/.config/lasso/themes.
+      // Never the person's own ~/.config/throne/themes.
       themes: new ThemeStore(join(temp(), "themes")),
     },
   }
-  const actions = lassoActions(deps)
+  const actions = throneActions(deps)
   const http = async (method: string, path: string, body?: unknown) => {
-    const url = new URL(`http://lasso.test/api/${path}`)
+    const url = new URL(`http://throne.test/api/${path}`)
     const answer = await serveAction(
       new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
       url,
@@ -146,10 +146,10 @@ async function world(
   }
 }
 
-test("a plain terminal: a login shell or a command, labelled as lasso's", async () => {
+test("a plain terminal: a login shell or a command, labelled as throne's", async () => {
   const w = await world()
   const shell = await w.http("POST", "terminals", {
-    cwd: "/p/lasso",
+    cwd: "/p/throne",
     command: "",
     title: "Shell",
     machine: null,
@@ -157,8 +157,8 @@ test("a plain terminal: a login shell or a command, labelled as lasso's", async 
   })
   expect(shell).toMatchObject({ status: 200, json: { address: "t9" } })
   expect(w.runs[0]).toEqual({
-    labels: { "lasso.kind": "terminal", "lasso.by": "you", "lasso.title": "Shell" },
-    cwd: "/p/lasso",
+    labels: { "throne.kind": "terminal", "throne.by": "you", "throne.title": "Shell" },
+    cwd: "/p/throne",
     argv: ["bash", "-l"],
     // Leaving the shell removes the terminal.
     rm: true,
@@ -176,7 +176,7 @@ test("a plain terminal: a login shell or a command, labelled as lasso's", async 
     // The shell stays when the command ends.
     stay: true,
     rm: true,
-    labels: { "lasso.command": "htop" },
+    labels: { "throne.command": "htop" },
   })
   expect((await w.http("POST", "terminals", { cwd: "relative" })).status).toBe(400)
   expect((await w.http("POST", "terminals", { machine: "-oProxy" })).status).toBe(400)
@@ -195,7 +195,7 @@ test("a split runs beside its parent, on its machine, ends with it, and types no
     on: "box",
     parent: "t2",
     no_notify: true,
-    labels: { "lasso.parent": "box/t2", "lasso.by": "you" },
+    labels: { "throne.parent": "box/t2", "throne.by": "you" },
     argv: [],
   })
   await w.http("POST", "terminals", { cwd: "/p", parent: "t1" })
@@ -211,7 +211,7 @@ test("Chat submits a transferred draft once without waiting on herdr's stale dra
     drafts.serve(
       new Request("http://localhost", {
         method: "POST",
-        headers: { "x-lasso-terminal": "t1" },
+        headers: { "x-throne-terminal": "t1" },
         body: JSON.stringify(body),
       }),
       `/api/draft/${path}`,
@@ -277,7 +277,7 @@ test("the transcript route pages the session's records", async () => {
   expect((await w.http("GET", "terminals/t404/transcript")).status).toBe(404)
 })
 
-test("Enter or Esc goes to a dialog lasso cannot read, only while it is still up", async () => {
+test("Enter or Esc goes to a dialog throne cannot read, only while it is still up", async () => {
   const w = await world()
   const body = { terminal: "t1", key: "enter", expect: "dialog open" }
   // Not blocked: nothing is pressed.
@@ -397,7 +397,7 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
     (await w.http("PUT", "profiles/cheap", { name: "cheap", model: "deepseek/v4-flash" })).status,
   ).toBe(200)
   const started = await w.http("POST", "agents", {
-    cwd: "/p/lasso",
+    cwd: "/p/throne",
     prompt: "",
     checkout: "none",
     title: "Look around",
@@ -405,14 +405,14 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   })
   expect(started).toMatchObject({ status: 200, json: { address: "t9" } })
   expect(w.runs[0]).toMatchObject({
-    // A profile on lasso's gateway, with a model it translates (gateway-mode.ts).
+    // A profile on throne's gateway, with a model it translates (gateway-mode.ts).
     argv: ["claude", "--permission-mode", "bypassPermissions"],
-    cwd: "/p/lasso",
+    cwd: "/p/throne",
     labels: {
-      "lasso.kind": "agent",
-      "lasso.title": "Look around",
-      "lasso.project": "lasso",
-      "lasso.profile": "cheap",
+      "throne.kind": "agent",
+      "throne.title": "Look around",
+      "throne.project": "throne",
+      "throne.profile": "cheap",
     },
     env: {
       ANTHROPIC_BASE_URL: "http://127.0.0.1:8390/llm",
@@ -421,7 +421,7 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
       ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek/v4-flash",
       ANTHROPIC_DEFAULT_HAIKU_MODEL: "deepseek/v4-flash",
       CLAUDE_CODE_SUBAGENT_MODEL: "deepseek/v4-flash",
-      ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+      ANTHROPIC_AUTH_TOKEN: "throne-gateway",
     },
   })
   await w.http("POST", "agents", {
@@ -434,7 +434,7 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   expect(w.runs[1]).toMatchObject({
     on: "box",
     cwd: "/home/u/scratch/fix-it-3f",
-    labels: { "lasso.project": "scratch" },
+    labels: { "throne.project": "scratch" },
   })
   expect((await w.http("POST", "agents", { cwd: "../x", prompt: "", scratch: true })).status).toBe(
     400,
@@ -452,8 +452,8 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   ).toBe(400)
   await w.http("POST", "agents", { cwd: "/r", prompt: "x", machine: "box" })
   expect(w.runs[2]).toMatchObject({ on: "box", cwd: "/r", argv: ["claude", "x"] })
-  // On no profile: only LASSO_SESSION. An unknown profile, or the gateway from elsewhere, is refused.
-  expect(w.runs[2]?.env).toEqual({ LASSO_SESSION: "1" })
+  // On no profile: only THRONE_SESSION. An unknown profile, or the gateway from elsewhere, is refused.
+  expect(w.runs[2]?.env).toEqual({ THRONE_SESSION: "1" })
   const unknown = await w.http("POST", "agents", { cwd: "/p", prompt: "x", profile: "../x" })
   expect(unknown.status).toBe(400)
   expect(unknown.json.error).toContain("list_profiles")
@@ -465,7 +465,7 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   })
   expect(away.status).toBe(400)
   expect(away.json.error).toContain("cannot reach")
-  // A branch lasso will not hand to git.
+  // A branch throne will not hand to git.
   expect(
     (
       await w.http("POST", "agents", {
@@ -754,7 +754,7 @@ test("each page's pane is its own: fields merged per page, its share clamped, a 
   const tabs = await w.http("PATCH", "ui-state", {
     panes: { "bot:fitty": { tabs: ["files", "sideways", "files", "changes", "t:t9"] } },
   })
-  // An older lasso's Changes tab is the Files tab.
+  // An older throne's Changes tab is the Files tab.
   expect(tabs.json.panes["bot:fitty"]).toEqual({ tabs: ["files", "t:t9"] })
   // Put away, its tabs kept; shown again, the flag goes.
   const hidden = await w.http("PATCH", "ui-state", { panes: { "bot:fitty": { hidden: true } } })
@@ -772,7 +772,7 @@ test("each page's pane is its own: fields merged per page, its share clamped, a 
   expect(capped.a1).toBeUndefined()
 })
 
-test("right sidebars kept by an older lasso are read as panes (Changes as the Files on what changed), and the next change keeps them so", async () => {
+test("right sidebars kept by an older throne are read as panes (Changes as the Files on what changed), and the next change keeps them so", async () => {
   const w = await world()
   await w.db.run(
     "INSERT INTO kv (key, value) VALUES (?, ?)",

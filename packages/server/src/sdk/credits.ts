@@ -2,7 +2,7 @@
 // returns a credit balance, so the remaining amount is computed: the grant
 // (a setting, Ultra's $200 by default) less what was spent since the cycle
 // began. The spend is the organization's, from the Admin API's cost report,
-// when an Admin key is set; otherwise only what lasso's own SDK agents spent,
+// when an Admin key is set; otherwise only what throne's own SDK agents spent,
 // and the entry says so. The Console is never scraped.
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -16,14 +16,14 @@ export interface Credits {
   /** The cycle's start and its renewal, ISO. */
   readonly since: string
   readonly renews: string
-  /** "organization": the Admin API's cost report; "lasso": lasso's own agents only. */
-  readonly source: "organization" | "lasso"
+  /** "organization": the Admin API's cost report; "throne": throne's own agents only. */
+  readonly source: "organization" | "throne"
   /** Why the organization's spend could not be read, when an Admin key is set. */
   readonly error?: string
 }
 
-/** What lasso's SDK agents spent since `since`, from their spend.jsonl lines. */
-export async function lassoSpend(since: number, root = sdkRoot()): Promise<number> {
+/** What throne's SDK agents spent since `since`, from their spend.jsonl lines. */
+export async function throneSpend(since: number, root = sdkRoot()): Promise<number> {
   const dirs = await readdir(root).catch(() => [] as Array<string>)
   let total = 0
   for (const dir of dirs) {
@@ -110,8 +110,8 @@ export async function readCredits(
       return make(await organizationSpend(key, since, now, fetchImpl), "organization")
     } catch (error) {
       const why = error instanceof Error ? error.message : "the Admin API could not be read"
-      return make(await lassoSpend(since.getTime()), "lasso", why)
+      return make(await throneSpend(since.getTime()), "throne", why)
     }
   }
-  return make(await lassoSpend(since.getTime()), "lasso")
+  return make(await throneSpend(since.getTime()), "throne")
 }

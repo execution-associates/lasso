@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { Lease } from "../src/lease.ts"
 import { memoryStore } from "../src/store.ts"
 

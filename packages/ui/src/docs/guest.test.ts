@@ -1,4 +1,4 @@
-import { fromParsed, parseMarkdown, schema } from "@lasso/docs"
+import { fromParsed, parseMarkdown, schema } from "@throne/docs"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 import shell from "../../../share/shell/doc.html?raw"
@@ -97,7 +97,7 @@ it("pauses editing at the backlog limit, resumes, and immediately closes a revok
   expect(toolbar().hidden).toBe(true)
   current().control({ type: "status", paused: false, offline: true })
   expect(body().getAttribute("contenteditable")).toBe("true")
-  expect(status()).toContain("Waiting for Lasso")
+  expect(status()).toContain("Waiting for Throne")
   current().close(4403)
   expect(body()).toBeNull()
   expect(status()).toContain("Access ended")

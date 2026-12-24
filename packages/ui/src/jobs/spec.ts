@@ -1,8 +1,8 @@
-// What the Jobs pages work out from what lasso answers: a run's state in
+// What the Jobs pages work out from what throne answers: a run's state in
 // words, a trigger in words, a job's shape laid out as its last run went,
 // a card's state, the Runs tab's numbers, and the scripts a new job starts
 // from. Nothing here draws; each is tested (spec.test.ts).
-import { checkJobUi } from "@lasso/protocol"
+import { checkJobUi } from "@throne/protocol"
 import { describeCron, elapsed } from "../domain/time.ts"
 import type { JobStarter } from "../routes.ts"
 import type {
@@ -510,7 +510,7 @@ export interface Starter {
   readonly spec: JobSpec
 }
 
-const header = 'import { job } from "lasso/jobs"\n'
+const header = 'import { job } from "throne/jobs"\n'
 
 /** The scripts a new job starts from (sdk/jobs.ts is what they are written with). */
 export const starters: Record<JobStarter, Starter> = {
@@ -556,7 +556,7 @@ export default job({
 export default job({
   async run({ input, bot }) {
     const name = (input as { bot?: string } | null)?.bot ?? "stub"
-    await bot(name, "Hello from a lasso job.")
+    await bot(name, "Hello from a throne job.")
   },
 })
 `,

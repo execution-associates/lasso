@@ -6,7 +6,7 @@ import type {
   PermissionDialog,
   QueuedMessage,
   Terminal,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { HcClient } from "./hc.ts"
 import { GitProjects, projectFromPath } from "./project-of.ts"
 
@@ -157,7 +157,7 @@ export class FleetWatch {
       this.line = this.line.slice(newline + 1)
       if (one.trim() === "") continue
       try {
-        this.apply(JSON.parse(one))
+        this.apply(presentRecords(JSON.parse(one)))
       } catch {
         // A line that is not JSON carries nothing to apply.
       }
@@ -290,14 +290,14 @@ export function toTerminal(
   const cwd = foreground?.cwd ?? (typeof raw.cwd === "string" ? raw.cwd : null)
   const local = !address.includes("/")
   const project =
-    labels["lasso.project"] ||
+    labels["throne.project"] ||
     (cwd === null ? null : (projectFromPath(cwd) ?? (local ? (git?.get(cwd) ?? null) : null)))
   return {
     address,
     project,
     name: typeof raw.name === "string" ? raw.name : null,
-    // The title lasso gave it wins over whatever the program sets.
-    title: labels["lasso.title"] || (typeof raw.title === "string" ? raw.title : ""),
+    // The title throne gave it wins over whatever the program sets.
+    title: labels["throne.title"] || (typeof raw.title === "string" ? raw.title : ""),
     cwd,
     program: foreground?.name ?? null,
     live: raw.state === "live",

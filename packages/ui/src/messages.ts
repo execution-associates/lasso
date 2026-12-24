@@ -10,7 +10,7 @@ import {
   Parked,
   Project,
   Provider,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask } from "./domain/chat.ts"
@@ -21,7 +21,7 @@ import { UsageProvider } from "./domain/world.ts"
 import { Appearance, ChatFile, SessionCommand } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 import { AnswerFileEvent } from "./now/answerFiles.ts"
-import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { NeedsMe, PlanSnapshot } from "@throne/protocol"
 import { RunSummary } from "./jobs/client.ts"
 import { TaskChange } from "./plan/client.ts"
 
@@ -92,15 +92,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The New task box (⌘E, + › New task, ⌘K's last row), with what was typed. */
   OpenedCapture: { text: Schema.String },
   ClosedCapture: {},
-  /** A change to a task from a row, a card or its sheet, on its way to lasso. */
+  /** A change to a task from a row, a card or its sheet, on its way to throne. */
   ChangedTask: { id: Schema.String, change: TaskChange },
-  /** A task's ring, pressed: drawn done at once, told to lasso a moment later (pressed again, kept open). */
+  /** A task's ring, pressed: drawn done at once, told to throne a moment later (pressed again, kept open). */
   CompletedTask: { id: Schema.String },
-  /** The moment after a ring was pressed: now lasso hears it. */
+  /** The moment after a ring was pressed: now throne hears it. */
   SettledTask: { id: Schema.String },
   /** One change to several tasks at once (the bar of picked ones, a selection's menu). */
   ChangedTasks: { ids: Schema.Array(Schema.String), change: TaskChange },
-  /** Lasso took a change to tasks: its words, and each task's change back for Undo. */
+  /** Throne took a change to tasks: its words, and each task's change back for Undo. */
   WroteTasks: {
     said: Schema.String,
     restore: Schema.Array(Schema.Struct({ id: Schema.String, change: TaskChange })),
@@ -122,7 +122,7 @@ export const AppMessage = UiSchema.TaggedEnum({
    * `undo`; with `day`, a past day's, from its strip or its menu.
    */
   LoggedRhythm: { id: Schema.String, undo: Schema.Boolean, day: Schema.optionalKey(Schema.String) },
-  /** Lasso took a hit: what it said, with an Undo (always for a past day; today's only when logged). */
+  /** Throne took a hit: what it said, with an Undo (always for a past day; today's only when logged). */
   LoggedHit: {
     id: Schema.String,
     undo: Schema.Boolean,
@@ -133,7 +133,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedRhythmMenu: { id: Schema.String, x: Schema.Number, y: Schema.Number },
   /** Plan opened the Edit… a rhythm's menu asked for. */
   StartedEditRhythm: {},
-  /** Lasso took a write to Plan: what it said, and read Plan again. */
+  /** Throne took a write to Plan: what it said, and read Plan again. */
   WrotePlan: { said: Schema.String },
   FailedPlanWrite: { reason: Schema.String },
 
@@ -206,17 +206,17 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),
     agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),
-    /** Each agent's Chat or Terminal as lasso keeps it, by agent id. */
+    /** Each agent's Chat or Terminal as throne keeps it, by agent id. */
     agentView: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
     ),
     /** What an agent opens on until it is switched (Settings › Agents). */
     newAgentView: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
-    /** Each page's pane as lasso keeps it, by agent id or `bot:<name>`. */
+    /** Each page's pane as throne keeps it, by agent id or `bot:<name>`. */
     panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
   },
   TickedUiState: {},
-  /** An agent's view reached lasso (or did not): a poll may now take it over. */
+  /** An agent's view reached throne (or did not): a poll may now take it over. */
   SavedAgentView: { id: Schema.String, ok: Schema.Boolean },
   ExchangedDraft: {
     id: Schema.String,
@@ -357,7 +357,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     path: Schema.String,
   },
   ChoseCreatorKind: { kind: Kind },
-  /** What the dialog changed, Create or not: saved as lasso's defaults at once. */
+  /** What the dialog changed, Create or not: saved as throne's defaults at once. */
   ChangedCreatorPicks: { change: AgentDefaultsChange },
   ClosedCreator: {},
   CreatedAgent: {
@@ -409,12 +409,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A queued message taken back for editing: its text goes into the chat's box. */
   UnqueuedChat: { id: Schema.String, text: Schema.String },
   AcceptedChat: { id: Schema.String },
-  /** A chat message lasso refused to send or queue: its words go back into the box. */
+  /** A chat message throne refused to send or queue: its words go back into the box. */
   NotSentChat: { id: Schema.String, text: Schema.String, reason: Schema.String },
   InterruptedAgent: { id: Schema.String },
   /** A file picked, pasted or dropped into a chat's composer, as its upload goes. */
   ChangedChatFile: { id: Schema.String, file: ChatFile },
-  /** The slash commands a session takes, plugins' included, as the lasso mod read them. */
+  /** The slash commands a session takes, plugins' included, as the throne mod read them. */
   LoadedSessionCommands: {
     address: Schema.String,
     commands: Schema.Array(SessionCommand),
@@ -595,7 +595,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedThemeEditorMode: {
     mode: Schema.Literals(["hand", "agent"]),
   },
-  /** One of the theme's shape settings; an empty value puts lasso's own back. */
+  /** One of the theme's shape settings; an empty value puts throne's own back. */
   EditedThemeShape: { id: Schema.String, key: Schema.String, value: Schema.String },
   /** One colour: an interface role, an ANSI colour, or a Claude Code key's override. */
   EditedThemeColour: {

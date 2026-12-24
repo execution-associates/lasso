@@ -1,6 +1,6 @@
 /** The action tables the People and Admin APIs dispatch through, which tools can serve too. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { toolInputSchema } from "@lasso/chat-protocol"
+import { toolInputSchema } from "@throne/chat-protocol"
 import { adminActions, match, personActions } from "../src/index.ts"
 import { type Harness, harness, world } from "./helpers.ts"
 
@@ -36,7 +36,7 @@ describe("the action tables", () => {
     if (!auth) throw new Error("no auth")
     await w.send(w.annToken, "jess", "hi")
     const listed = await h.app.person(
-      new Request("http://lasso.internal/bots/jess/messages"),
+      new Request("http://throne.internal/bots/jess/messages"),
       auth,
       ["bots", "jess", "messages"],
     )

@@ -68,4 +68,4 @@ export {
   type Job as BotJob,
   PreviewRequest,
   UpdateJobRequest,
-} from "@lasso/chat-protocol"
+} from "@throne/chat-protocol"

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import type { ListEventsResult, PollEventsResult } from "../src/gateway/events/beta/schema.ts"
-import { mcpHeaders, modern, modernParams } from "@lasso/protocol"
+import { mcpHeaders, modern, modernParams } from "@throne/protocol"
 import { eventsExtension } from "../src/gateway/protocol.ts"
 import type { System } from "./system.ts"
 
@@ -77,7 +77,7 @@ export async function wireJourney(s: System, address: string, block: () => Promi
     await rpc("events/list", {}, { path, legacy: true, error: -32022 })
     if (path === aggregate) {
       // An agent takes the events of the servers it may use; strictly, only what it is granted.
-      const headers = { "x-lasso-terminal": address }
+      const headers = { "x-throne-terminal": address }
       const open = await rpc<ListEventsResult>("events/list", {}, { path, headers })
       assert.equal(open?.events.length, 4)
       await s.tool("set_mcp_event_policy", {
@@ -125,7 +125,7 @@ export async function wireJourney(s: System, address: string, block: () => Promi
 
   const { job } = await s.tool<{ job: { id: string } }>("create_job", {
     name: "event source",
-    code: `import { job } from "lasso/jobs"
+    code: `import { job } from "throne/jobs"
 export default job({ async run() { return { privateOutput: "not event metadata" } } })`,
   })
   const filter = { jobId: job.id }

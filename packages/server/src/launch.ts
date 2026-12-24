@@ -1,17 +1,17 @@
-// How lasso starts a program in a terminal. herdr-core gives a terminal its
+// How throne starts a program in a terminal. herdr-core gives a terminal its
 // own environment, a service's: no ~/.bashrc, a short PATH. Claude Code
 // started that way cannot find what the person's shell can, such as the
-// status line command. So lasso starts programs the way a person would, from
+// status line command. So throne starts programs the way a person would, from
 // their interactive login shell, which then becomes the program.
 
 const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
-/** What lasso gives a session that belongs to its terminal, not to one conversation in it. */
+/** What throne gives a session that belongs to its terminal, not to one conversation in it. */
 const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--append-system-prompt"])
 
 /**
  * The shell that stays after a Claude Code agent, with a `claude` function: a
- * session started there by hand (`claude -c`, or an alias of it) gets lasso's
+ * session started there by hand (`claude -c`, or an alias of it) gets throne's
  * mod, gateway servers and theme again. Its model, session,
  * permission mode, channels (they open a warning to answer) and prompt are the
  * person's to choose. A subcommand (`claude update`) runs as typed. Empty for
@@ -29,7 +29,7 @@ function claudeAgain(argv: ReadonlyArray<string>): string {
     if (value === undefined) break
     // `=`: --mcp-config is variadic, and spaced it would swallow a prompt after it.
     const add = `set -- ${quote(`${flag}=${value}`)} "$@"`
-    // Lasso deletes an old MCP config, and Claude Code will not start without a file it is given.
+    // Throne deletes an old MCP config, and Claude Code will not start without a file it is given.
     const tests = flag === "--mcp-config" || flag === "--plugin-dir" ? [`-e ${quote(value)}`] : []
     // Asked for only the servers it names, a session gets no others.
     if (flag === "--mcp-config") tests.push('-z "$strict"')
@@ -61,16 +61,16 @@ const names = ["BASH_FUNC_claude%%", "__BASH_FUNC<claude>()"]
  * The argv that runs `argv` from an interactive login shell. With `stay`, the
  * terminal outlives the program: when it exits, the shell takes its place in
  * the same folder, so an agent closed with ctrl+c leaves a prompt where
- * `claude -c` brings it back, with what lasso gave it (`claudeAgain`).
+ * `claude -c` brings it back, with what throne gave it (`claudeAgain`).
  */
 export function fromLoginShell(
   argv: ReadonlyArray<string>,
   options: { readonly stay?: boolean } = {},
 ): ReadonlyArray<string> {
-  if (process.env.LASSO_LAUNCH_SHELL === "0" || argv.length === 0) return argv
+  if (process.env.THRONE_LAUNCH_SHELL === "0" || argv.length === 0) return argv
   // `"$@"` hands over the arguments untouched, so nothing is re-quoted.
-  // A shell that stays for an omp agent reads lasso's rcfile, which runs the
-  // person's own bashrc and then puts lasso's omp shim first on PATH (the
+  // A shell that stays for an omp agent reads throne's rcfile, which runs the
+  // person's own bashrc and then puts throne's omp shim first on PATH (the
   // login profile resets PATH), so an `omp` restarted there (or behind the
   // person's own omp function, which runs `command omp`) keeps the palette
   // pinned for the terminal's screen.
@@ -80,19 +80,19 @@ export function fromLoginShell(
         "-lic",
         `"$@"; ${
           claudeAgain(argv) ||
-          'if [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li'
+          'if [ -n "$THRONE_OMP_CONFIG" ] && [ -f "$HOME/.throne/omp/bashrc" ]; then exec bash --rcfile "$HOME/.throne/omp/bashrc" -i; fi; exec bash -li'
         }`,
-        "lasso",
+        "throne",
         ...argv,
       ]
-    : ["bash", "-lic", 'exec "$@"', "lasso", ...argv]
+    : ["bash", "-lic", 'exec "$@"', "throne", ...argv]
 }
 
 /**
- * The environment every program lasso starts gets, under the caller's own
+ * The environment every program throne starts gets, under the caller's own
  * (which wins). herdr-core tells a program it runs in Ghostty
  * (`TERM_PROGRAM=ghostty`), so omp draws its pictures with kitty's Unicode
- * placeholders, which lasso's terminal (xterm.js and its image addon) cannot
+ * placeholders, which throne's terminal (xterm.js and its image addon) cannot
  * show: each cell is a box with marks on it. Without them omp places its
  * pictures directly, as it does under herdr, and the addon draws those.
  */

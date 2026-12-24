@@ -18,7 +18,7 @@ export function inject(
 ) {
   const rules = inline(events?.forward ?? [])
   const snapshot = inline(entries)
-  const script = `<script>window.__lassoStorage=${snapshot};\nwindow.__lassoBridge=${inline(secret ?? null)};\n${bridge}\nwindow.lasso.forward(${rules})</script>`
+  const script = `<script>window.__throneStorage=${snapshot};\nwindow.__throneBridge=${inline(secret ?? null)};\n${bridge}\nwindow.throne.forward(${rules})</script>`
   const html = new TextDecoder().decode(bytes)
   // Keep the doctype first so the browser stays in standards mode.
   const start =

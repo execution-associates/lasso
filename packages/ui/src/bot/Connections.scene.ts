@@ -19,21 +19,21 @@ const server = (name: string, command: string, args: Array<string>, env: Array<s
   url: null,
   env: Object.fromEntries(env.map((one) => [one, `\${${one}}`])),
   headers: {},
-  managed: name === "lasso-chat",
+  managed: name === "throne-chat",
 })
 
 // flaco's connections as the server sorts them.
 const flaco: ReadonlyArray<BotConnection> = [
   {
-    name: "lasso-chat",
+    name: "throne-chat",
     role: "channel",
     launched: true,
     capability: "declared",
-    carries: "lasso's chat: people, messages, asks and jobs",
+    carries: "throne's chat: people, messages, asks and jobs",
     live: null,
-    note: "lasso reached its terminal 4 s ago",
+    note: "throne reached its terminal 4 s ago",
     server: {
-      ...server("lasso-chat", "", []),
+      ...server("throne-chat", "", []),
       kind: "http" as const,
       command: null,
       url: "http://127.0.0.1:8390/mcp",
@@ -74,7 +74,7 @@ const flaco: ReadonlyArray<BotConnection> = [
 
 const props = {
   bot: "flaco",
-  launched: ["lasso-chat", "whatsapp-channel"],
+  launched: ["throne-chat", "whatsapp-channel"],
   running: true,
   chat: "present" as const,
   connected: true,
@@ -87,9 +87,9 @@ describe("a bot's connections", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BotConnections, props)
       s.resolve(LoadConnections, BotConnectionsMessage.SucceededLoad({ connections: flaco }))
-      // The Lasso channel panel lists what sends it messages now.
+      // The Throne channel panel lists what sends it messages now.
       s.expect(HtmlLocator.role("list", { name: "Sending flaco messages now" })).toHaveText(
-        /lasso-chat.*whatsapp-channel.*WhatsApp messages · running.*gmail-channel.*Gmail mail · \(off\)/s,
+        /throne-chat.*whatsapp-channel.*WhatsApp messages · running.*gmail-channel.*Gmail mail · \(off\)/s,
       )
       s.expect(card(/^whatsapp-channel: channel$/)).toHaveText(
         /CHANNEL|channel.*stdio · bun run …\/whatsapp-channel\.ts.*Channel: delivers WhatsApp messages to flaco/is,
@@ -98,9 +98,9 @@ describe("a bot's connections", () => {
       s.expect(card(/^mattermost-flaco: tools$/)).toHaveText(
         /Tools only: the bot calls them; it delivers nothing.*not running/s,
       )
-      // A tool server has no channel switch; lasso-chat is the panel's, not a card.
+      // A tool server has no channel switch; throne-chat is the panel's, not a card.
       s.expect(HtmlLocator.role("switch", { name: "mattermost-flaco as a channel" })).toBeAbsent()
-      s.expect(card(/^lasso-chat/)).toBeAbsent()
+      s.expect(card(/^throne-chat/)).toBeAbsent()
       // The filter.
       s.click(HtmlLocator.role("radio", { name: "Tools 1" }))
       s.expect(card(/^whatsapp-channel/)).toBeAbsent()
@@ -128,8 +128,8 @@ describe("a bot's connections", () => {
         machine: null,
         model: null,
         profile: null,
-        channel: "lasso-chat",
-        channels: ["lasso-chat", "whatsapp-channel"],
+        channel: "throne-chat",
+        channels: ["throne-chat", "whatsapp-channel"],
         args: [],
         ownMcpOnly: true,
         autostart: true,
@@ -162,7 +162,7 @@ describe("a bot's connections", () => {
         restart: boolean
       }
       assert.strictEqual(restart, true)
-      assert.strictEqual(spec.channel, "lasso-chat")
+      assert.strictEqual(spec.channel, "throne-chat")
       assert.deepStrictEqual(spec.channels, ["whatsapp-channel", "gmail-channel"])
       s.resolve(
         SaveSettings,

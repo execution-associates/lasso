@@ -1,10 +1,10 @@
 // The model gateway's providers: who serves which models, where, and where
-// lasso's key for each one lives. Kept in the store's `kv` table under
+// throne's key for each one lives. Kept in the store's `kv` table under
 // `providers`. A key is stored as a reference and resolved when a request
 // needs it; the resolved value is held in memory for at most ten minutes and
 // is never stored, logged or returned.
-import type { Db } from "@lasso/chat-server/pg"
-import type { Provider, ProviderModel } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Provider, ProviderModel } from "@throne/protocol"
 import { resolveRef } from "../secrets.ts"
 
 export class ProviderError extends Error {}
@@ -12,7 +12,7 @@ export class ProviderError extends Error {}
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 const keyRule = /^(op:\/\/[^/\r\n]+\/[^/\r\n]+\/[^\r\n]+|env:[A-Za-z_][A-Za-z0-9_]*)$/
 const headerRule = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
-/** Headers lasso sets itself, or that would carry a credential past `key`. */
+/** Headers throne sets itself, or that would carry a credential past `key`. */
 const reservedHeaders = new Set([
   "authorization",
   "x-api-key",
@@ -113,7 +113,7 @@ const validateProvider = (input: unknown): Provider => {
         throw new ProviderError(`${name}'s header ${header} is not a header`)
       }
       if (reservedHeaders.has(header.toLowerCase())) {
-        throw new ProviderError(`${name}'s header ${header} is one lasso sets itself`)
+        throw new ProviderError(`${name}'s header ${header} is one throne sets itself`)
       }
       headers[header] = value
     }
@@ -154,7 +154,7 @@ export function validateProviders(input: unknown): Array<Provider> {
     .map(validateProvider)
   if (providers.some((provider) => provider.name === detectedName)) {
     throw new ProviderError(
-      `${detectedName} is the name of the provider lasso finds from this machine's Codex login`,
+      `${detectedName} is the name of the provider throne finds from this machine's Codex login`,
     )
   }
   if (providers.some((provider) => provider.name === "claude")) {
@@ -187,7 +187,7 @@ export async function saveProviders(db: Db, input: unknown): Promise<Array<Provi
   return providers
 }
 
-export { findModel } from "@lasso/protocol"
+export { findModel } from "@throne/protocol"
 
 export const keyLifeMs = 10 * 60_000
 const keys = new Map<string, { ref: string; value: string; readMs: number }>()

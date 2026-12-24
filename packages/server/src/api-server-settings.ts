@@ -1,9 +1,9 @@
-// Lasso's own settings (server-settings.ts) as actions. The Access settings decide
-// who reaches lasso, so they have an action of their own, which main.ts serves
+// Throne's own settings (server-settings.ts) as actions. The Access settings decide
+// who reaches throne, so they have an action of their own, which main.ts serves
 // only on the local listener and never offers as a tool behind Access: a
-// person who reaches lasso through Access cannot widen who else does.
+// person who reaches throne through Access cannot widen who else does.
 import { Schema } from "effect"
-import { action, ActionError, apiSegments, type LassoAction, matchAction } from "./actions.ts"
+import { action, ActionError, apiSegments, type ThroneAction, matchAction } from "./actions.ts"
 import { AccessError } from "./cloudflare.ts"
 import {
   importSecretsTool,
@@ -22,7 +22,7 @@ export interface ServerSettingDeps {
   /** Changes settings (name → value, "" unsets); answers the names changed. */
   readonly set: (change: Readonly<Record<string, string>>) => Promise<ReadonlyArray<string>>
   /**
-   * Finds or makes lasso's own Access application through the Cloudflare API,
+   * Finds or makes throne's own Access application through the Cloudflare API,
    * then sets the team, its audience and (when none is set) the listener's port.
    */
   readonly connect: () => Promise<unknown>
@@ -60,7 +60,7 @@ export function refusedRoute(
   role: "local" | "access" | "bots",
   method: string,
   pathname: string,
-  actions: ReadonlyArray<LassoAction>,
+  actions: ReadonlyArray<ThroneAction>,
 ): string | undefined {
   if (role === "local") return undefined
   const segments = apiSegments(pathname)
@@ -78,14 +78,14 @@ export const toolsFor = <T extends { readonly name: string }>(
 
 const localOnly = new Set(serverSettings.filter((one) => one.localOnly).map((one) => one.name))
 
-export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<LassoAction> {
+export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<ThroneAction> {
   const change = async (settings: Readonly<Record<string, string>>, access: boolean) => {
     for (const name of Object.keys(settings)) {
       if (localOnly.has(name) !== access) {
         throw new ActionError(
           access
             ? `${name} is not an Access setting: set_server_settings changes it`
-            : `${name} decides who reaches lasso: it changes only from this machine (set_access_settings, on the local listener)`,
+            : `${name} decides who reaches throne: it changes only from this machine (set_access_settings, on the local listener)`,
           access ? 400 : 403,
         )
       }
@@ -103,7 +103,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: "get_server_settings",
       description:
-        "Lasso's own settings (Settings), kept in lasso's database: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when lasso restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/lasso.env.",
+        "Throne's own settings (Settings), kept in throne's database: each one's value (a secret's only as set or not), its section, and whether a change applies at once or when throne restarts (live). Also the Access listener's state (accessListener: its address, whether it listens, and why not), and the process's own, read-only: the port and the listeners set in /etc/throne.env.",
       method: "GET",
       path: "server-settings",
       run: () => deps.view(),
@@ -111,7 +111,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: "set_server_settings",
       description:
-        'Change lasso\'s own settings other than Access: settings maps a name (LASSO_…, as get_server_settings lists them) to its value; "" unsets one. A switch is "1" or "0". Refused whole when one is unknown, wrong, or an Access setting.',
+        'Change throne\'s own settings other than Access: settings maps a name (THRONE_…, as get_server_settings lists them) to its value; "" unsets one. A switch is "1" or "0". Refused whole when one is unknown, wrong, or an Access setting.',
       method: "PUT",
       path: "server-settings",
       input,
@@ -120,7 +120,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: accessSettingsTool,
       description:
-        "Change the Access settings, which decide who reaches lasso (admins, team, audiences, the Access listener's port, service tokens, host names, the Cloudflare token and account): settings maps a name to its value; \"\" unsets one. Only on this machine's local listener; refused through Access.",
+        "Change the Access settings, which decide who reaches throne (admins, team, audiences, the Access listener's port, service tokens, host names, the Cloudflare token and account): settings maps a name to its value; \"\" unsets one. Only on this machine's local listener; refused through Access.",
       method: "PUT",
       path: accessSettingsPath,
       input,
@@ -129,7 +129,7 @@ export function serverSettingActions(deps: ServerSettingDeps): ReadonlyArray<Las
     action({
       name: connectAccessTool,
       description:
-        "Set up lasso's own Cloudflare Access application with lasso's Cloudflare API token: finds the self-hosted application at the public host name, or makes one whose one policy admits the admins (and keeps it in step with them), then sets the Access team, adds its audience, and sets the Access listener's port to 8096 when none is set. Needs the admins, the public host name, the token and the account. Only on this machine's local listener; refused through Access.",
+        "Set up throne's own Cloudflare Access application with throne's Cloudflare API token: finds the self-hosted application at the public host name, or makes one whose one policy admits the admins (and keeps it in step with them), then sets the Access team, adds its audience, and sets the Access listener's port to 8096 when none is set. Needs the admins, the public host name, the token and the account. Only on this machine's local listener; refused through Access.",
       method: "POST",
       path: connectAccessPath,
       run: async () => {

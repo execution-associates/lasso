@@ -1,27 +1,27 @@
 // Naming: an agent started with no title is named from its prompt, and a
 // terminal started with no title from its command and folder, so the rail
 // shows what each one is rather than "claude" or the start of a pasted
-// paragraph. A port of today's lasso (`autotitle.go`, `terminaltitle.go`,
+// paragraph. A port of today's throne (`autotitle.go`, `terminaltitle.go`,
 // `llm.go`).
 //
 // The name comes from the OpenAI-compatible endpoint set for it (a base URL,
-// a model and a key reference, today's lasso's `llm` setting) when one is set,
-// then, as today's lasso does, from the first agent CLI on this machine that
+// a model and a key reference, today's throne's `llm` setting) when one is set,
+// then, as today's throne does, from the first agent CLI on this machine that
 // answers: claude, codex, opencode, omp, pi, each one non-interactive turn from
 // the home folder. Each source's failure is one line of the error, never
-// fatal: a start never waits for a name. The name is the terminal's `lasso.title` label, set in the background
+// fatal: a start never waits for a name. The name is the terminal's `throne.title` label, set in the background
 // once it is known, and never over a title someone gave.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
-import { type NamingLlm, NamingSettings } from "@lasso/protocol"
+import { type NamingLlm, NamingSettings } from "@throne/protocol"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { resolveRef } from "./secrets.ts"
 
 export type { NamingSettings }
 
-/** What a lasso that was never told starts with: claude names both. */
+/** What a throne that was never told starts with: claude names both. */
 export const defaultNaming: NamingSettings = {
   llm: null,
   fallback: "claude",
@@ -44,7 +44,7 @@ export const claudeTimeoutMs = 30_000
 /** One other CLI's turn: generous, since a first launch loads config and MCP servers. */
 export const cliTimeoutMs = 90_000
 
-/** The CLIs asked after the endpoint, in order, as today's lasso asks them. */
+/** The CLIs asked after the endpoint, in order, as today's throne asks them. */
 export const cliChain = ["claude", "codex", "opencode", "omp", "pi"] as const
 export type Cli = (typeof cliChain)[number]
 /** Each CLI's one-turn mode; the instruction follows as the last argument. */
@@ -333,7 +333,7 @@ const sessionMarkers = ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_
 export function claudeAsker(
   bin: string | null = claudeBin() ?? null,
   timeoutMs = claudeTimeoutMs,
-  model: string | undefined = process.env.LASSO_NAMING_CLAUDE_MODEL || "haiku",
+  model: string | undefined = process.env.THRONE_NAMING_CLAUDE_MODEL || "haiku",
 ): AskClaude {
   return async (instruction) => {
     if (!bin) throw new Error("claude is not installed")
@@ -393,7 +393,7 @@ export function claudeAsker(
 }
 
 /**
- * The other CLIs, as today's lasso runs them: the instruction as the last
+ * The other CLIs, as today's throne runs them: the instruction as the last
  * argument (argv, so nothing is quoted), from the home folder, without the
  * Claude Code session markers, ended with whatever it started after `timeoutMs`.
  */
@@ -495,9 +495,9 @@ export class Namer {
     if (input.llm !== null) {
       const baseUrl = endpointUrl(input.llm.baseUrl)
       if (!baseUrl) throw new NamingError("the base URL is https, or http on loopback")
-      // No model yet is a draft, as today's lasso holds one: kept, and asked for nothing.
+      // No model yet is a draft, as today's throne holds one: kept, and asked for nothing.
       const model = input.llm.model.trim()
-      // Empty sends no Authorization header (a local llama.cpp or Ollama), as today's lasso.
+      // Empty sends no Authorization header (a local llama.cpp or Ollama), as today's throne.
       const key = input.llm.key.trim() === "" ? "" : keyReference(input.llm.key)
       if (key === null) {
         throw new NamingError(
@@ -530,7 +530,7 @@ export class Namer {
       const llm = settings.llm
       sources.push(["model", () => this.askModel(llm, instruction)])
     }
-    // "claude" (the stored default) is the CLI chain, as today's lasso always asks it.
+    // "claude" (the stored default) is the CLI chain, as today's throne always asks it.
     if (settings.fallback === "claude") {
       for (const cli of this.chain) {
         if (cli === "claude") {
@@ -603,12 +603,12 @@ const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
   }
 }
 
-export function namingActions(namer: Namer): ReadonlyArray<LassoAction> {
+export function namingActions(namer: Namer): ReadonlyArray<ThroneAction> {
   return [
     action({
       name: "get_naming",
       description:
-        "How lasso names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the first agent CLI on this machine that answers: claude, codex, opencode, omp, pi; fallback none asks the endpoint alone. agents and terminals say whether each is named.",
+        "How throne names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the first agent CLI on this machine that answers: claude, codex, opencode, omp, pi; fallback none asks the endpoint alone. agents and terminals say whether each is named.",
       method: "GET",
       path: "naming",
       run: () => namer.settings(),

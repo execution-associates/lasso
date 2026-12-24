@@ -1,4 +1,4 @@
-// One-time codes computed by lasso from a login's seed (RFC 6238 TOTP over
+// One-time codes computed by throne from a login's seed (RFC 6238 TOTP over
 // RFC 4226 HOTP), so a code costs no call to the vault that keeps the seed.
 import { createHmac } from "node:crypto"
 

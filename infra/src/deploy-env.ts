@@ -1,20 +1,21 @@
 // This install's settings, from deploy.env (deploy.env.example lists every
-// setting): this host's, ~/.config/lasso/deploy.env, which every checkout
+// setting): this host's, ~/.config/throne/deploy.env, which every checkout
 // deploys with and no sandbox mounts, else the one beside the checkout's
-// mise.toml; LASSO_DEPLOY_ENV names another. The file is shell assignments,
+// mise.toml; THRONE_DEPLOY_ENV names another. The file is shell assignments,
 // read by bash exactly as the deploy has always read it (quotes, ~), into this
 // process's environment. A value may be an op:// reference: `withSecrets`
 // then runs a command under `op run`, which resolves them.
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { fail, root } from "./checkout.ts"
+import { FORMER_NAME, presentSetting } from "./former-name.ts"
 
 export const deployEnvFile = (checkout = root): string => {
-  const named = process.env.LASSO_DEPLOY_ENV
+  const named = process.env.THRONE_DEPLOY_ENV
   if (named) return named
   const home = process.env.XDG_CONFIG_HOME ?? join(process.env.HOME ?? "", ".config")
-  const hosts = join(home, "lasso/deploy.env")
-  return existsSync(hosts) ? hosts : join(checkout, "deploy.env")
+  const hosts = ["throne", FORMER_NAME].map((name) => join(home, name, "deploy.env"))
+  return hosts.find((file) => existsSync(file)) ?? join(checkout, "deploy.env")
 }
 
 /** Reads deploy.env into process.env (a value already set there is replaced, as `source` does). */
@@ -36,7 +37,8 @@ export const loadDeployEnv = (checkout = root): void => {
     const name = entry.slice(0, at)
     // What bash sets of its own accord is not a setting.
     if (["_", "SHLVL", "PWD", "OLDPWD"].includes(name)) continue
-    process.env[name] = entry.slice(at + 1)
+    const [setting, value] = presentSetting(name, entry.slice(at + 1))
+    process.env[setting] = value
   }
 }
 

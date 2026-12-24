@@ -160,7 +160,7 @@ describe("FilesFace", () => {
   )
 
   it.effect(
-    "a video plays from lasso's bytes with seeking, a picture opens full size, a binary offers a download",
+    "a video plays from throne's bytes with seeking, a picture opens full size, a binary offers a download",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(FilesFace, props)

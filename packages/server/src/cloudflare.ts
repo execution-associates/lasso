@@ -1,16 +1,16 @@
-// Lasso's front door in Cloudflare Access: each bot's application at
+// Throne's front door in Cloudflare Access: each bot's application at
 // `<hostname>/b/<bot>`, with one policy admitting the bot's people and the
-// admins, made and kept in step through the Cloudflare API with lasso's own
-// token (`LASSO_CLOUDFLARE_API_TOKEN`, an account token limited to Access
-// apps and policies, for `LASSO_CLOUDFLARE_ACCOUNT_ID`). Without a token
-// lasso says so and changes nothing there. The token is sent to
+// admins, made and kept in step through the Cloudflare API with throne's own
+// token (`THRONE_CLOUDFLARE_API_TOKEN`, an account token limited to Access
+// apps and policies, for `THRONE_CLOUDFLARE_ACCOUNT_ID`). Without a token
+// throne says so and changes nothing there. The token is sent to
 // api.cloudflare.com only and never logged.
 //
-// The admins (who reach everything) are `LASSO_ACCESS_EMAILS` plus those
+// The admins (who reach everything) are `THRONE_ACCESS_EMAILS` plus those
 // added here; an admin from the environment is removed only there. A bot's
-// people are lasso's list (`bot_people`); Cloudflare's copy is compared with
+// people are throne's list (`bot_people`); Cloudflare's copy is compared with
 // it and reported as drift until it is fixed.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 const api = "https://api.cloudflare.com/client/v4"
 
@@ -53,12 +53,12 @@ export interface AccessState {
   readonly reason?: string
 }
 
-/** What connecting lasso's own Access application found or made. */
+/** What connecting throne's own Access application found or made. */
 export interface FrontDoor {
   readonly team: string
   readonly aud: string
   readonly app: string
-  /** Whether lasso made it (and so keeps its policy in step with the admins). */
+  /** Whether throne made it (and so keeps its policy in step with the admins). */
   readonly made: boolean
 }
 
@@ -90,9 +90,9 @@ export const cleanEmail = (email: string): string => {
   return clean
 }
 
-/** The hostname lasso is reached at: `LASSO_PUBLIC_HOSTNAME`, else the first of `LASSO_HOSTNAMES`. */
+/** The hostname throne is reached at: `THRONE_PUBLIC_HOSTNAME`, else the first of `THRONE_HOSTNAMES`. */
 export function publicHostname(env: Record<string, string | undefined>): string {
-  const named = (env.LASSO_PUBLIC_HOSTNAME ?? env.LASSO_HOSTNAMES?.split(",")[0] ?? "")
+  const named = (env.THRONE_PUBLIC_HOSTNAME ?? env.THRONE_HOSTNAMES?.split(",")[0] ?? "")
     .trim()
     .toLowerCase()
   return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(named)
@@ -124,11 +124,11 @@ export class Access {
   constructor(
     private readonly db: Db,
     private readonly settings: CloudflareSettings,
-    /** The bots lasso has, by name. */
+    /** The bots throne has, by name. */
     private readonly bots: () => ReadonlyArray<string>,
   ) {}
 
-  // ---- lasso's own state --------------------------------------------------
+  // ---- throne's own state --------------------------------------------------
 
   private async kv(key: string): Promise<string | undefined> {
     return (await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key))?.value
@@ -197,7 +197,7 @@ export class Access {
   private async cf<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.configured) {
       throw new AccessError(
-        "lasso has no Cloudflare API token: set LASSO_CLOUDFLARE_API_TOKEN and LASSO_CLOUDFLARE_ACCOUNT_ID",
+        "throne has no Cloudflare API token: set THRONE_CLOUDFLARE_API_TOKEN and THRONE_CLOUDFLARE_ACCOUNT_ID",
         409,
       )
     }
@@ -333,7 +333,7 @@ export class Access {
               reason ??
               (this.settings.hostname
                 ? "not connected"
-                : "no public hostname: set LASSO_PUBLIC_HOSTNAME"),
+                : "no public hostname: set THRONE_PUBLIC_HOSTNAME"),
           }),
     }
   }
@@ -342,17 +342,17 @@ export class Access {
   async fix(bot: string): Promise<{ app: string; drifted: boolean }> {
     if (!botName.test(bot) || !this.bots().includes(bot)) throw new AccessError("no such bot", 404)
     if (!this.settings.hostname) {
-      throw new AccessError("lasso has no public hostname: set LASSO_PUBLIC_HOSTNAME", 409)
+      throw new AccessError("throne has no public hostname: set THRONE_PUBLIC_HOSTNAME", 409)
     }
     if (!this.configured) {
       throw new AccessError(
-        "lasso has no Cloudflare API token: set LASSO_CLOUDFLARE_API_TOKEN and LASSO_CLOUDFLARE_ACCOUNT_ID",
+        "throne has no Cloudflare API token: set THRONE_CLOUDFLARE_API_TOKEN and THRONE_CLOUDFLARE_ACCOUNT_ID",
         409,
       )
     }
     const domain = this.domainOf(bot)
     const body = {
-      name: `lasso · ${bot}`,
+      name: `throne · ${bot}`,
       domain,
       type: "self_hosted",
       session_duration: `${await this.sessionHours()}h`,
@@ -363,7 +363,7 @@ export class Access {
       ? await this.cf<CfApp>("PUT", `/access/apps/${found.id}`, body)
       : await this.cf<CfApp>("POST", "/access/apps", body)
     const policy = {
-      name: "lasso: the bot's people and the admins",
+      name: "throne: the bot's people and the admins",
       decision: "allow",
       include: (await this.wanted(bot)).map((email) => ({ email: { email } })),
       precedence: 1,
@@ -375,17 +375,17 @@ export class Access {
     const [first, ...rest] = policies ?? []
     if (first) await this.cf("PUT", `/access/apps/${app.id}/policies/${first.id}`, policy)
     else await this.cf("POST", `/access/apps/${app.id}/policies`, policy)
-    // One policy only: whatever else admits someone was not lasso's to keep.
+    // One policy only: whatever else admits someone was not throne's to keep.
     for (const extra of rest) await this.cf("DELETE", `/access/apps/${app.id}/policies/${extra.id}`)
     if (app.aud) await this.putKv(`access_aud:${bot}`, app.aud)
     return { app: app.name ?? body.name, drifted: false }
   }
 
-  // ---- lasso's own application -------------------------------------------
+  // ---- throne's own application -------------------------------------------
 
   /**
-   * Lasso's own Access application, at the public hostname itself: found and
-   * adopted when one is there, made otherwise. One lasso made is lasso's to keep
+   * Throne's own Access application, at the public hostname itself: found and
+   * adopted when one is there, made otherwise. One throne made is throne's to keep
    * in step (its one policy admits the admins); an adopted one's policies are
    * the person's, never changed here. Answers what Settings needs to verify
    * its assertions: the team and the application's audience.
@@ -393,17 +393,17 @@ export class Access {
   async connectFrontDoor(): Promise<FrontDoor> {
     const hostname = this.settings.hostname
     if (!hostname) {
-      throw new AccessError("lasso has no public hostname: set the Public host name first", 409)
+      throw new AccessError("throne has no public hostname: set the Public host name first", 409)
     }
     if (!this.configured) {
       throw new AccessError(
-        "lasso has no Cloudflare API token: set the Cloudflare API token and account first",
+        "throne has no Cloudflare API token: set the Cloudflare API token and account first",
         409,
       )
     }
     const admins = this.admins()
     if (admins.length === 0) {
-      throw new AccessError("lasso has no admins: set the Admins first", 409)
+      throw new AccessError("throne has no admins: set the Admins first", 409)
     }
     const org = await this.cf<{ auth_domain?: string }>("GET", "/access/organizations")
     const team = (org?.auth_domain ?? "").replace(/\.cloudflareaccess\.com$/i, "")
@@ -416,7 +416,7 @@ export class Access {
       made = (await this.kv("access_front_app")) === found.id
     } else {
       app = await this.cf<CfApp>("POST", "/access/apps", {
-        name: "lasso",
+        name: "throne",
         domain: hostname,
         type: "self_hosted",
         session_duration: "24h",
@@ -428,13 +428,13 @@ export class Access {
     if (made) await this.fixFrontDoorPolicy(app.id)
     if (!app.aud) throw new AccessError("Cloudflare gave the application no audience tag", 502)
     this.checked = false
-    return { team, aud: app.aud, app: app.name ?? "lasso", made }
+    return { team, aud: app.aud, app: app.name ?? "throne", made }
   }
 
-  /** The one policy of the application lasso made: allow the admins. */
+  /** The one policy of the application throne made: allow the admins. */
   private async fixFrontDoorPolicy(id: string): Promise<void> {
     const policy = {
-      name: "lasso: the admins",
+      name: "throne: the admins",
       decision: "allow",
       include: this.admins().map((email) => ({ email: { email } })),
       precedence: 1,
@@ -447,7 +447,7 @@ export class Access {
   }
 
   /**
-   * After the admins change: the application lasso made, and every bot's,
+   * After the admins change: the application throne made, and every bot's,
    * admit the new list. Nothing happens without a token or an application.
    */
   async adminsChanged(): Promise<void> {

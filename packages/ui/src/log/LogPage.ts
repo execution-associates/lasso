@@ -166,7 +166,7 @@ export const snippet = <N>(h: Html.H<N>, text: string, searching: boolean) =>
     : [text]
 
 /**
- * The log: everything that passed through lasso, newest first and live, found
+ * The log: everything that passed through throne, newest first and live, found
  * by its words, its names or a part of either. An entry opens in place to all
  * of it. What is kept is Settings › Server › Log.
  */

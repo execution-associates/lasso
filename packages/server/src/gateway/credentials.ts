@@ -1,4 +1,4 @@
-import type { GatewayServer, GatewaySettings } from "@lasso/protocol"
+import type { GatewayServer, GatewaySettings } from "@throne/protocol"
 import {
   discoverOAuthServerInfo,
   exchangeAuthorization,
@@ -32,9 +32,9 @@ interface Registration {
 interface Stored extends Registration {
   tokens: OAuthTokens
   expires: number | null
-  /** The lasso that signed in (GatewayOptions.home); missing on a sign-in stored before it was kept. */
+  /** The throne that signed in (GatewayOptions.home); missing on a sign-in stored before it was kept. */
   home?: string
-  /** Why the sign-in ended: lasso no longer refreshes it until a sign-in or a retry from Settings. */
+  /** Why the sign-in ended: throne no longer refreshes it until a sign-in or a retry from Settings. */
   ended?: string
 }
 interface Pending extends Registration {
@@ -99,9 +99,9 @@ export class RetryError extends Error {
 }
 export class TransientAuthError extends RetryError {}
 export class SecretResolutionError extends TransientAuthError {}
-/** The sign-in server refused a refresh, and lasso will try again before it gives the sign-in up. */
+/** The sign-in server refused a refresh, and throne will try again before it gives the sign-in up. */
 export class RefreshRefused extends TransientAuthError {}
-// A refusal can be a race (another lasso on this database rotated the token first) or a
+// A refusal can be a race (another throne on this database rotated the token first) or a
 // blip, so it takes this many refusals of one refresh token, each after a growing wait, to end
 // a sign-in. Calls inside the wait are refused without asking the server again.
 const refusalsToEnd = 3
@@ -223,7 +223,7 @@ export class Credentials {
       if (prior.fingerprint === fingerprint) return prior.client
     }
     const clientMetadata = {
-      client_name: "Lasso",
+      client_name: "Throne",
       application_type: ["localhost", "127.0.0.1", "[::1]"].includes(new URL(redirectUri).hostname)
         ? "native"
         : "web",
@@ -464,7 +464,7 @@ export class Credentials {
   }
   private async completing(query: URLSearchParams, email?: string): Promise<CallbackResult> {
     const state = query.get("state") ?? ""
-    const again = "Start a new connection in Lasso."
+    const again = "Start a new connection in Throne."
     await this.dropping
     // Taken and removed in one statement, so a code is exchanged at most once.
     const raw = state
@@ -478,14 +478,14 @@ export class Credentials {
     if (!raw)
       return {
         ok: false,
-        reason: `This sign-in link is unknown, was already used, or was cancelled by a change to the server in Lasso. ${again}`,
+        reason: `This sign-in link is unknown, was already used, or was cancelled by a change to the server in Throne. ${again}`,
       }
     const p = JSON.parse(raw) as Pending
     const id = p.id
     const changed = {
       ok: false as const,
       id,
-      reason: `The server's settings in Lasso changed during the sign-in. ${again}`,
+      reason: `The server's settings in Throne changed during the sign-in. ${again}`,
     }
     const signal = this.generation(p.key)
     if (this.cancelled(p)) return changed
@@ -557,7 +557,7 @@ export class Credentials {
       })
     } catch (error) {
       console.warn(`gateway: ${id}: could not save the sign-in: ${(error as Error)?.message}`)
-      return { ok: false, id, reason: `Lasso could not save the sign-in. ${again}` }
+      return { ok: false, id, reason: `Throne could not save the sign-in. ${again}` }
     }
     this.invalidate(p.id, p.key)
     this.changed(p.id, p.key)
@@ -582,17 +582,17 @@ export class Credentials {
       }
       const { home } = this.registry.options
       // A copy of lasso.db (a dev server, a migration trial) holds the same refresh tokens.
-      // Refreshing there rotates them out from under the lasso that signed in, whose next
-      // refresh is then refused: only the lasso that signed in refreshes. The copy stores
-      // nothing, so the original is untouched. A sign-in stored before lasso kept its home
-      // names no lasso, so none refreshes it: a new sign-in replaces it. (Adopting one on a
+      // Refreshing there rotates them out from under the throne that signed in, whose next
+      // refresh is then refused: only the throne that signed in refreshes. The copy stores
+      // nothing, so the original is untouched. A sign-in stored before throne kept its home
+      // names no throne, so none refreshes it: a new sign-in replaces it. (Adopting one on a
       // refresh would let a copy's "Refresh all" claim it.)
       if (home && data.home !== home) {
         this.problems.set(
           key,
           data.home
-            ? "Signed in from another lasso's state. Sign in again here."
-            : "Signed in before lasso recorded which lasso signed in. Sign in again here.",
+            ? "Signed in from another throne's state. Sign in again here."
+            : "Signed in before throne recorded which throne signed in. Sign in again here.",
         )
         throw new NeedsAuth()
       }
@@ -633,7 +633,7 @@ export class Credentials {
           error instanceof InvalidClientError || error instanceof UnauthorizedClientError
         if (!(client || error instanceof InvalidGrantError) || signal.aborted)
           throw new TransientAuthError(retryAfter)
-        // Another lasso process on this database may have refreshed first: use what it stored.
+        // Another throne process on this database may have refreshed first: use what it stored.
         const stored = await this.registry.secret(key)
         if (stored && stored !== raw) {
           const fresh = JSON.parse(stored) as Stored
@@ -662,7 +662,7 @@ export class Credentials {
           key,
           data,
           client
-            ? "The sign-in server no longer accepts lasso's client registration. Sign in again."
+            ? "The sign-in server no longer accepts throne's client registration. Sign in again."
             : "The sign-in server refused the refresh token (invalid_grant). Sign in again.",
           client,
         )

@@ -8,7 +8,7 @@ const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
 }
 const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-media-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-media-"))
   // An MP4's first box: size, then ftyp.
   const mp4 = Buffer.alloc(4096)
   mp4.write("ftypisom", 4)
@@ -25,7 +25,7 @@ const folder = () => {
 }
 const get = (dir: string, name: string, headers: Record<string, string> = {}, extra = "") => {
   const url = new URL(
-    `http://lasso/api/file/raw?path=${encodeURIComponent(join(dir, name))}${extra}`,
+    `http://throne/api/file/raw?path=${encodeURIComponent(join(dir, name))}${extra}`,
   )
   return serveFileRaw(new Request(url, { headers }), url, call)
 }

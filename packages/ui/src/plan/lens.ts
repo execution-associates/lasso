@@ -13,7 +13,7 @@ import {
   type ProjectView,
   type TaskStatus,
   type TaskView,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { addDays, daysBetween, shortDate, sinceShort } from "./days.ts"
 
 /** Worst first: off track, at risk, quiet, on track, delivered. */
@@ -489,9 +489,9 @@ export const tasksAt = (
   )
 
 /**
- * The snapshot with a change shown at once, before lasso has it: the fields
+ * The snapshot with a change shown at once, before throne has it: the fields
  * set, closed when done or cancelled, its blocks gone once it is. The next
- * snapshot replaces it with what lasso works out.
+ * snapshot replaces it with what throne works out.
  */
 export const withChange = (
   plan: PlanSnapshot,

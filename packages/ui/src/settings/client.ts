@@ -2,7 +2,7 @@
 // the server has it, the request is a 404, read here as `absent`, and the
 // section that asked says "not available yet". The rest of Settings calls
 // the functions in ../client.ts.
-import { Meeting } from "@lasso/protocol"
+import { Meeting } from "@throne/protocol"
 import { Schema } from "effect"
 import { type Answer, request } from "../api.ts"
 
@@ -25,7 +25,7 @@ export const send =
     try {
       return { ok: true, value: decode(answer.body) }
     } catch {
-      return { ok: false, absent: false, reason: "lasso's answer made no sense" }
+      return { ok: false, absent: false, reason: "throne's answer made no sense" }
     }
   }
 
@@ -34,25 +34,25 @@ const segment = encodeURIComponent
 
 // ------------------------------------------------------------------ access
 
-/** One bot's Cloudflare Access application, which lasso creates and keeps in step. */
+/** One bot's Cloudflare Access application, which throne creates and keeps in step. */
 export const AccessApp = Schema.Struct({
   /** The bot's name; its path is `<hostname>/b/<name>/`. */
   name: Schema.String,
   /** The application's name in Cloudflare. */
   app: Schema.String,
-  /** Whether Cloudflare's copy differs from what lasso would set. */
+  /** Whether Cloudflare's copy differs from what throne would set. */
   drifted: Schema.Boolean,
   /** How many of the bot's clients the application admits. */
   clients: Schema.optionalKey(Schema.Number),
 })
 export type AccessApp = typeof AccessApp.Type
 
-/** Lasso's front door: its Cloudflare connection, hostname, admins and client sessions. */
+/** Throne's front door: its Cloudflare connection, hostname, admins and client sessions. */
 export const AccessState = Schema.Struct({
   /** The Access team domain, `<team>.cloudflareaccess.com`. */
   team: Schema.String,
   account: Schema.String,
-  /** Whether lasso's API token can manage Access applications. */
+  /** Whether throne's API token can manage Access applications. */
   connected: Schema.Boolean,
   hostname: Schema.String,
   /** The emails that reach everything. */
@@ -99,7 +99,7 @@ export const PushDevice = Schema.Struct({
 export type PushDevice = typeof PushDevice.Type
 
 export const PushState = Schema.Struct({
-  /** Whether this lasso's VAPID key is set. It never changes once it is. */
+  /** Whether this throne's VAPID key is set. It never changes once it is. */
   key: Schema.Boolean,
   /** The VAPID public key a browser subscribes with (base64url), when there is one. */
   public_key: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -140,11 +140,11 @@ export const testDevice = (id: string) =>
 // ------------------------------------------------------------------ naming
 
 /**
- * What lasso asks for its own small errands: the titles of new agents (from
+ * What throne asks for its own small errands: the titles of new agents (from
  * their prompt) and of terminals (from their command and folder).
  */
 /**
- * Naming as the panel edits it, as today's lasso's Internal AI: an
+ * Naming as the panel edits it, as today's throne's Internal AI: an
  * OpenAI-compatible endpoint (base URL, model and key reference; an empty base
  * URL is none), asked first, then the local agent CLIs; and whether agents and
  * terminals are named.
@@ -266,7 +266,7 @@ export const loadNextMeeting = () =>
 
 // --------------------------------------------------------- secrets for agents
 
-/** Where lasso's tap sends a secret: one host, one header, `{secret}` where it goes. */
+/** Where throne's tap sends a secret: one host, one header, `{secret}` where it goes. */
 export const SecretSend = Schema.Struct({
   host: Schema.String,
   header: Schema.String,
@@ -274,7 +274,7 @@ export const SecretSend = Schema.Struct({
 })
 export type SecretSend = typeof SecretSend.Type
 
-/** A secret lasso keeps (list_secrets): what it is, where it goes and how it is read, never its value. */
+/** A secret throne keeps (list_secrets): what it is, where it goes and how it is read, never its value. */
 export const AgentSecret = Schema.Struct({
   name: Schema.String,
   note: Schema.optionalKey(Schema.String),
@@ -285,12 +285,12 @@ export const AgentSecret = Schema.Struct({
   /** The jobs whose settings read it. */
   usedBy: Schema.optionalKey(Schema.Array(Schema.String)),
   updatedAt: Schema.String,
-  /** When lasso last served it. */
+  /** When throne last served it. */
   readAt: Schema.optionalKey(Schema.String),
-  /** Who lasso last served it to: an agent's title, a job's name, "your shell". */
+  /** Who throne last served it to: an agent's title, a job's name, "your shell". */
   readBy: Schema.optionalKey(Schema.String),
   served: Schema.Number,
-  /** Why 1Password could not give it when lasso last asked. */
+  /** Why 1Password could not give it when throne last asked. */
   problem: Schema.optionalKey(Schema.String),
   /** Served from a linked vault: changed and removed there. */
   linked: Schema.optionalKey(
@@ -318,7 +318,7 @@ export const saveAgentSecret = (change: {
 export const removeAgentSecret = (name: string) =>
   send(decodeAgentSecrets)("DELETE", `/api/secrets/${segment(name)}`)
 
-/** A vault lasso links (list_secret_links): served from, and kept in step with. */
+/** A vault throne links (list_secret_links): served from, and kept in step with. */
 export const SecretLink = Schema.Struct({
   id: Schema.String,
   provider: Schema.String,
@@ -364,7 +364,7 @@ export const syncSecretLinks = (id?: string) =>
 
 // ---------------------------------------------------------------- server
 
-/** One of lasso's own settings, as `get_server_settings` shows it: a secret's value never comes. */
+/** One of throne's own settings, as `get_server_settings` shows it: a secret's value never comes. */
 export const ServerSetting = Schema.Struct({
   name: Schema.String,
   section: Schema.Literals(["access", "notifications", "machines", "agents"]),
@@ -387,7 +387,7 @@ export type AccessListenerStatus = typeof AccessListenerStatus.Type
 export const ServerSettings = Schema.Struct({
   settings: Schema.Array(ServerSetting),
   accessListener: Schema.optionalKey(AccessListenerStatus),
-  /** Read on this machine's own listener: elsewhere who reaches lasso cannot change. */
+  /** Read on this machine's own listener: elsewhere who reaches throne cannot change. */
   local: Schema.optionalKey(Schema.Boolean),
   process: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
 })
@@ -403,7 +403,7 @@ export const loadServerSettings = () => send(decodeServerSettings)("GET", "/api/
  * machine's own listener takes.
  */
 /**
- * `POST /api/server-settings/access/connect` (connect_access): lasso finds or
+ * `POST /api/server-settings/access/connect` (connect_access): throne finds or
  * makes its own Access application, then sets the team, audience and port.
  */
 export const connectAccess = () =>

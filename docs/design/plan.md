@@ -1,18 +1,18 @@
-## Projects, tasks and pace in lasso (v6)
+## Projects, tasks and pace in throne (v6)
 
 Design only. Sample data is made up. Today is Wed Dec 16. Marks: ● on track, ▲ at risk, ◆ off
 track, ○ quiet, ✓ delivered (colour does this work in the real UI). Each screen says which build
 phase it belongs to: **P1** to **P4** (section 8).
 
-**The short version.** lasso holds your personal and business tasks. Duet reads and writes the
+**The short version.** throne holds your personal and business tasks. Duet reads and writes the
 same tasks by voice. Now shows what people ask you, what is yours today and what is slipping.
 Plan lets you see all tasks together or follow an area down to a project, milestone and task.
 See [Plan v6](plan-v6.md) for the Tasks lens, privacy and the Reminders import.
 
-**How lasso and Duet fit together**
+**How throne and Duet fit together**
 
 ```
- LASSO                                          DUET
+ THRONE                                          DUET
  every task and the notes that go with it       what you say and what you ask for
  Personal, private by default                   your errands, appointments and reminders
  companies, products and client projects        the same list of commitments by voice
@@ -20,7 +20,7 @@ See [Plan v6](plan-v6.md) for the Tasks lens, privacy and the Reminders import.
  the task you say out loud                ←     files it here with add_task()
 ```
 
-Plan creates Personal as a private area you lead if it is missing. You can also lead lasso and 52 Labs.
+Plan creates Personal as a private area you lead if it is missing. You can also lead throne and 52 Labs.
 Making a bot the lead of a private area adds it to `seenBy`. A project lead needs access first.
 A hidden blocker reads “a private task”. A task can stay in No area until you file it.
 
@@ -106,13 +106,13 @@ list, blocked makes the Blocked lens.
 ```
   TODAY                                 AFTER
 ┌────────────────────────────────┐    ┌────────────────────────────────┐
-│ LASSO                          │    │ LASSO                          │
+│ THRONE                          │    │ THRONE                          │
 │                                │    │ Now      Plan 2      Library   │  ← one row of places
 │ ▾ PINNED 2                     │    │ ▾ PINNED 2                     │
 │   ● clem                       │    │   ● clem                       │
-│   ● plan design         lasso  │    │   ● plan design         lasso  │
+│   ● plan design         throne  │    │   ● plan design         throne  │
 │ ▾ AGENTS 5            grouped  │    │ ▾ AGENTS 5            grouped  │
-│   ▾ lasso · titan         New  │    │   ▾ lasso · titan         New  │
+│   ▾ throne · titan         New  │    │   ▾ throne · titan         New  │
 │     ● fix inbox swipe      3m  │    │     ● fix inbox swipe      3m  │
 │   ▾ marketing-site · titan     │    │   ▾ ◆ EXA · titan         New  │  ← heads are areas:
 │     ● pricing page        40m  │    │     ● pricing page        40m  │      two repos, one head
@@ -154,7 +154,7 @@ is at risk or off track. Phone: Plan takes Settings' tab (the phone frame is in 
 │  │ Send the launch email to all 4,210?       │  │ The report layouts are ready. Sign off?   │  │
 │  │ [1 Send]  [2 Test list first]  [3 Hold]   │  │ [1 Approve]  [2 Changes…]  [3 Open them]  │  │
 │  └───────────────────────────────────────────┘  └───────────────────────────────────────────┘  │
-│  ┌─ eba · EXA › Data migration ──────────────┐  ┌─ fix inbox swipe · lasso ─────────────────┐  │
+│  ┌─ eba · EXA › Data migration ──────────────┐  ┌─ fix inbox swipe · throne ─────────────────┐  │
 │  │ Northwind has had it 9 days. Nudge them?  │  │ Allow   bun test packages/ui              │  │
 │  │ [1 Send draft]  [2 Wait]  [3 I'll call]   │  │ [y Allow]  [d Deny]                       │  │
 │  └───────────────────────────────────────────┘  └───────────────────────────────────────────┘  │
@@ -206,7 +206,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 │                                                                                                │
 │  ○ norm.game    Nothing has moved in 19 days            3 open, to route     ▂▁▁▁▁▁▁▁          │
 │  ● OCAI         next: call Kaiser, today (you)          1 project · 6 open   ▂▃▂▃▃▂▃▃  clem    │
-│  ● lasso        v11 is on pace for Dec 30               1 project · 4 open   ▅▆▅▇▆▅▆▇      you │
+│  ● throne        v11 is on pace for Dec 30               1 project · 4 open   ▅▆▅▇▆▅▆▇      you │
 │  ● 52 Labs      next: Q4 report, Dec 29                 1 open               ▁▁▂▁▁▁▂▁      you │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
 │    To route 4   3 in norm.game, which no bot covers · 1 with no area             [Route them]  │
@@ -368,7 +368,7 @@ Now holds what only you can settle, and nothing your bots are simply getting on 
 │ Send the launch email         │ Carrier · E&O quote           │ Chart components               │
 │   stub · Ticket 500 · 2h      │   EXA · 12d · nudge Fri       │   after Sample data → Acme 3d  │
 │ Fix inbox swipe               │ Kaiser · signed agreement     │ UAT with Acme's team           │
-│   its agent · lasso · 3m      │   OCAI · 4d · nudge Thu       │   after Reports, 8 left        │
+│   its agent · throne · 3m      │   OCAI · 4d · nudge Thu       │   after Reports, 8 left        │
 │                               │ Acme · sample data            │ Update the rate card           │
 │                               │   EXA · 3d · nudge Fri        │   after Renew E&O → carrier    │
 │                               │ Stripe · payout hold          │                                │
@@ -396,7 +396,7 @@ this is the ten minutes a week that keeps them true. You can open the review fro
 ┌─ Review · week of Dec 14 ──────────────────────────────────────────────────────────────────────┐
 │  Fri Dec 18 · last reviewed Fri Dec 11                                        [Mark reviewed]  │
 │ ────────────────────────────────────────────────────────────────────────────────────────────── │
-│  1  DELIVERED       23 tasks closed  ▃▄▃▅▄▆▅▆    EXA 9 · Ticket 500 6 · lasso 4 · others 4     │
+│  1  DELIVERED       23 tasks closed  ▃▄▃▅▄▆▅▆    EXA 9 · Ticket 500 6 · throne 4 · others 4     │
 │     ✓ Halcyon · Brand site, delivered Tue, 3 days early                                        │
 │     ✓ Ticket 500 · Launch › Email ready, milestone closed Thu                                  │
 │                                                                                                │
@@ -532,7 +532,7 @@ The lead writes it on Friday; you can write one too.
 
 ### 6 · From Duet, by voice
 
-Duet calls lasso as you. An authenticated owner request with `X-Lasso-Client: Duet` records
+Duet calls throne as you. An authenticated owner request with `X-Throne-Client: Duet` records
 Duet in task history. The header never grants access. Bots use the same task tools within
 the areas they can see.
 
@@ -613,13 +613,13 @@ What each bot covers is the whole of the routing table:
  eba       EXA, and its client projects       carries 31 · 10 in progress · 2 asks open
  stub      Ticket 500                         carries 8  · 3 in progress  · 1 ask open
  clem      OCAI                               carries 6  · 1 in progress
- you       Personal (private) · lasso · 52 Labs       with Duet as your voice
+ you       Personal (private) · throne · 52 Labs       with Duet as your voice
  nobody    norm.game                          3 to route
 ```
 
-By default, lasso messages leads at 08:00 on weekdays and asks for updates at 15:00 on Fridays,
+By default, throne messages leads at 08:00 on weekdays and asks for updates at 15:00 on Fridays,
 in Plan's time zone. Settings › Notifications › Plan briefs controls both times and the switch for scheduled briefs.
-`LASSO_PLAN_TIME_ZONE` sets the IANA zone for all Plan days and schedules live, defaulting to the server’s zone.
+`THRONE_PLAN_TIME_ZONE` sets the IANA zone for all Plan days and schedules live, defaulting to the server’s zone.
 A lead gets a message only for newly unblocked work, slips, stale todos or updates due.
 The message leaves the brief unread. Calling `my_brief()` marks changes as seen, including
 slips flagged `new` because the mark got worse since that bot's last brief.
@@ -647,7 +647,7 @@ A bot reads its brief when it wakes, on a schedule or when something of its chan
 - **It gets ready what is yours to do.** A "me" task in its area is in its brief, with what it
   should have waiting for you. It does not remind you: Duet has the task in your day.
 - **It writes Friday's update,** and it raises a slip once, as an ask, when a mark gets worse. The
-  answers are things lasso can then do:
+  answers are things throne can then do:
 
 ```
 ┌─ eba · EXA › Acme · Client portal ───────────────────────────────────────┐
@@ -665,7 +665,7 @@ A bot reads its brief when it wakes, on a schedule or when something of its chan
 **A bot’s instructions govern what it does with the tasks it can see.**
 
 ```
- LASSO KNOWS                                  THE BOT'S INSTRUCTIONS SAY
+ THRONE KNOWS                                  THE BOT'S INSTRUCTIONS SAY
  who leads each area and project             what that means, and whom it works for
  the tasks, their status, what blocks them    how to work them: itself, or an agent on each
  that an ask is open, and what was answered   when to ask: what goes out only on your "send",
@@ -674,16 +674,16 @@ A bot reads its brief when it wakes, on a schedule or when something of its chan
                                               silent
 ```
 
-- **lasso checks area visibility on every read.** What reaches a third party is
+- **throne checks area visibility on every read.** What reaches a third party is
   drafted and waits for your yes on that message, except the few kinds a bot's instructions let it
   send. Each bot stays silent unless something
   clears its bar.
 - **The ask is the gate.** The card carries the draft or the decision, and your answer is the
   go-ahead. To let eba nudge clients without asking, you change a sentence in its CLAUDE.md, and
-  those cards stop coming. Nothing in lasso has to change.
-- **The same goes inside lasso.** Whether a bot may move a target date or cancel work is a line in
+  those cards stop coming. Nothing in throne has to change.
+- **The same goes inside throne.** Whether a bot may move a target date or cancel work is a line in
   its instructions. The sample cards assume it asks.
-- **Leads track their tasks in lasso.** Duet reads your personal and business tasks together.
+- **Leads track their tasks in throne.** Duet reads your personal and business tasks together.
 
 ---
 
@@ -711,7 +711,7 @@ this branch, one after the other, and you are asked only when something is truly
     Upcoming · plain area and project pages · Now: Needs you and Only you · the
     Now/Plan/Library row · tools for Duet and for bots: needs_me, add_task, update_task,
     list_tasks, my_brief · an ask can hang on a task (blocked on you) · each lead files
-    what it already carries, once, and its instructions say its work is tracked in lasso
+    what it already carries, once, and its instructions say its work is tracked in throne
 
  2  HEALTH AND WHAT IS BLOCKED    you can see where every project stands
     milestones, the client label · blocked outside, with a nudge day its bot acts on ·
@@ -726,7 +726,7 @@ this branch, one after the other, and you are asked only when something is truly
 
  4  BOTS THAT RUN THE WEEK
     a scheduled brief · the lead writes Friday's update · one ask per slip, and one ask to
-    prune, with answers lasso can carry out · you route uncovered tasks · what a
+    prune, with answers throne can carry out · you route uncovered tasks · what a
     bot did today, on its project's page
 ```
 
@@ -740,7 +740,7 @@ you asks).
 
 - **Pace counts every task as one.** Sizes stay in Later, and come forward only if the numbers
   mislead.
-- **Duet pulls.** It calls `needs_me()` and files tasks with `add_task()`. lasso pushes nothing to
+- **Duet pulls.** It calls `needs_me()` and files tasks with `add_task()`. throne pushes nothing to
   it.
 - **Reminders is read-only.** Import skips the old Reminders list and matches active areas by name or alias. Undo keeps edited tasks.
 

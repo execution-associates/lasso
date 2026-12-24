@@ -1,4 +1,4 @@
-// Screenshots of the real UI against a running lasso, in the sandbox's
+// Screenshots of the real UI against a running throne, in the sandbox's
 // headless Chrome over CDP, at the review sizes. Live streams keep a page busy for ever, so each shot is
 // taken a fixed time after it opens. Also prints the page's console errors.
 //
@@ -85,7 +85,7 @@ const send = (method: string, params: object = {}) =>
     ws.send(JSON.stringify({ id, method, params }))
   })
 await send("Runtime.enable")
-// The deployed lasso is behind Cloudflare Access: scripts/live-shots.ts hands
+// The deployed throne is behind Cloudflare Access: scripts/live-shots.ts hands
 // over the verify service token, sent on every request (websockets included).
 if (process.env.CF_ACCESS_CLIENT_ID && process.env.CF_ACCESS_CLIENT_SECRET) {
   await send("Network.enable")

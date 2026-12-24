@@ -2,7 +2,7 @@
 // (a reference, op:// or env:NAME, never the key) and what the footer reads of
 // the plan's monthly API credits: the grant, the day its cycle starts, and an
 // optional Admin API key (also a reference) that reads the organization's spend.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 export interface ClaudeApiSettings {
   /** The API key's reference, from the Console organization linked to the plan; "" when unset. */

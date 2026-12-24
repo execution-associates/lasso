@@ -1,7 +1,7 @@
-// A message lasso put into an agent's prompt for someone else (send_agent):
+// A message throne put into an agent's prompt for someone else (send_agent):
 // "Message from Jessica:" over the words, and, when an answer is wanted,
-// lasso's footer telling the agent how to reply. The header and the footer
-// are lasso's bookkeeping: the chat shows who it is from and that a reply
+// throne's footer telling the agent how to reply. The header and the footer
+// are throne's bookkeeping: the chat shows who it is from and that a reply
 // is wanted, and the words alone. Kept in step with the server's
 // `replyFooter` (replies.ts) and send_agent's header (api.ts).
 
@@ -10,14 +10,14 @@ export interface SentMessage {
   readonly from: string
   /** The message itself. */
   readonly text: string
-  /** It carries lasso's reply footer: an answer is wanted. */
+  /** It carries throne's reply footer: an answer is wanted. */
   readonly wantsReply: boolean
 }
 
 const header = /^Message from ([^\n]+?):\n/
-const footer = /\n*---\nlasso: to answer this message,[\s\S]*$/
+const footer = /\n*---\nthrone: to answer this message,[\s\S]*$/
 
-/** The message lasso sent, or undefined when the text is not one. */
+/** The message throne sent, or undefined when the text is not one. */
 export const sentMessage = (text: string): SentMessage | undefined => {
   const named = header.exec(text)
   const wantsReply = footer.test(text)

@@ -60,7 +60,7 @@ test("event grants are local, exact and cannot outlive a bot token or admin memb
     }
     expect(await permitted(alerts, bot, "alerts", "incident.created")).toBe(true)
     expect(await permitted(alerts, bot, "alerts", "incident.created", true)).toBe(false)
-    // Lasso's own tell of every agent and job: an agent's, not a bot's unless granted.
+    // Throne's own tell of every agent and job: an agent's, not a bot's unless granted.
     expect(await permitted(rt, { ...owner, principal: "agent:t1" }, null, name)).toBe(true)
     expect(await permitted(rt, bot, null, name)).toBe(false)
     await expect(gatewayContext.run(access, () => runAction(actions[0]!, config))).rejects.toThrow()

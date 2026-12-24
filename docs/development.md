@@ -1,20 +1,20 @@
-# Developing lasso
+# Developing throne
 
 How the repository is laid out, how to work on it, how it deploys and every setting.
 
 **Chat**, the bot inbox (people, conversations, asks, jobs and watches, the Claude
-Code channel), is part of lasso: it runs in lasso's process, on lasso's
+Code channel), is part of throne: it runs in throne's process, on throne's
 database (`packages/chat/README.md`). The **MCP gateway** runs in the
-same process and uses lasso's listeners and database. It serves the upstreams
+same process and uses throne's listeners and database. It serves the upstreams
 granted to each caller.
 
 ## Layout
 
 - `packages/protocol`: the wire types the server and the UI share, as Effect Schemas.
-  `notice.ts` is what lasso notifies the person of and in which words, for the
+  `notice.ts` is what throne notifies the person of and in which words, for the
   server's Web Push and APNs and the desktop app alike.
 - `desktop`: the desktop app (Tauri 2, Rust in `src-tauri`), a window on a
-  lasso server; see [The desktop app](#the-desktop-app).
+  throne server; see [The desktop app](#the-desktop-app).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It
@@ -24,13 +24,13 @@ granted to each caller.
   - `main.ts`: the listeners and routes. `guard.ts` refuses unknown hosts and
     cross-site requests first; `access.ts` verifies Cloudflare Access on the
     listener a tunnel points at.
-  - Lasso ships one program, and `main.ts` also runs its commands: `lasso
-    secret` (`secret-cli.ts`), `lasso ask` and `lasso ask wait`
-    (`ask-cli.ts`), `lasso pane` (the panes skill's canvas,
-    `mod/skills/panes/src/pane.ts`, built in), `lasso mcp` (`mcp-cli.ts`, an
-    MCP server's tools as a command line, this lasso's own `/mcp` unless
-    `--url` names another), and `lasso tap`, `lasso llm` and `lasso sdk-run`
-    for the units and SDK agents. `lasso-ask` and `lasso-ask-wait` are links
+  - Throne ships one program, and `main.ts` also runs its commands: `throne
+    secret` (`secret-cli.ts`), `throne ask` and `throne ask wait`
+    (`ask-cli.ts`), `throne pane` (the panes skill's canvas,
+    `mod/skills/panes/src/pane.ts`, built in), `throne mcp` (`mcp-cli.ts`, an
+    MCP server's tools as a command line, this throne's own `/mcp` unless
+    `--url` names another), and `throne tap`, `throne llm` and `throne sdk-run`
+    for the units and SDK agents. `throne-ask` and `throne-ask-wait` are links
     to the binary: it runs as the command a link is named for, which it reads
     from `process.argv0` (`process.execPath` resolves the link, and
     `process.argv[0]` is `bun`).
@@ -38,8 +38,8 @@ granted to each caller.
     they have the environment of a terminal the person opened.
   - `checkouts.ts`: an agent's own git worktree, removed only when it holds nothing.
   - Child agents and forks (`create_agent` in `api.ts`): an agent started
-    under another nests under it in the sidebar by lasso's `lasso.parent`
-    label (an agent's address, with `lasso.parentMs` saying when it started
+    under another nests under it in the sidebar by throne's `throne.parent`
+    label (an agent's address, with `throne.parentMs` saying when it started
     since an address can be reused, or `bot:<name>` under a bot, whose
     terminal changes with each restart). The sidebar nests two levels: a bot
     or top-level agent, the agents working for it, and theirs. `move_agent`
@@ -51,8 +51,8 @@ granted to each caller.
     file>`, which copies it into a new session of the new agent's folder. An
     API-credits agent is refused. The fork runs on its parent's harness and
     machine, in its folder unless one is given (or a worktree of its
-    repository), and its first turn says it is a fork. `lasso.forkOf`,
-    `lasso.forkFrom` and (Claude Code) `lasso.forkSession` record the
+    repository), and its first turn says it is a fork. `throne.forkOf`,
+    `throne.forkFrom` and (Claude Code) `throne.forkSession` record the
     session, its terminal and the fork's own session; `list_agents` and
     `get_agent` show them as `fork`. The mod passes a bot's own terminal as
     caller only for a fork, so a bot's fork nests under the bot. A fork in a
@@ -61,23 +61,23 @@ granted to each caller.
   - `actions.ts`, `api.ts`: every `/api` route as an action with one schema,
     served both as the route and as an MCP tool on `/mcp` (`mcp.ts`); chat's
     person actions are tools too.
-  - `agent-asks.ts`, `agent-asks-http.ts`: agents' asks, lasso's own (a bot's
+  - `agent-asks.ts`, `agent-asks-http.ts`: agents' asks, throne's own (a bot's
     ask is chat's): a question any agent puts to the person, in the same Inbox
     and on the same cards as a bot's, with its title and a link to it. The asker
-    is the terminal the mod names in `X-Lasso-Terminal`, never an argument. An option may carry a `url` (agents' and bots' asks
+    is the terminal the mod names in `X-Throne-Terminal`, never an argument. An option may carry a `url` (agents' and bots' asks
     alike): one rule, `askUrlOf` in `packages/protocol/src/askurl.ts`, lets
     through sms:, tel:, mailto: and https: up to 4096 characters, on the server
     when an ask is filed and in the UI before it draws a link. The card draws
     such an option as a link that opens it, and the press answers the ask with
     that option too (a `keepalive` request, so leaving for Messages loses
-    nothing); `get_ask` then reports the `url`. Lasso records whether each settlement has reached its
-    agent, and three things hand it over, whichever is first: lasso's own push
+    nothing); `get_ask` then reports the `url`. Throne records whether each settlement has reached its
+    agent, and three things hand it over, whichever is first: throne's own push
     (`ask-delivery.ts`), a pull, or the agent reading its ask. The pulls are
     `GET /api/agent-asks/<id>/wait` and `GET
     /api/agent-asks/wait?terminal=&undelivered=1`, which hold up to 50 s
     and answer one line per ask settled and not yet delivered;
-    `lasso ask wait` (`ask-cli.ts`; on agents' PATH as `lasso-ask-wait`, a
-    link to lasso) loops on them and acknowledges each line it printed (`POST
+    `throne ask wait` (`ask-cli.ts`; on agents' PATH as `throne-ask-wait`, a
+    link to throne) loops on them and acknowledges each line it printed (`POST
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
@@ -91,23 +91,23 @@ granted to each caller.
     asker's own session, with each ask's options: its open asks, and for a
     terminal that runs a bot that bot's open chat asks too. The mod's `/asks`
     draws them in a pane and answers through the person's routes.
-    A session on another machine does not reach lasso's loopback: its mod
-    files its dialogs' asks through the person's lasso connector, on `/mcp`,
+    A session on another machine does not reach throne's loopback: its mod
+    files its dialogs' asks through the person's throne connector, on `/mcp`,
     naming the session (`session: {id, title}`) and the dialog (`dialog:
     question | permission`), and the asker is that session.
     When an agent's model picks the connector's copy of a tool the mod has
     (`ask_user`, `open_page`, a Docs tool), the mod's own answers it
-    (`onConnectorCopy`). With no lasso on the machine the mod adds `session` to
-    a new ask, and lasso files it as the terminal running that session
+    (`onConnectorCopy`). With no throne on the machine the mod adds `session` to
+    a new ask, and throne files it as the terminal running that session
     (`withTerminal`), so it opens beside that agent and its answer is typed there.
   - `chat-queue.ts`: what the person sends from an agent's chat while it
-    works. Lasso holds it (`queue_message`, kept in lasso's database) and the chat
+    works. Throne holds it (`queue_message`, kept in throne's database) and the chat
     shows it as Queued, with Edit (back into the box) and Remove
-    (`unqueue_message`), until the agent takes it: the lasso mod at the
+    (`unqueue_message`), until the agent takes it: the throne mod at the
     agent's next step (`POST /api/chat-queue/mine/take`, by its
-    `X-Lasso-Terminal`), entered into the running turn as the person's words,
-    or, with no mod (another harness), lasso types it in once the agent is
-    idle, by the lasso holding the runner lease. A turn that ended with a
+    `X-Throne-Terminal`), entered into the running turn as the person's words,
+    or, with no mod (another harness), throne types it in once the agent is
+    idle, by the throne holding the runner lease. A turn that ended with a
     subagent or a shell still running counts as idle: herdr-core says
     "N shells still running" for shells; for a subagent, chat sends directly
     when the last main record is `turn_duration`. While a queue waits, the
@@ -116,18 +116,18 @@ granted to each caller.
     (`POST /api/chat-queue/mine/turn`). Both signals are used only for
     delivery, never as status. Chat sends directly to Agent SDK agents,
     agents on another machine and omp. Even while omp waits on a job it
-    takes steering input. Lasso drains older queued messages in order
+    takes steering input. Throne drains older queued messages in order
     without waiting for omp to go idle.
   - `ask-orphans.ts`: an agent's open asks leave the Inbox once its terminal
     has been out of the fleet for 30 s and its session runs in no live
-    terminal, however the terminal went (lasso's own close and archive withdraw
+    terminal, however the terminal went (throne's own close and archive withdraw
     them at once). Another machine's asks are judged only while that machine
     has terminals in the fleet.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
-    settled, lasso types one line into the terminal running the session that
-    asked, through herdr-core's `terminal.send`: `[lasso inbox] <ask_id>
+    settled, throne types one line into the terminal running the session that
+    asked, through herdr-core's `terminal.send`: `[throne inbox] <ask_id>
     answered <choice> <text>` (or `dismissed`, `expired`), the line
-    `lasso-ask-wait` prints behind lasso's mark, so the agent needs no Monitor.
+    `throne-ask-wait` prints behind throne's mark, so the agent needs no Monitor.
     The target is found by the Claude Code session, not the address: a resumed
     agent's new terminal and a terminal on another machine are found, and a
     terminal that no longer runs that session (a shell, another agent) is
@@ -138,7 +138,7 @@ granted to each caller.
     herdr-core holds the line while a person is typing there. Claude Code and
     omp sessions are typed into (Claude Code queues a line typed mid-turn and
     reads it at its next step; omp reads it at once and puts the command it was
-    running in the background), by the lasso holding the runner lease. A local
+    running in the background), by the throne holding the runner lease. A local
     omp agent's `ask` tool mirrors supported forms as hook asks; it takes the
     first answer from the Inbox or the terminal, without typing a second
     message. Native omp plan reviews also appear in the Inbox, the Asks pane
@@ -146,82 +146,82 @@ granted to each caller.
     in the terminal closes the ask; dismissing the ask leaves the terminal review open.
     If an older omp session cannot send the review, a blocking card still shows
     the plan when available. Answer that card in the agent's terminal.
-    For asynchronous questions it uses `lasso ask` (`ask-cli.ts`; on agents'
-    PATH as `lasso-ask`, beside `lasso-ask-wait`), a command any harness can run, which files as its
+    For asynchronous questions it uses `throne ask` (`ask-cli.ts`; on agents'
+    PATH as `throne-ask`, beside `throne-ask-wait`), a command any harness can run, which files as its
     `$HC_TERMINAL_ID` alone (a form to `POST /api/agent-asks/mine` with
-    `X-Lasso-Terminal`, where `option` is a label and `option_url` is
+    `X-Throne-Terminal`, where `option` is a label and `option_url` is
     `<label>=<link>`; `ask_user` on the local `/mcp` with that header does
-    the same) and lasso reads which session its terminal runs. Access MCP
+    the same) and throne reads which session its terminal runs. Access MCP
     calls that name no session stay pull-only, even after `whoami`: use
     `get_ask` for those.
     An omp agent
-    lasso starts on its own machine is told of the command in its system
+    throne starts on its own machine is told of the command in its system
     prompt (`harness.ts` `askCommandNote`). A bot may use it too: the ask is
     then its terminal's, in the Inbox, not one in its chat.
     An asker
     with no terminal (claude.ai, a session outside herdr-core), a hook's mirror
     of a dialog and a settlement older than a week are left to a pull. What is
-    owed is in the database, so it goes on after a restart; a send lasso died
+    owed is in the database, so it goes on after a restart; a send throne died
     in the middle of is typed again, the one case an agent may read a line
-    twice. Settings › Notifications' Type answers into terminals (`LASSO_ASK_PUSH`)
+    twice. Settings › Notifications' Type answers into terminals (`THRONE_ASK_PUSH`)
     turns the push off.
   - `bots.ts`, `folder.ts`: bots and the supervisor that keeps them running;
     a bot's folder on whichever machine it runs (here, or another machine
     herdr-core reaches over ssh, through its `machine.exec`).
   - `dev-channels.ts`: development channels, MCP servers that push events
     into a Claude Code session. Bots launch with their channels; agents take
-    none (lasso reaches an agent through its terminal: `send_agent`,
+    none (throne reaches an agent through its terminal: `send_agent`,
     `queue_message`). An agent whose labels name channels
-    (`lasso.devChannels`, a JSON list, and `lasso.mcpConfig`) shows them in
+    (`throne.devChannels`, a JSON list, and `throne.mcpConfig`) shows them in
     `list_agents` and `get_agent` as `channels` and `mcp_config`, and
     `resume_agent` and `resume_archived` launch it with them again. Each entry
     is its own `--dangerously-load-development-channels=<entry>`: the flag is
     variadic, and its spaced form would swallow the prompt after it. Claude
     Code opens a warning for a development channel that reports no status to
-    herdr-core, so lasso answers it (Enter on "I am using this for local
+    herdr-core, so throne answers it (Enter on "I am using this for local
     development") in the terminals it started with channels, and nowhere else.
-    A bot whose channels push through lasso (`pushViaLasso`, Settings ›
-    Channels and tools) starts with `LASSO_URL` (lasso's own address for the
-    bot's machine, never one read from a file), `LASSO_BOT` and
-    `LASSO_CHANNEL_TOKEN` (its lasso-chat token) in its environment: its channel
-    servers that read them POST each event to `/hooks/bots/<bot>`, and lasso
+    A bot whose channels push through throne (`pushViaThrone`, Settings ›
+    Channels and tools) starts with `THRONE_URL` (throne's own address for the
+    bot's machine, never one read from a file), `THRONE_BOT` and
+    `THRONE_CHANNEL_TOKEN` (its throne-chat token) in its environment: its channel
+    servers that read them POST each event to `/hooks/bots/<bot>`, and throne
     types it into the bot's own terminal once, as a `[chat external …]` line,
     never to a second session in its folder. A server that does not read them keeps
     notifying as a channel. It is handed them only while its `.mcp.json` has
-    a lasso-chat entry. The token is then in the session's environment,
+    a throne-chat entry. The token is then in the session's environment,
     where every process it starts can read it, as each could already read it
-    in the bot's `.mcp.json`. At each such launch lasso takes those three keys
+    in the bot's `.mcp.json`. At each such launch throne takes those three keys
     out of every server entry of the MCP files its harness reads
     (`channel-push.ts`: `.mcp.json`, and for omp `.omp/mcp.json` and
     `.omp/.mcp.json` first), and logs each one it took: an entry that pins
-    its own wins over the session's and keeps pushing where lasso once was.
+    its own wins over the session's and keeps pushing where throne once was.
     A channel server also checks in on the same address, a body of
     `{source, beat: {pid, pending, oldest_ms}}` (each of `beat`'s fields
     optional) as it starts and every minute (`chat_channel_seen`), which
     `channel-watch.ts` reads (Bot alerts).
   - Chat's `bot-door.ts`, `bot-place.ts`, `bot-permissions.ts`: each event is
-    typed into the bot's terminal as one line, which starts with lasso's mark;
+    typed into the bot's terminal as one line, which starts with throne's mark;
     Claude Code may hand its model several queued lines as one prompt, so a
-    mark is lasso's at the start of a line. Before every start and restart
-    `refreshChat` (`provision.ts`) writes the bot's `lasso-chat` entry as
-    HTTP, keeping its token, and the terminal is labelled `lasso.chat=lines`;
+    mark is throne's at the start of a line. Before every start and restart
+    `refreshChat` (`provision.ts`) writes the bot's `throne-chat` entry as
+    HTTP, keeping its token, and the terminal is labelled `throne.chat=lines`;
     a session without the label is typed nothing and its events stay queued.
     An owner's permission verdict is claimed before everything else, since its
     dialog is what keeps the rest from being typed. A body that cannot be saved
-    under `.lasso-chat/inbox/` waits alone, the bot is told once
+    under `.throne-chat/inbox/` waits alone, the bot is told once
     (`[chat not_saved …]`), and later events pass it. A dialog is filed once,
     under one id while it is up, and pressed only while the same command is on
     screen. Files go to and from a bot's folder 6 MiB at a time, herdr-core's
     `machine.exec` taking 8 MiB.
   - `omp-bots.ts`: a bot whose `harness` is `omp` (this machine only) runs
-    omp with lasso's omp extension (`omp-extension.js`), its model,
+    omp with throne's omp extension (`omp-extension.js`), its model,
     `--only-mcp` naming its `.mcp.json`'s servers when `ownMcpOnly`, its
     `--effort` as `--thinking` and `--permission-mode bypassPermissions` as
-    `--auto-approve`, and the overlay `~/.lasso/omp/bot.yml`
+    `--auto-approve`, and the overlay `~/.throne/omp/bot.yml`
     (`mcp.shared: false`, `mcp.idleStopMinutes: 30000`): omp otherwise stops
     a server it has not called for five minutes, and a channel server stopped
     so hears nothing more. omp shows a session nothing an MCP server notifies,
-    so its channel servers always push through lasso, and chat hands
+    so its channel servers always push through throne, and chat hands
     each event, as the same line it types into a Claude Code bot's terminal, to the
     extension in the bot's own terminal (`POST /channel` on its socket),
     which takes it as a user turn (`deliverAs: "aside"`). An idle omp's
@@ -230,7 +230,7 @@ granted to each caller.
     1.5 s; a resend of it is answered as taken and not shown again. One not
     taken goes back to the queue ahead of later ones (chat's `bot-door.ts`;
     `reach` in `main.ts` picks the extension), which follows the program the bot's terminal runs (its
-    `lasso.harness` label), not a harness saved since. An omp bot always
+    `throne.harness` label), not a harness saved since. An omp bot always
     runs its own session (`omp_session`: `--resume <file>`, else
     `--session-id <id>`), never the folder's newest. Its first omp start
     after Claude Code imports the folder's Claude Code session (the one a
@@ -240,24 +240,24 @@ granted to each caller.
   - `fnox.ts`, `botmcp.ts`: a bot's environment, its folder's fnox store (its
     own age key, values on stdin, the session under `fnox exec`); its MCP
     servers, its `.mcp.json`, where a credential for a direct connection is a
-    `${NAME}` of its store. Lasso manages its own tokens and the entries for
+    `${NAME}` of its store. Throne manages its own tokens and the entries for
     [gateway grants](#harness-configuration).
   - `sdk/`: agents on the Claude Agent SDK, billed to the plan's monthly API
     credits through the Claude API key (Settings › Models › Claude API, a
     reference resolved at launch and handed to the runner in a 0600 file it
     reads once; the plan's login is never offered, and a session reporting any
-    key source but `ANTHROPIC_API_KEY` stops). `runner.ts` is `lasso sdk-run
+    key source but `ANTHROPIC_API_KEY` stops). `runner.ts` is `throne sdk-run
     <dir>`, run in the agent's own terminal: it writes every SDK message,
     partial ones included, to `events.jsonl` (`read_sdk_stream`, which the
     Chat view polls to draw the reply as it is written), takes follow-ups and
     interrupts on `control.sock`, and keeps each turn's cost in `spend.jsonl`.
     `credits.ts` computes what remains of the month's grant (`get_credits`):
-    no Anthropic API gives the balance, so it is the grant less lasso's own
+    no Anthropic API gives the balance, so it is the grant less throne's own
     agents' spend this cycle (or the organization's, from the Admin API's
     cost report, where an Admin key may read it).
   - `profiles.ts`: model profiles, each a named set of environment variables
     an agent or bot that names it starts with (`ANTHROPIC_BASE_URL` from its
-    endpoint: lasso's model gateway, Claude Code's own, or a URL;
+    endpoint: throne's model gateway, Claude Code's own, or a URL;
     `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS/SONNET/HAIKU_MODEL`,
     `CLAUDE_CODE_SUBAGENT_MODEL`, `ANTHROPIC_AUTH_TOKEN` from a reference or
     a token saved in Settings, and more). Without a profile, Claude Code uses
@@ -266,17 +266,17 @@ granted to each caller.
     `set_profile`, `delete_profile`.
   - `agent-mcp.ts`: the `--mcp-config` file a local Claude Code agent is
     started or resumed with, its gateway servers (0600, under
-    `LASSO_STATE_DIR/agent-mcp`, pruned after a week).
-  - `stale-browser-entries.ts`: takes the `/cdp/b/` MCP servers lasso 10.37
+    `THRONE_STATE_DIR/agent-mcp`, pruned after a week).
+  - `stale-browser-entries.ts`: takes the `/cdp/b/` MCP servers throne 10.37
     and earlier wrote out of a bot's `.mcp.json` as it starts.
-  - `llm/`: lasso's model gateway at `/llm/` on the local listener, for
+  - `llm/`: throne's model gateway at `/llm/` on the local listener, for
     `<provider>/<model>` ids: saved providers (OpenAI chat or Anthropic
     format, keys by reference) and `codex`, found when this machine's Codex
     keeps a ChatGPT login (`~/.codex/auth.json`). Its models (`codex/<slug>`,
     from Codex's own list) are asked of ChatGPT's Codex backend as Codex CLI
-    asks them and count against the plan's Codex allowance; lasso reads
+    asks them and count against the plan's Codex allowance; throne reads
     Codex's token fresh each time and refreshes it only once it has expired,
-    under Codex's `auth.lock`. A session with no lasso on its machine (Claude
+    under Codex's `auth.lock`. A session with no throne on its machine (Claude
     Code in the cloud) reaches the gateway as the admin through `/mcp`:
     `model_gateway` (`llm/relay.ts`) carries one request of the mod's, waited
     for in short calls so a tunnel never cuts a slow model, and answers it whole.
@@ -286,26 +286,26 @@ granted to each caller.
     check, so `gateway-mode.ts` starts its sessions in bypass permissions
     mode: no auto mode notice holds them. A dialog herdr-core names no kind for takes Enter or Esc from
     its card (`press_dialog_key`); a permission or a question never does.
-  - `llm-service.ts`: the same gateway in its own process, `lasso llm`,
-    under `lasso-llm.service`, on `127.0.0.1:8381` (`LASSO_LLM_PORT`), so a
-    lasso restart or deploy never cuts a model's reply off. It reads the
-    database and settings beside lasso, as a dev server does, and runs
-    lasso's local guard on every request. Lasso checks its `/healthz` every
-    5 s, which names the database it reads; while it answers with lasso's own, a session started or resumed
+  - `llm-service.ts`: the same gateway in its own process, `throne llm`,
+    under `throne-llm.service`, on `127.0.0.1:8381` (`THRONE_LLM_PORT`), so a
+    throne restart or deploy never cuts a model's reply off. It reads the
+    database and settings beside throne, as a dev server does, and runs
+    throne's local guard on every request. Throne checks its `/healthz` every
+    5 s, which names the database it reads; while it answers with throne's own, a session started or resumed
     on this machine on a gateway model gets its address as
-    `ANTHROPIC_BASE_URL`, and every local agent gets it as `LASSO_LLM_URL`,
+    `ANTHROPIC_BASE_URL`, and every local agent gets it as `THRONE_LLM_URL`,
     where the mod sends a routed subagent's model (an Astra reviewer),
-    and sends it to lasso's own `/llm` when its `/healthz` does not answer
+    and sends it to throne's own `/llm` when its `/healthz` does not answer
     just before; a request is sent once, never again after a failure. Without the
-    unit, sessions use lasso's own `/llm` as before. A deploy
+    unit, sessions use throne's own `/llm` as before. A deploy
     restarts it only when the sum of its bundle (`dist/llm-service.js`) or
-    of `/etc/lasso.env` changed (the stack's `restartOn`, Deploying).
+    of `/etc/throne.env` changed (the stack's `restartOn`, Deploying).
   - Every gateway provider but the Claude subscription offers automatic
     subagents: `/api/subagents` offers each available model as
-    `lasso:<provider>-<model>`, including later additions.
+    `throne:<provider>-<model>`, including later additions.
     `set_subagent_provider` switches a provider off (or back on). Entries in
     `models.json` win by name or model.
-  - `omp-live.ts`: for local Oh My Pi agents, lasso supplies an extension
+  - `omp-live.ts`: for local Oh My Pi agents, throne supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.
     Chat reads it through `read_sdk_stream` until the transcript takes over.
@@ -317,20 +317,20 @@ granted to each caller.
   - `tap.ts`, `tap-proxy.ts`, `tap-client.ts`: the tap (README, "Streaming
     Chat: the tap", says what it does for a user), so a Claude Code
     agent's Chat streams its reply as it is written (its transcript has a
-    message only once it is whole). `lasso tap` is its own process under
-    `lasso-tap.service`: a proxy on `127.0.0.1:8380` (`LASSO_TAP_PORT`) that
+    message only once it is whole). `throne tap` is its own process under
+    `throne-tap.service`: a proxy on `127.0.0.1:8380` (`THRONE_TAP_PORT`) that
     decrypts CONNECTs to `api.anthropic.com`, with a certificate from
-    lasso's own authority (name-constrained to that host; kept in
-    `LASSO_STATE_DIR/tap`), and to the hosts a secret is sent to (Sending a
+    throne's own authority (name-constrained to that host; kept in
+    `THRONE_STATE_DIR/tap`), and to the hosts a secret is sent to (Sending a
     secret to a host, below), masks every secret in what a session sends its
     model (Secrets, below), and tunnels every other host unread. A Claude
     Code agent started or resumed on this machine while the tap answers on
     `tap.sock`, and a bot started on this machine, gets `HTTPS_PROXY`,
     `NO_PROXY` (loopback) and `NODE_EXTRA_CA_CERTS` (`tap-client.ts`
-    `tapEnv`), and the label `lasso.tap`; its base URL stays Anthropic's,
+    `tapEnv`), and the label `throne.tap`; its base URL stays Anthropic's,
     which Remote Control needs. A bot whose profile or fnox store sets
     `ANTHROPIC_BASE_URL`, or whose store sets one of the tap's variables
-    (which `fnox exec` would put over lasso's), goes out directly. The tap keeps each session's
+    (which `fnox exec` would put over throne's), goes out directly. The tap keeps each session's
     main thread (`x-claude-code-request-class: main`) as stream events,
     which `read_sdk_stream` serves, with the model, effort
     (`output_config.effort`) and context window (a `context-1m` beta) its
@@ -338,17 +338,17 @@ granted to each caller.
     full the context is (`domain/session.ts`; picking another sends Claude
     Code's own `/model` or `/effort`); nothing else of a request is kept. Every
     process the agent runs goes out through it, so a deploy
-    restarts it only when its own code changed, and `LASSO_TAP=0` in lasso's
+    restarts it only when its own code changed, and `THRONE_TAP=0` in throne's
     environment starts agents without it.
-  - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: lasso's database,
-    the Postgres server at `LASSO_DATABASE_URL` (its password in
-    `~/.pgpass`, which pg.ts reads, not in the URL); lasso refuses to start
+  - `store.ts`, `schema.ts`, chat's `pg.ts` and `db.ts`: throne's database,
+    the Postgres server at `THRONE_DATABASE_URL` (its password in
+    `~/.pgpass`, which pg.ts reads, not in the URL); throne refuses to start
     without it. On titan that server is the isb database `lasso-db`, which
-    the Alchemy stack declares (Deploying, below). The lasso that runs the
+    the Alchemy stack declares (Deploying, below). The throne that runs the
     loops holds an advisory lock there for as long as it runs, so a second
     one is refused, and exits should the lock's connection end (a Postgres
     restart) to take it again on its next start; a dev server and
-    `lasso-chat` connect to the same URL. Every transaction is SERIALIZABLE,
+    `throne-chat` connect to the same URL. Every transaction is SERIALIZABLE,
     and one Postgres refuses for a conflict (40001, 40P01) is run again from
     its start, so a transaction body holds database work only: what tells
     others of a write goes in `Db.afterCommit`, which runs once, after the
@@ -359,14 +359,14 @@ granted to each caller.
     in AsyncLocalStorage, so every query made inside it joins it. `?`
     placeholders are numbered for Postgres, and integers and truths come
     back as numbers, as SQLite gave them. Backups are the server's own. A
-    state folder holding `pg/`, the PGlite database lasso 10.0 to 10.0.2
+    state folder holding `pg/`, the PGlite database throne 10.0 to 10.0.2
     could keep, makes the owner refuse to start until it is moved aside.
-    `schema.ts` (lasso's tables) and `db.ts` (chat's, `chat_…`) are ordered
+    `schema.ts` (throne's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
-    The tests run on the Postgres `LASSO_TEST_DATABASE_URL` names
+    The tests run on the Postgres `THRONE_TEST_DATABASE_URL` names
     (`infra/verify/postgres.ts` starts one in the sandbox), each on a
     database of its own copied from one template.
-  - `sqlite-import.ts`: a `lasso.db` (SQLite, lasso 9.42 or later) in the
+  - `sqlite-import.ts`: a `lasso.db` (SQLite, throne 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
     transaction; `kv`'s `imported_from_sqlite` records it, and `lasso.db`
     is left as it was, so the release before still runs on it. Its
@@ -375,25 +375,25 @@ granted to each caller.
     and says what to move aside, rather than go on without what was written
     there.
   - `durable.ts`: durable work on DBOS (`effect-dbos`), in the owner only:
-    in lasso's database (schema `dbos`), woken by Postgres's notifications.
-    Each run of one of lasso's jobs, a bot's job among them, is a
+    in throne's database (schema `dbos`), woken by Postgres's notifications.
+    Each run of one of throne's jobs, a bot's job among them, is a
     `job-run` workflow (Jobs, below), so one begun before a crash is
     finished after it, once; the daily Claude Code updates are a DBOS
     schedule in the setting's zone. DBOS's application version is fixed,
-    not lasso's release, so a deploy recovers the runs the last one left.
+    not throne's release, so a deploy recovers the runs the last one left.
     Should DBOS not start, the updates run on a minute timer. `scripts/compile-server.ts` builds the binary without
     the logging and tracing packages DBOS loads only when they are on.
-  - `server-settings.ts`, `api-server-settings.ts`: lasso's own settings in
-    lasso's database, changed in Settings, and how they come in from the environment
+  - `server-settings.ts`, `api-server-settings.ts`: throne's own settings in
+    throne's database, changed in Settings, and how they come in from the environment
     (Settings, below).
   - `agent-secrets.ts`, `api-agent-secrets.ts`, `network-secrets.ts`, `tap-inject.ts`:
     the secrets, and what the tap is handed of them (Secrets, below).
-  - `secrets.ts`: lasso's own secrets: one typed into Settings is kept in
+  - `secrets.ts`: throne's own secrets: one typed into Settings is kept in
     the database's `secrets` table, read only where it is used and never served;
     a reference (`op://…`, `env:NAME`) is resolved when it is used.
   - `calendar.ts`, `api-calendar.ts`: the next meeting on Now, read from the
     CalDAV calendar set up in Settings › Connections › Calendar (its address and login in
-    lasso's database, its password in the `secrets` table) with a REPORT (the server expands
+    throne's database, its password in the `secrets` table) with a REPORT (the server expands
     repeating events) at most once a minute; all-day, cancelled and declined
     events are left out. With none set up, Now counts what needs the person.
   - `naming.ts`: new agents and terminals named from their prompt or command,
@@ -413,14 +413,14 @@ granted to each caller.
     in the pane's UI state. `/api/pages/<page>/<id>` serves an HTML file or
     a folder's `index.html` from the agent's machine under a CSP sandbox without
     `allow-same-origin`. An https address loads in the person's browser with
-    its own origin. The UI (`PageView.ts`) never frames lasso's origin that way.
+    its own origin. The UI (`PageView.ts`) never frames throne's origin that way.
   - `page-assets.ts`: the folder's version and the capability in its asset
     URLs (`/~<token>/index.html` and its siblings). The token derives from a
     stored HMAC key, pane and page ids and a nonce kept while the tab is open.
     Closing and reopening the tab rotates it. After a restart the shell's
     first HEAD poll activates the same URL. Polls and asset reads renew it
     for 30 minutes.
-  - `page-bridge.js`: `window.lasso` (`state`, `emit`, `on`, `forward`),
+  - `page-bridge.js`: `window.throne` (`state`, `emit`, `on`, `forward`),
     injected into file and folder documents and served at `/api/pages/bridge.js`.
     The `hello` message includes `viewer.role` and an optional display-only `viewer.name`
     (trimmed to 120 characters). `/api/pages/viewer` uses the event caller's email or
@@ -429,7 +429,7 @@ granted to each caller.
     Event attribution comes from the authenticated request or socket.
     The UI's `agent/page-bridge.ts` matches `postMessage` to a frame, orders
     state requests per frame and posts to `/api/pages/<page>/<id>/state` or
-    `/api/pages/<page>/<id>/events`. `await lasso.emit(name, data)` resolves to
+    `/api/pages/<page>/<id>/events`. `await throne.emit(name, data)` resolves to
     `{accepted: true}` on local or edge acceptance, or `{accepted: false, reason}`
     (`undeclared`, `no-page`, `too-large`, `rate-limited`, `offline` or `timeout` after
     15 seconds). The same timeout applies to emits queued during a share reconnect.
@@ -440,7 +440,7 @@ granted to each caller.
     Shells showing the page fetch the value and skip a mismatched revision.
     If the next write won't fit in the 256 KiB queue, the server closes the
     stream and EventSource reconnects.
-  - `page-state.ts`: JSON in `page_state` in lasso's database, keyed by pane, page,
+  - `page-state.ts`: JSON in `page_state` in throne's database, keyed by pane, page,
     scope, viewer and key. The page and agent both use `shared`. `mine`
     uses `owner` locally and through Access. Changes name `owner` or `agent`
     in `by`. Each set or successful deletion advances one counter per page in
@@ -450,20 +450,20 @@ granted to each caller.
     256 KiB. All scopes and viewers share 5000 keys and 10 MiB per page,
     with 50 MiB across a pane's pages.
   - `page-event-types.ts`, `page-events.ts`: declared names, delivery and
-    limits. `page_events` in lasso's database holds the queue and recent history.
+    limits. `page_events` in throne's database holds the queue and recent history.
     Queued events expire after 24 hours. Closing the tab clears both. In a
     terminal line, `@` in the title and JSON becomes `\u0040` to avoid file
     mentions. An oversized line carries `truncated: true` and the `seq` to read.
   - `page-owner.ts`, `event-delivery.ts`: find the pane's live Claude Code or
-    omp terminal and type `[lasso page]` lines in order. `human-input.ts`
+    omp terminal and type `[throne page]` lines in order. `human-input.ts`
     tracks typing without keeping the prompt. Delivery waits for quiet and
     retries an unreadable editor. Chat reads and writes take priority in
     `drafts.ts`. While the agent works, herdr-core guards the send. Between
     turns (`idle` or `done`), the editor can save and clear a draft, submit
     the batch and put the draft back. If the batch still fills the prompt
-    after 10 seconds, lasso retries Enter once only if the text is unchanged
+    after 10 seconds, throne retries Enter once only if the text is unchanged
     and the same terminal is quiet and between turns. If the batch remains,
-    lasso removes it, restores the draft and requeues the events. A failed
+    throne removes it, restores the draft and requeues the events. A failed
     restore stays in memory for retry and pauses delivery to that terminal.
     Remote terminals use the typed fallback with herdr-core's draft hold.
     A local terminal qualifies only if its bridge has never polled and the
@@ -474,7 +474,7 @@ granted to each caller.
     the appearance, Claude Code's usage windows, the admin's Web Push devices
     and kinds (on chat's push system), Access (each bot's Cloudflare Access
     app and its people, the admins), a bot's skills.
-  - `chat.ts`, `provision.ts`: chat in lasso (its tables in lasso's database,
+  - `chat.ts`, `provision.ts`: chat in throne (its tables in throne's database,
     `/api/chat` as the administrator, the bot routes, the one-time import),
     and connecting a bot (its inbox, its tools token, its `.mcp.json`).
   - `gateway/` serves upstream MCP servers at `/gw/`. See [MCP gateway](#mcp-gateway).
@@ -493,7 +493,7 @@ granted to each caller.
   `bunx vitest run src/terminal/kittyHooks.test.ts` in `packages/ui`: it
   attaches both to a real Terminal and ImageAddon and fails when they would
   switch off.
-- `mod`: the lasso mod for Claude Code: Claude Code's questions and
+- `mod`: the throne mod for Claude Code: Claude Code's questions and
   permission prompts as asks in the Inbox, other mods' panes, and what they draw
   at the prompt (a companion), in the Chat, animations included (pushed over
   `/ws/mods`, `mod-feed.ts`), with the session's own slash commands in its menu, the
@@ -502,13 +502,13 @@ granted to each caller.
   `open_file`, `open_page`, `share`, `unshare`, `list_shares`, `send_page`, `page_events` and `page_state`,
   and the routes of `mod/hooks/api-tools.ts` (`search_log`, `read_log`), which omp's extension offers too.
   It needs nothing set:
-  it reaches the lasso on its machine (`LASSO_URL`, set on agents on lasso's
+  it reaches the throne on its machine (`THRONE_URL`, set on agents on throne's
   machine, else the loopback, asked once), and from any other machine files a
-  dialog's asks through the person's lasso connector.
-  `mod/README.md` describes it. Lasso passes `--plugin-dir <mod>` when it
+  dialog's asks through the person's throne connector.
+  `mod/README.md` describes it. Throne passes `--plugin-dir <mod>` when it
   starts, forks or resumes a Claude Code agent and when it starts or restarts
-  a bot. An enabled `lasso` plugin takes precedence so hooks run once, except
-  when `LASSO_DEV_MOD_DIR` selects a valid development copy. User and account
+  a bot. An enabled `throne` plugin takes precedence so hooks run once, except
+  when `THRONE_DEV_MOD_DIR` selects a valid development copy. User and account
   installs apply everywhere. Project and local installs apply to the directory
   in `projectPath` and its descendants. `ModPlugin` caches the local check for
   one minute per config and working directory.
@@ -517,28 +517,28 @@ granted to each caller.
   (`claude -c`) gets the mod, the gateway servers and the theme
   too.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
-  check plugin settings and `~/.lasso/mod/<digest>` in one call. The login
+  check plugin settings and `~/.throne/mod/<digest>` in one call. The login
   shell can override the terminal's `CLAUDE_CONFIG_DIR`. A bot's fnox entry
-  takes precedence over both. If fnox cannot supply the entry, lasso checks
+  takes precedence over both. If fnox cannot supply the entry, throne checks
   the configuration available without it.
-  On a cache miss, lasso sends the bundle and the target renames a complete
+  On a cache miss, throne sends the bundle and the target renames a complete
   directory into place. Other sessions may still use earlier digests. If the
   check or transfer fails, sessions on that machine start without the flag
-  for three minutes before lasso retries.
+  for three minutes before throne retries.
 - `infra`: what creates or changes something, as one [Alchemy](https://alchemy.run)
-  program run on the host (`alchemy.run.ts`) with a target per stage: lasso's
+  program run on the host (`alchemy.run.ts`) with a target per stage: throne's
   machine (Deploying), each checkout's sandbox (Working on it) and the app
   releases (The desktop app, The iPhone app); and the checks' one job list
   (`verify/jobs.ts`). Everything else that runs a step is TypeScript run with
   bun from mise; `install.sh` alone is shell, since it is what `curl | sh` runs
   on a bare machine.
-- `deploy/host`: lasso's systemd units, which the stack renders and installs.
+- `deploy/host`: throne's systemd units, which the stack renders and installs.
 - `docs/spikes`: measurements behind decisions.
 
 ## Collaborative Docs
 
 The source of truth is a `Y.Doc` with one `Y.XmlFragment` named `rich`.
-`@lasso/docs` supplies `richExtensions()`, `schema`, `parseMarkdown(text)`
+`@throne/docs` supplies `richExtensions()`, `schema`, `parseMarkdown(text)`
 (a checked ProseMirror node), `fromParsed(node)` (a Y.Doc), `toMarkdown(fragment)`
 and `blocksOf(fragment)` (an array of `{type, text}` for text blocks, including
 nested paragraphs). The server and browser use the same schema. A browser may
@@ -548,7 +548,7 @@ pass its own extended Image to `richExtensions` for a `page:` node view.
 
 Open `/ws/docs/<id>` on the same origin as `/api`. The local and Access
 listeners check the request before the upgrade. `doc-access.ts` gives the
-admitted owner `manage` on the database owner. A process with `LASSO_RUNNER=0`
+admitted owner `manage` on the database owner. A process with `THRONE_RUNNER=0`
 serves persisted Docs read-only, advertises `view`, and refuses mutations.
 A peer with `view` can send awareness. Only `edit`
 and `manage` can submit document changes. The server sends JSON
@@ -586,7 +586,7 @@ if it has no remaining IDs.
 Keep the replica and resend missing edits after 1012 (temporary unavailability
 or invalidation) or 1013 (a dropped frame or over 8 MiB buffered). A queued
 send stays connected. Only an explicit refusal discards a rejected edit.
-The lasso editor (`ui/src/docs/socket.ts`) keeps a replica holding edits typed
+The throne editor (`ui/src/docs/socket.ts`) keeps a replica holding edits typed
 offline after its editor closes, reconnecting until it has sent them; opening the
 Doc again picks it up, and the page asks before an unload would drop them.
 
@@ -603,9 +603,9 @@ A Doc publishes access and title. Its body travels only on the signed outbound l
 Deleting the Doc queues revocation. The periodic scan retries missed deletions.
 
 `shares.ts` changes a Doc's sharing only on the process that writes Docs: a process with
-`LASSO_RUNNER=0` refuses Doc share saves, removals, resends and signouts from the dialog and
+`THRONE_RUNNER=0` refuses Doc share saves, removals, resends and signouts from the dialog and
 from agent actions. Each publish of a Doc share checks that the Worker answers `access`
-with lasso's `docShareProtocol`. A Worker that does not (one deployed before Docs) is updated
+with throne's `docShareProtocol`. A Worker that does not (one deployed before Docs) is updated
 through the setup path, which checks its `INSTALL_ID`, and asked again. If it still does not,
 the share fails with an error naming Update Worker and nobody is invited. The update keeps
 the Worker's Durable Object storage, so Page shares on it keep working.
@@ -617,10 +617,10 @@ a guest edit goes through or the connection stays up for a minute.
 The Durable Object derives the guest email and level from the session, assigns cursor ids
 and clocks, and validates edits on a working replica it rebuilds from the confirmed state
 after a refusal. A guest may write only under Yjs client IDs it introduced, continuing
-each from its current clock (`claimGuestClients` in `@lasso/docs`). The Durable Object and
-`DocStore.apply` both enforce this. Lasso records each binding in `doc_clients` and also
+each from its current clock (`claimGuestClients` in `@throne/docs`). The Durable Object and
+`DocStore.apply` both enforce this. Throne records each binding in `doc_clients` and also
 protects the client IDs that local editors announce in awareness. In the per-Doc write queue,
-lasso checks the current share configuration and `share_people` against that stamp.
+throne checks the current share configuration and `share_people` against that stamp.
 Only a named editor in People mode may write. Public links grant view access to everyone.
 `DocStore.apply` runs the local socket checks on the candidate, then commits a guest's
 change with its client bindings before any local editor or new reader sees it, and rolls the
@@ -735,34 +735,34 @@ socket for echo suppression. Agent authorship is metadata and grants no access.
 
 ## Secrets
 
-Lasso keeps the keys agents, bots, jobs and scripts need, one kind of secret (`agent-secrets.ts`, `api-agent-secrets.ts`, `secret-cli.ts`, `network-secrets.ts`).
+Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`agent-secrets.ts`, `api-agent-secrets.ts`, `secret-cli.ts`, `network-secrets.ts`).
 
-- A secret has a name (`RUNPOD_API_KEY`), an optional note, its value, and optionally `send`: one host and the header the tap sets it in (`Bearer {secret}`). The value is kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the names, notes and send rules live in kv `agent_secrets`. A value from before sealing is sealed at lasso's start (`reseal()`) or when next read. Network secrets from before secrets were one kind are folded in once at start (`foldNetworkSecrets`): each becomes a secret named for its host and header, sent where it was.
-- Optionally, the value can be an `op://vault/item/field` reference instead, and lasso reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. References to two or more fields of one item are read together, with one `op item get` of the item (`readTogether`, agent-secrets.ts), since every agent shares the account's quota; a field that read does not hold, or an item it cannot read, is read on its own with `op read`. Nothing else is a reference: `env:` and the like are kept as typed.
-- `import_secrets` (`item: op://vault/item`, optional `prefix`) adds a reference for each field of one item in one change, named for its label, by the vault's and item's ids so a rename leaves them; names lasso keeps already, labels that are no variable's name, empty fields and the item's notes are skipped and listed. On titan the service keys are the item `titan/global` in vault `titan`.
-- Linked vaults (`secret-links.ts`, `secret-providers/`, Settings › Connections › Linked vaults): optionally, lasso serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since lasso caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name lasso keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The lasso that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in lasso. Linking a keys item drops the references lasso kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each lasso, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before lasso's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references lasso keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are the local listener's only.
-- `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every lasso and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which lasso computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `lasso secret otp LOGIN` and `lasso secret login LOGIN [--password]` print them.
+- A secret has a name (`RUNPOD_API_KEY`), an optional note, its value, and optionally `send`: one host and the header the tap sets it in (`Bearer {secret}`). The value is kept in the `secrets` table as `agent-secret:<NAME>`, sealed (`sealed:v1:…`, AES-256-GCM with the key file alerts use, `alert-secrets.key`), so a database dump holds none in the clear; the names, notes and send rules live in kv `agent_secrets`. A value from before sealing is sealed at throne's start (`reseal()`) or when next read. Network secrets from before secrets were one kind are folded in once at start (`foldNetworkSecrets`): each becomes a secret named for its host and header, sent where it was.
+- Optionally, the value can be an `op://vault/item/field` reference instead, and throne reads it from 1Password (shown as written, as `onePassword`). That read is cached for an hour and shared in flight; when it fails, the last good value is served and the failure is named in `list_secrets`. `--fresh` asks 1Password again. References to two or more fields of one item are read together, with one `op item get` of the item (`readTogether`, agent-secrets.ts), since every agent shares the account's quota; a field that read does not hold, or an item it cannot read, is read on its own with `op read`. Nothing else is a reference: `env:` and the like are kept as typed.
+- `import_secrets` (`item: op://vault/item`, optional `prefix`) adds a reference for each field of one item in one change, named for its label, by the vault's and item's ids so a rename leaves them; names throne keeps already, labels that are no variable's name, empty fields and the item's notes are skipped and listed. On titan the service keys are the item `titan/global` in vault `titan`.
+- Linked vaults (`secret-links.ts`, `secret-providers/`, Settings › Connections › Linked vaults): optionally, throne serves what a vault outside it holds and keeps in step with it both ways, instead of a one-time import. A provider (`SecretProvider`: list vaults and items, read an item, set or delete a field) reaches the vault; 1Password, over `op`, is the only one so far, and every call it makes bypasses titan's `op` wrapper cache (`OP_NO_CACHE=1`), since throne caches for itself. A link (`link_vault`: provider, vault, optional item, `mode`, optional `prefix`) is to a whole vault or one item. Mode `keys`: every field is a secret named for its label (an environment variable's), served as any secret is, listed with `linked`; a field whose name another field already has is listed with why it is not served, and a name throne keeps itself wins over a linked one. Mode `logins`: every Login item is a website login (`read_login`), read only when first asked for. The throne that runs the loops syncs every 5 minutes (`sync_secret_links` asks now): one `op item list` of each vault, then an `op item get` only of a keys item whose `version` changed; a login's fields are dropped when its version changes, for the next read. What was read is kept in memory and sealed in `secrets` (`linked-item:<link>:<item>`), so a restart reads nothing again; the links, item versions and field ids (never a value), and the notes and send rules given to linked secrets, are in kv `secret_links`. `set_secret` with a new value for a linked secret writes it into the vault (the item edited whole through `op item edit --template`, a 0600 file, never a command line) and reads the item back; `remove_secret` deletes the field in the vault. A new name is always kept in throne. Linking a keys item drops the references throne kept to the same fields under the same names (`adoptLinked`), so an earlier `import_secrets` becomes the link. Writes to one item are serialized in each throne, and an edit that does not land exactly one version on (someone edited the item in between) is refused by name; the vault write runs outside any database transaction, so a retried transaction never writes twice. A sync that read an item before throne's own write never puts the older version back. `unlink_vault` keeps a keys link's secrets served, as references throne keeps (`AgentSecrets.unlink`). `link_vault` and `unlink_vault` are the local listener's only.
+- `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every throne and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which throne computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `throne secret otp LOGIN` and `throne secret login LOGIN [--password]` print them.
 - `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Settings › Connections › Secrets has the same search above its list, which shows the first 100.
-- Who may read one: everything that reaches lasso is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `lasso secret get NAME` and `lasso secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-lasso-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
-- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And the tap masks: every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, and as JSON writes it in a string) in every request a session sends `api.anthropic.com`, so the model never reads a key a command printed or a file held. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal), which lasso hands the tap as that session's (its Claude Code session id) until lasso restarts. Not covered: sessions the tap does not carry (another machine, omp, a profile with `ANTHROPIC_BASE_URL`), a body sent compressed, and a value re-encoded (base64, URL encoding).
+- Who may read one: everything that reaches throne is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `throne secret get NAME` and `throne secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-throne-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
+- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And the tap masks: every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, and as JSON writes it in a string) in every request a session sends `api.anthropic.com`, so the model never reads a key a command printed or a file held. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal), which throne hands the tap as that session's (its Claude Code session id) until throne restarts. Not covered: sessions the tap does not carry (another machine, omp, a profile with `ANTHROPIC_BASE_URL`), a body sent compressed, and a value re-encoded (base64, URL encoding).
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
 - `list_secrets`, `search_secrets`, `read_secret`, `unmask_secret`, `set_secret`, `remove_secret` and `import_secrets` are actions. Setting, removing and importing are the local listener's only, like the other settings that change secrets.
-- `lasso secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
+- `throne secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
 
 ## Jobs
 
-A job is a Bun script that lasso runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
+A job is a Bun script that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
 
 - `spec.ts`: a job is `main.ts`, the npm packages it uses, and settings (the secrets it reads, the webhooks it pushes to, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
 - Shape reads literal SDK calls from the exported job without running it. Give each node a short verb phrase: `step("window", { description: "Record delivery totals" }, fn)`. Put `description` in the second argument for `step`, `sleep`, `waitFor`, the third for `bot`, `run`, `map`, or in `agent`'s options. Use an inline object and literal text. Descriptions change only what people see, never replay or retry keys. Computed names appear after a run under their recorded keys.
-- `sdk/jobs.ts`: `lasso/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `run`, `map`, `decide`, `hooks`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is lasso's, copied into each job's folder; it is also the starter of each part (`__start`). A folder built by another lasso gets this one's SDK before its next part (`refreshSdk`), the packages it was built with kept.
+- `sdk/jobs.ts`: `throne/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `run`, `map`, `decide`, `hooks`, `secrets` and `log`. Bun's own `$` runs shell commands. The file is throne's, copied into each job's folder; it is also the starter of each part (`__start`). A folder built by another throne gets this one's SDK before its next part (`refreshSdk`), the packages it was built with kept.
 - `map(items, fn, { concurrency, max })` runs `fn` over an array whose size is known only at run time, 4 at a time unless told otherwise, the next started as one ends; `fn` takes steps and sleeps as the script does. The items come from a step, so a replay has the same ones. The first failure fails it and no more are started; more than `max` items fail it before any starts. `map(job, items)` runs another job for each instead (32 at a time at most).
-- Steps may run side by side (`Promise.all`, `map`) and share names: a script need not name them apart. A call's key is its name, numbered when the name comes again (`save#2`), and `job_run_steps.call_id` says which call it is: where the script made it, after which call and in which branch (`claim`, an `AsyncLocalStorage` that a branch keeps across its awaits), or in which item of a `map` or which step's `fn`. A replay's call has the id it had, so it gets its own answer however long the work between steps takes. The SDK also tells the script one answer at a time, lasso numbers each as it is told (`ended_seq`), and a replay tells them in that order before anything new, so a race between branches goes as it went. A replay that leaves out a call, or makes one more, finds its place again at the next call it knows on that branch (`strayed`, `call_from`), so what it finished after that does not run again (a `map` after it does); an answer it does not ask for within 5 seconds is given up, and the run's log says so. A call made inside a step's `fn` has no place in the order. Place cannot tell branches apart where they share something: branches of a plain `Promise.all` of which one or more awaits something else before its first call of lasso's, workers written by hand that take from one queue, a step made by whichever branch needs it first. Use `map`, whose items each have a place of their own, and make shared steps before branching. Retry from a step copies what was answered before that step began (`began_seq`), a failure the script went on from too, but not the one that ended the run.
+- Steps may run side by side (`Promise.all`, `map`) and share names: a script need not name them apart. A call's key is its name, numbered when the name comes again (`save#2`), and `job_run_steps.call_id` says which call it is: where the script made it, after which call and in which branch (`claim`, an `AsyncLocalStorage` that a branch keeps across its awaits), or in which item of a `map` or which step's `fn`. A replay's call has the id it had, so it gets its own answer however long the work between steps takes. The SDK also tells the script one answer at a time, throne numbers each as it is told (`ended_seq`), and a replay tells them in that order before anything new, so a race between branches goes as it went. A replay that leaves out a call, or makes one more, finds its place again at the next call it knows on that branch (`strayed`, `call_from`), so what it finished after that does not run again (a `map` after it does); an answer it does not ask for within 5 seconds is given up, and the run's log says so. A call made inside a step's `fn` has no place in the order. Place cannot tell branches apart where they share something: branches of a plain `Promise.all` of which one or more awaits something else before its first call of throne's, workers written by hand that take from one queue, a step made by whichever branch needs it first. Use `map`, whose items each have a place of their own, and make shared steps before branching. Retry from a step copies what was answered before that step began (`began_seq`), a failure the script went on from too, but not the one that ended the run.
 - To show work outside checkpoints, add a named `workflow` export alongside the default job. This diagram replaces the inferred Shape without changing execution, retries, or the run timeline. Write stages in display order with unique IDs. Omit `next` to continue to the following stage, use an ID to jump, `{}` to stop, or short labels mapped to IDs to branch or loop. Only `step` links a stage to a recorded key. A loop does not imply the branch was taken, and its timing is not inferred.
-- For a bundle starting with `// @bun`, add the workflow **before bundling** or append plain JavaScript (`export const workflow = [...];`). Bun skips transpilation for these files even when named `main.ts`. Lasso rejects TypeScript syntax such as `as const`, `import type` or `satisfies Workflow` in a bundle before replacing the working revision.
+- For a bundle starting with `// @bun`, add the workflow **before bundling** or append plain JavaScript (`export const workflow = [...];`). Bun skips transpilation for these files even when named `main.ts`. Throne rejects TypeScript syntax such as `as const`, `import type` or `satisfies Workflow` in a bundle before replacing the working revision.
 
 ```ts
-import type { Workflow } from "lasso/jobs"
+import type { Workflow } from "throne/jobs"
 
 export const workflow = [
   { id: "read", description: "Read pending notes", next: { Ready: "send", Empty: "save" } },
@@ -771,16 +771,16 @@ export const workflow = [
 ] satisfies Workflow
 ```
 
-- `build.ts`: each revision is a folder, `<state>/jobs/<job>/r<revision>`: `main.ts`, the SDK as the package `lasso`, a `package.json` of the packages it names and any it imports without naming (at their latest), installed by `bun install`. Lasso's binary is Bun (`BUN_BE_BUN=1`), so nothing else is needed. The first build of a revision keeps its `bun.lock` in `job_versions.build`; a later one (an emptied state folder) installs from that lock, so a revision always runs the same packages. A save builds at once and answers how it went; a script that does not parse fails there.
-- `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun .lasso-start.ts` in the revision's folder, as lasso's user, in its own process group killed if lasso dies, and replays the script from the top. The SDK asks lasso, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way: once lasso has its SIGTERM or SIGINT (`stopping`, main.ts), a part whose script ends badly is left unanswered, so DBOS checkpoints nothing and recovers the workflow on the next start. A script ended by a signal waits up to 3 seconds for lasso's own, which can come second. `lasso.service` has `KillMode=mixed`, so a stop signals lasso alone and its scripts die with it (their pipes to it close). So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over. A run that fails (not one cancelled or timed out, nor a child run) with `settings.retries` left gets `retry_at` (`job_runs`), and its workflow goes on past `end`: it sleeps durably for the backoff, `retry#N` makes the retry's row (trigger_kind `retry`, `forked_from` the failed run, `attempt` one more, one id per failed run), and it starts the retry's own `job-run`, a start DBOS checkpoints, so a restart in between neither loses the retry nor starts it twice. A one-at-a-time job's retry looks again every 10 seconds while a run is going, for up to a day; one whose job is turned off is dropped, as is one `cancel_run` is called on. A retry by hand counts its tries from 1 again. The failed-run alert waits for the last try.
-- Secrets: a job's settings name the secrets it reads; lasso reads them for each part (`AgentSecrets.values`, logged as read by `job <name>`) and hands them over as environment variables, and cuts every value out (`••••`) of the log, each step's answer and error, and the run's output before keeping any of it. A missing secret fails the run by name before the script starts.
+- `build.ts`: each revision is a folder, `<state>/jobs/<job>/r<revision>`: `main.ts`, the SDK as the package `throne`, a `package.json` of the packages it names and any it imports without naming (at their latest), installed by `bun install`. Throne's binary is Bun (`BUN_BE_BUN=1`), so nothing else is needed. The first build of a revision keeps its `bun.lock` in `job_versions.build`; a later one (an emptied state folder) installs from that lock, so a revision always runs the same packages. A save builds at once and answers how it went; a script that does not parse fails there.
+- `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun .throne-start.ts` in the revision's folder, as throne's user, in its own process group killed if throne dies, and replays the script from the top. The SDK asks throne, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way: once throne has its SIGTERM or SIGINT (`stopping`, main.ts), a part whose script ends badly is left unanswered, so DBOS checkpoints nothing and recovers the workflow on the next start. A script ended by a signal waits up to 3 seconds for throne's own, which can come second. `throne.service` has `KillMode=mixed`, so a stop signals throne alone and its scripts die with it (their pipes to it close). So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over. A run that fails (not one cancelled or timed out, nor a child run) with `settings.retries` left gets `retry_at` (`job_runs`), and its workflow goes on past `end`: it sleeps durably for the backoff, `retry#N` makes the retry's row (trigger_kind `retry`, `forked_from` the failed run, `attempt` one more, one id per failed run), and it starts the retry's own `job-run`, a start DBOS checkpoints, so a restart in between neither loses the retry nor starts it twice. A one-at-a-time job's retry looks again every 10 seconds while a run is going, for up to a day; one whose job is turned off is dropped, as is one `cancel_run` is called on. A retry by hand counts its tries from 1 again. The failed-run alert waits for the last try.
+- Secrets: a job's settings name the secrets it reads; throne reads them for each part (`AgentSecrets.values`, logged as read by `job <name>`) and hands them over as environment variables, and cuts every value out (`••••`) of the log, each step's answer and error, and the run's output before keeping any of it. A missing secret fails the run by name before the script starts.
 - `store.ts`: `job_runs`, `job_run_steps` (each try of each step, with its answer), `job_run_logs` (what the script printed, by part, 1 MB a part) and `job_run_mail` (events sent to a run, each taken by one `waitFor`). Runs are kept 30 days.
-- `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many lassos look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending, an ask changing) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners, and on the Access listener without an Access assertion (an Access bypass application covers `/hooks/jobs/*`, so outside services reach it through the tunnel; `jobHookPath`, listener-entry.ts); its key is answered once and kept as its hash, and the body is the run's input. A bearer trigger can also answer an address Chat made for a bot's job (config `{legacy_path}`, `JobStore.legacyWebhook`): `/hooks/bots/<bot>/<job>`, its key as bearer or `?key=`, and `/hooks/jobs/j_…`, bearer only; a POST there starts the job (`serveBotJobHook`) before chat is asked, with no rate limit.
-- `hook.ts`: a webhook trigger, `POST /hooks/jobs/<trigger>` (on the local and bots' listeners, and on the Access listener through its bypass), starts its job with the body (JSON, else its text) as the run's input and answers `202 {run_id}`. Its `auth` says how a caller proves itself: `bearer`, its key in `authorization: Bearer` (kept as a hash); `standard`, a [Standard Webhooks](https://www.standardwebhooks.com) signature (`webhook-id`, `webhook-timestamp` within five minutes, `webhook-signature` `v1,<base64 HMAC-SHA256 of id.timestamp.body>`, several allowed) with its `whsec_` secret; or `github`, `X-Hub-Signature-256` with its secret. An HMAC kind's secret is sealed in `secrets` (`job-webhook:<trigger>`, the alerts' key) to be read back for each check; the key or secret is answered once (`add_trigger`, `update_trigger` given another `auth`, `rotate_webhook`). A signed delivery's id (`webhook-id`, `X-GitHub-Delivery`) is kept in `job_hook_deliveries` a while, and a replay answers 409; a missing or bad key or signature 401; a body over 1 MiB 413, cut off as it is read; and past `hookRate` (60 a minute, 20 at once, a trigger) 429 with `Retry-After`; a request that does not prove itself is counted apart at the same rate, so it cannot use up what the webhook's senders may send. On a lasso still starting, a webhook waits up to 30 seconds for runs to start (`hookReadyMs`, `JobRunner.ready`), so a deploy's restart costs a sender that never retries nothing; past that it answers 503 with `Retry-After`. `test_webhook` (the trigger card's Send test) sends one keyed or signed through the same handler. `HookDeps.started` hears of each run a webhook starts, with its id and parsed body.
+- `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many thrones look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending, an ask changing) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners, and on the Access listener without an Access assertion (an Access bypass application covers `/hooks/jobs/*`, so outside services reach it through the tunnel; `jobHookPath`, listener-entry.ts); its key is answered once and kept as its hash, and the body is the run's input. A bearer trigger can also answer an address Chat made for a bot's job (config `{legacy_path}`, `JobStore.legacyWebhook`): `/hooks/bots/<bot>/<job>`, its key as bearer or `?key=`, and `/hooks/jobs/j_…`, bearer only; a POST there starts the job (`serveBotJobHook`) before chat is asked, with no rate limit.
+- `hook.ts`: a webhook trigger, `POST /hooks/jobs/<trigger>` (on the local and bots' listeners, and on the Access listener through its bypass), starts its job with the body (JSON, else its text) as the run's input and answers `202 {run_id}`. Its `auth` says how a caller proves itself: `bearer`, its key in `authorization: Bearer` (kept as a hash); `standard`, a [Standard Webhooks](https://www.standardwebhooks.com) signature (`webhook-id`, `webhook-timestamp` within five minutes, `webhook-signature` `v1,<base64 HMAC-SHA256 of id.timestamp.body>`, several allowed) with its `whsec_` secret; or `github`, `X-Hub-Signature-256` with its secret. An HMAC kind's secret is sealed in `secrets` (`job-webhook:<trigger>`, the alerts' key) to be read back for each check; the key or secret is answered once (`add_trigger`, `update_trigger` given another `auth`, `rotate_webhook`). A signed delivery's id (`webhook-id`, `X-GitHub-Delivery`) is kept in `job_hook_deliveries` a while, and a replay answers 409; a missing or bad key or signature 401; a body over 1 MiB 413, cut off as it is read; and past `hookRate` (60 a minute, 20 at once, a trigger) 429 with `Retry-After`; a request that does not prove itself is counted apart at the same rate, so it cannot use up what the webhook's senders may send. On a throne still starting, a webhook waits up to 30 seconds for runs to start (`hookReadyMs`, `JobRunner.ready`), so a deploy's restart costs a sender that never retries nothing; past that it answers 503 with `Retry-After`. `test_webhook` (the trigger card's Send test) sends one keyed or signed through the same handler. `HookDeps.started` hears of each run a webhook starts, with its id and parsed body.
 - `ask_changed`: every change of an agent's or bot's ask (raised, revised, answered, dismissed, reopened, expired, withdrawn) is recorded in `job_events` inside the transaction in which the ask event log (`ask-event-log.ts`) takes it, the log's file switched on or off. A run's input is the change's `ask_id`, `kind`, `source` (agent or bot), `state`, `asker` and the whole `ask`, the line the log writes; a trigger matches on any of the first five.
-- `bot-target.ts`, `bot-api.ts`: a bot's jobs. A job whose spec has `bot` (`BotTarget`: the bot, the job's name, its prompt, its zone, a watch's `command` and `timeout_seconds`, and `created_by`) is owned by the bot (owner_kind `bot`, named `<bot>.<job>`), and its script is one `ctx.botJob()`, which `update_job` does not change and lasso does not run: `firePart` (runner.ts) fires the bot in lasso's process, in the same `job-run` workflow and under the same step names, so nothing is built or spawned. A revision that only mirrored a chat job (`ctx.botJob("j_…")`, no `spec.bot`) still runs as a script. A watch runs one at a time; a prompt job's firings run side by side and join one event, and its webhook answers 409 while the bot's channel is away, so the sender tries again. Turning a bot job off from the bot's side turns its schedule off, and the job too unless it has a webhook. Deleting a chat bot deletes its jobs. `BotTargets` fires it: a prompt is queued in chat's event queue (`Jobs.queue`: coalesced with what waits, a webhook's body folded in and fenced, the run's id in the event's meta, so its line is `[webhook <job> <run_id> …]`), and a watch's command runs in the bot's folder where the bot runs (`BotPlace.runWatch`), its result handed to chat (`Jobs.watched`) only when it printed something or failed. The run's output says what it did (`fired`, `status`, and a watch's `exit`, `ms` and `streak`); a failed command, a timeout or a bot lasso does not reach (`dropped_offline`) fails the run, and a one-off waits for its bot within its hour's grace. `BotTargets` is also chat's backend for the bot's own `job_*` tools, which see only that bot's jobs; `bot-api.ts` is the owners' and the Bots page's: `list_bot_jobs`, `create_bot_job`, `update_bot_job`, `delete_bot_job`, `run_bot_job` and `preview_bot_job_schedule` (`/api/bot-jobs/…`), in chat's job shape. `migrateBotJobs` (at start, each row in a transaction of its own, recorded in `job_bot_moves`) makes each row of chat's `chat_jobs` such a job, reusing the job that mirrored it and its runs, its next time carried as its schedule's `next_fire`, its webhook key hash a bearer trigger at its old address (live even when the chat job is off), and what it had queued for its bot the new job's. A row it cannot move is put in the person's Inbox and tried again at the next start. A row already moved is moved again only when a job mirroring it exists (a script `ctx.botJob("j_…")`: see [Rolling back bots' jobs](#rolling-back-bots-jobs)). A chat job's id (`j_…`) still names its job to the bot's tools. Lasso reads `chat_jobs` for nothing else, and deleting a job deletes its row.
+- `bot-target.ts`, `bot-api.ts`: a bot's jobs. A job whose spec has `bot` (`BotTarget`: the bot, the job's name, its prompt, its zone, a watch's `command` and `timeout_seconds`, and `created_by`) is owned by the bot (owner_kind `bot`, named `<bot>.<job>`), and its script is one `ctx.botJob()`, which `update_job` does not change and throne does not run: `firePart` (runner.ts) fires the bot in throne's process, in the same `job-run` workflow and under the same step names, so nothing is built or spawned. A revision that only mirrored a chat job (`ctx.botJob("j_…")`, no `spec.bot`) still runs as a script. A watch runs one at a time; a prompt job's firings run side by side and join one event, and its webhook answers 409 while the bot's channel is away, so the sender tries again. Turning a bot job off from the bot's side turns its schedule off, and the job too unless it has a webhook. Deleting a chat bot deletes its jobs. `BotTargets` fires it: a prompt is queued in chat's event queue (`Jobs.queue`: coalesced with what waits, a webhook's body folded in and fenced, the run's id in the event's meta, so its line is `[webhook <job> <run_id> …]`), and a watch's command runs in the bot's folder where the bot runs (`BotPlace.runWatch`), its result handed to chat (`Jobs.watched`) only when it printed something or failed. The run's output says what it did (`fired`, `status`, and a watch's `exit`, `ms` and `streak`); a failed command, a timeout or a bot throne does not reach (`dropped_offline`) fails the run, and a one-off waits for its bot within its hour's grace. `BotTargets` is also chat's backend for the bot's own `job_*` tools, which see only that bot's jobs; `bot-api.ts` is the owners' and the Bots page's: `list_bot_jobs`, `create_bot_job`, `update_bot_job`, `delete_bot_job`, `run_bot_job` and `preview_bot_job_schedule` (`/api/bot-jobs/…`), in chat's job shape. `migrateBotJobs` (at start, each row in a transaction of its own, recorded in `job_bot_moves`) makes each row of chat's `chat_jobs` such a job, reusing the job that mirrored it and its runs, its next time carried as its schedule's `next_fire`, its webhook key hash a bearer trigger at its old address (live even when the chat job is off), and what it had queued for its bot the new job's. A row it cannot move is put in the person's Inbox and tried again at the next start. A row already moved is moved again only when a job mirroring it exists (a script `ctx.botJob("j_…")`: see [Rolling back bots' jobs](#rolling-back-bots-jobs)). A chat job's id (`j_…`) still names its job to the bot's tools. Throne reads `chat_jobs` for nothing else, and deleting a job deletes its row.
 - `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
-- `ui.ts` and `@lasso/protocol`'s `jobui.ts`: a job's own UI tab, `spec.ui`, saved with its script as a revision and checked as it is saved (`checkJobUi`). `{spec}` is a [json-render](https://json-render.dev) spec drawn natively with lasso's components (`packages/ui/src/jobs/JobUi.ts`, its state and actions in `jobui-state.ts`, resolving json-render's expressions and conditions with `@json-render/core`): the catalog is `jobUiComponents`, the actions `jobUiActions` (json-render's `setState`, `pushState`, `removeState`, and lasso's `run`, `send_event`, `refresh`, `open`), and lasso keeps `/job`, `/runs`, `/last`, `/output`, `/started` and `/error` in its state, read every 3 seconds. `{html}` is a whole document served at `/api/jobs/<name>/ui` with the page sandbox's headers, and framed without `allow-same-origin`; `ui-bridge.js` gives it `window.lasso.job` (`on`, `run`, `send`, `refresh`), which the tab answers over `postMessage`. `create_job` and `update_job` take `ui` (null removes it), their descriptions carrying the catalog (`jobUiHelp`).
+- `ui.ts` and `@throne/protocol`'s `jobui.ts`: a job's own UI tab, `spec.ui`, saved with its script as a revision and checked as it is saved (`checkJobUi`). `{spec}` is a [json-render](https://json-render.dev) spec drawn natively with throne's components (`packages/ui/src/jobs/JobUi.ts`, its state and actions in `jobui-state.ts`, resolving json-render's expressions and conditions with `@json-render/core`): the catalog is `jobUiComponents`, the actions `jobUiActions` (json-render's `setState`, `pushState`, `removeState`, and throne's `run`, `send_event`, `refresh`, `open`), and throne keeps `/job`, `/runs`, `/last`, `/output`, `/started` and `/error` in its state, read every 3 seconds. `{html}` is a whole document served at `/api/jobs/<name>/ui` with the page sandbox's headers, and framed without `allow-same-origin`; `ui-bridge.js` gives it `window.throne.job` (`on`, `run`, `send`, `refresh`), which the tab answers over `postMessage`. `create_job` and `update_job` take `ui` (null removes it), their descriptions carrying the catalog (`jobUiHelp`).
 
 ## Scheduled commands
 
@@ -794,15 +794,15 @@ On the admin `/mcp` endpoint, call `schedule_command` with one of these argument
 
 The server runs `/bin/sh -c` as its own user with `HOME`, `PATH` and `LANG`.
 The default directory is that user's home. Keep secrets out of commands and
-output. Lasso stores both in lasso's database and exposes them to admins.
+output. Throne stores both in throne's database and exposes them to admins.
 
 - Loops start immediately and wait the specified whole seconds after each exit.
-- A one-off needs a future timestamp with `Z` or an offset. If Lasso was down,
-  it runs when Lasso starts. A one-off interrupted after Lasso claimed it stays
+- A one-off needs a future timestamp with `Z` or an offset. If Throne was down,
+  it runs when Throne starts. A one-off interrupted after Throne claimed it stays
   `interrupted` to avoid repeating side effects. Check before rescheduling it.
 - Monitors start immediately and restart five seconds after each exit. Use a
   foreground command that flushes output. Loops and monitors have no expiry
-  or runtime limit. Lasso restarts interrupted loops and monitors on startup.
+  or runtime limit. Throne restarts interrupted loops and monitors on startup.
 
 `commands.ts` checks for work about once a second under the runner lease.
 `list_commands` returns IDs and status. Call `get_command` with `{ "id": "…" }`
@@ -816,13 +816,13 @@ takes the same ID, stops the process group and removes the stored record.
 
 `packages/server/src/gateway/http.ts` resolves callers after the host and
 Origin checks and, on Access, assertion verification. On loopback, a bearer
-`lbt_` token identifies a live bot by name. Otherwise `X-Lasso-Terminal`
+`lbt_` token identifies a live bot by name. Otherwise `X-Throne-Terminal`
 identifies the agent by terminal address (`t7` or `host/t7`). A request with
 neither is the local owner. Invalid credentials fail closed. Loopback is
 trusted. The terminal header expresses policy and provides no sandboxing.
 The bots listener requires a bot token. Access admits an admin's verified
 email and refuses bot tokens. Only the local owner and Access admins can
-manage gateway settings. Lasso's own `/mcp` and `/bot-mcp` serve their own
+manage gateway settings. Throne's own `/mcp` and `/bot-mcp` serve their own
 tool tables independently.
 
 ### MCP Events
@@ -839,7 +839,7 @@ not by list-change notifications.
 
 An agent or bot may take any event of the servers it may use (`agentsDefault` and
 `botsDefault` are `all`); sending events to an address outside always needs a grant, and so does a
-bot's taking lasso's own, which tell of every agent and job.
+bot's taking throne's own, which tell of every agent and job.
 `set_mcp_event_server` turns one server's events off for everyone (Settings › Server › Log).
 Under `custom` the grants alone decide.
 
@@ -856,16 +856,16 @@ lists exact public HTTPS destinations, not prefixes.
 To receive upstream webhooks set `callbackOrigin` to the public HTTPS
 origin of the Access listener. Arrange a proxy exception **only** for
 `POST /hooks/mcp-events/<43 base64url characters>`; never expose other
-paths. Lasso verifies signed raw bodies there. No proxy exception is needed
+paths. Throne verifies signed raw bodies there. No proxy exception is needed
 for poll, push or outbound delivery. Webhook registration and signing keys
-terminate at Lasso; a downstream callback is never handed to a peer.
+terminate at Throne; a downstream callback is never handed to a peer.
 
 Clients without Events support use `list_mcp_events`, `subscribe_mcp_event`,
 `list_mcp_event_subscriptions`, `read_mcp_event` and `unsubscribe_mcp_event`.
 A bot or agent subscribes for itself. An admin supplies `target` with a
 `bot` name or an `agent` address. Grant the target access first. For example,
 subscribe with `{"name":"alerts_incident.created","arguments":{"severity":"P1"},"target":{"bot":"ops"}}`.
-Lasso prefers push, then poll, then webhook. The target gets a wake with a
+Throne prefers push, then poll, then webhook. The target gets a wake with a
 sequence number, not the payload. Treat everything read by sequence number
 as untrusted data. Delivery can repeat after a crash; deduplicate actions by
 event ID. A pending backlog of 1,000 stops ingestion until it drains.
@@ -876,7 +876,7 @@ A null-only source cannot recover missed events on reconnect.
 `packages/server/src/push/` takes what comes in to a bot, an agent or a Duet channel as it happens.
 A source (`push_sources`) is where it comes in:
 
-- `webhook`: what lasso's jobs push to, by a binding (below). Open to the outside (`auth` set:
+- `webhook`: what throne's jobs push to, by a binding (below). Open to the outside (`auth` set:
   `update_push_source` with `outside`, or `rotate_push_secret`), it has an address too, `POST /hooks/in/src_…`
   on every listener (`hook.ts`), its caller proved by a bearer key, a Standard Webhooks signature or
   GitHub's, with a job webhook's rate limits and body cap; it answers `202 {entry}`, its log entry.
@@ -936,7 +936,7 @@ default, makes it watch only until it is let send, and holds what waits on it. J
 
 ### The log
 
-`packages/server/src/log/` keeps what passes through lasso in `log_entries`, for the
+`packages/server/src/log/` keeps what passes through throne in `log_entries`, for the
 Log page, `search_log` and `read_log`. Three kinds:
 
 - `push`: MCP events a subscription took (`gateway/events/store.ts`, in the transaction that
@@ -950,10 +950,10 @@ Log page, `search_log` and `read_log`. Three kinds:
 
 `record` joins the caller's transaction. `later` never waits or fails its caller: a bounded queue
 whose overflow is counted (`dropped`, shown in Settings). Before it is stored, `clean.ts` replaces the
-values of lasso's secrets with `⟨secret NAME⟩`, removes card numbers, and removes codes and sign-in
+values of throne's secrets with `⟨secret NAME⟩`, removes card numbers, and removes codes and sign-in
 links beside words that name one; text past 256 KB is cut, and pictures and files are their type and
-size. Lasso reads its secrets before its listeners open, for five seconds at most; until it has, an entry is
-kept without its content. Everything run over what comes in is linear in it, so nothing sent to lasso can
+size. Throne reads its secrets before its listeners open, for five seconds at most; until it has, an entry is
+kept without its content. Everything run over what comes in is linear in it, so nothing sent to throne can
 hold the process up; an exclusion's pattern is text with `*`, never a regular expression.
 
 Settings › Server › Log (`log_settings` in `kv`, `get_log_settings`, `set_log_settings`) says which
@@ -962,7 +962,7 @@ with no entry, new ones included), the tools kept by name only, the exclusions (
 of one's terms match is stored as a stub), and the bots that may search all of it. Agents and the
 person search everything. A bot finds what it sent or was sent, but never its chats, since several people
 may write to it. A call from a bot's own terminal, or from an agent working for it, is the bot's
-(`botOfTerminal`), and a terminal lasso cannot place finds nothing. This is the tools' scope: whatever
+(`botOfTerminal`), and a terminal throne cannot place finds nothing. This is the tools' scope: whatever
 reaches the local listener is trusted.
 
 Search is Postgres full text, then part of a name or of a word through `pg_trgm` when full text finds
@@ -977,7 +977,7 @@ in `gateway_grants` and individual overrides in `gateway_custom`. Both
 With `all`, every agent or bot in default mode gets every enabled server,
 every tool and every local skill. With `custom`, agents get the grants of
 the principal `agents` and bots get the grants of the principal `bots`.
-Lasso has one person, so who else can reach a bot plays no part in this.
+Throne has one person, so who else can reach a bot plays no part in this.
 
 Setting or removing any grant for `agent:<address>` or `bot:<name>` switches
 that principal to custom mode. Only its own grants apply, even if none remain.
@@ -1001,10 +1001,10 @@ An ungranted or disabled server's individual endpoint returns 404.
 - `POST /gw/mcp` combines the available servers and their instructions. It
   prefixes tool and prompt names with `<id>_`. Splitting on the first
   underscore recovers the id. A resource or template uses
-  `lasso-gw://<id>/<original>` with the complete original URI or template
+  `throne-gw://<id>/<original>` with the complete original URI or template
   appended verbatim. Treat the suffix as opaque, including escapes, query
   and fragment. `resources/read` removes the prefix and wraps returned
-  content URIs. Lasso adds `resultType: "complete"` when an upstream
+  content URIs. Throne adds `resultType: "complete"` when an upstream
   tool result lacks a result type.
 
 All gateway MCP endpoints accept only `2026-07-28`. Send each POST with
@@ -1022,10 +1022,10 @@ Legacy upstream connections use `initialize`,
 one reconnect on session loss or version error. Any failed discovery probe
 except authentication failures, HTTP 429 and errors with `Retry-After` falls
 back to legacy initialization.
-Lasso answers legacy pings. Forced discovery opens a new session and waits
+Throne answers legacy pings. Forced discovery opens a new session and waits
 for calls on the previous session to finish before sending DELETE.
 
-A server with `transport: "stdio"` is a command lasso runs (`stdio.ts`), with
+A server with `transport: "stdio"` is a command throne runs (`stdio.ts`), with
 `command`, `args`, `cwd` (absolute; blank is the home folder), `env` (plain
 values only: `op://` and `env:` there are refused) and `secrets` (names in
 Settings › Connections › Secrets, each read for `gateway <id>` and handed over as the
@@ -1034,7 +1034,7 @@ one process serves every caller. It speaks newline-delimited JSON-RPC on stdin
 and stdout under a legacy `initialize`; stdout lines that are not JSON are
 skipped, stderr is drained and its last line, secrets masked, is the status
 message when the process fails. Locally it gets only `PATH`, `HOME`, `USER`,
-`SHELL`, the locale, `TMPDIR` and `XDG_RUNTIME_DIR` of lasso's environment.
+`SHELL`, the locale, `TMPDIR` and `XDG_RUNTIME_DIR` of throne's environment.
 With `host` it runs on that herdr-core machine (`machine.list`): through
 `ssh <target>`, or through a `via` machine's command, which takes a script as
 its last argument. The script reads the environment from stdin (base64
@@ -1045,7 +1045,7 @@ started again by the next call or the catalog's next sync, with the usual
 backoff when it keeps failing to start. Each request carries a progress token
 of its own upstream, mapped back to the caller's, since callers share the
 process. A manual refresh starts a new process and lets the old one finish its
-calls first. A saved change, removal or lasso's stop (`Gateway.stop`) ends it
+calls first. A saved change, removal or throne's stop (`Gateway.stop`) ends it
 at once: SIGTERM, then SIGKILL after three seconds.
 
 `catalog.ts` warms enabled servers at startup and after edits with up to
@@ -1075,12 +1075,12 @@ and clears them on edits and authentication failures. Credentials, client
 registrations and tokens live under `gateway:` keys in `secrets`. The
 `per_user` mode maps Access admins, the local owner, bots and agents to
 `local-owner`. The SDK discovers the authorization server and uses S256
-PKCE. Lasso uses the advertised `resource` for authorization and token
+PKCE. Throne uses the advertised `resource` for authorization and token
 requests when it matches the upstream origin and covers its path on a
 segment boundary. A final slash is optional for comparison. Legacy servers
 without protected-resource metadata omit the resource parameter.
 
-Lasso prefers a manual `clientId`, then a Client ID Metadata Document
+Throne prefers a manual `clientId`, then a Client ID Metadata Document
 (CIMD) when enabled and advertised, then dynamic client registration.
 Dynamic registrations are reused for matching issuer, metadata, redirect
 URI, scope and resource. A failed start returns HTTP 409 with `{error, reason}`.
@@ -1105,8 +1105,8 @@ registration requires this setup.
 
 The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
 (HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
-(`LASSO_PUBLIC_HOSTNAME` or the first `LASSO_HOSTNAMES` entry), falling back
-to `http://127.0.0.1:<LASSO_PORT>`. A pending state is valid once for five
+(`THRONE_PUBLIC_HOSTNAME` or the first `THRONE_HOSTNAMES` entry), falling back
+to `http://127.0.0.1:<THRONE_PORT>`. A pending state is valid once for five
 minutes in this process. Refreshes run once per credential on use within
 30 seconds of expiry or after a 401. Network and server failures
 preserve the tokens for retry. An `invalid_grant`, `invalid_client` or
@@ -1115,11 +1115,11 @@ another process on the database refreshed it. Otherwise the same refresh token
 is tried again after 5 and then 10 seconds (calls in between are refused
 without asking the server), and its third refusal ends the sign-in, as a
 missing refresh token does at once. Ending a sign-in never deletes the
-credential: lasso stores the reason with it, logs it once, shows it on the
+credential: throne stores the reason with it, logs it once, shows it on the
 row as `needs_auth`, and refreshes it no more until a sign-in replaces it or
 Refresh in Settings retries it. A 401 after refreshing a rejected access token
 ends only that call. An upstream success clears earlier refusals. Each stored
-sign-in names the state directory of the lasso that made it (`home`); a lasso
+sign-in names the state directory of the throne that made it (`home`); a throne
 started on a copy of that database never refreshes it, because the server
 rotates the refresh token on use and the copy would end the original's
 sign-in.
@@ -1202,7 +1202,7 @@ plus name collision warnings.
 The wire schemas live in `packages/protocol/src/gateway.ts`. Send JSON for
 writes, with path parameters included as arguments on MCP. The last four act
 on one enabled upstream as the administrator, with the same checks and
-credentials as `/gw/s/<id>/mcp`, so a session holding only lasso's admin tools
+credentials as `/gw/s/<id>/mcp`, so a session holding only throne's admin tools
 can use an upstream without a helper agent.
 
 | Tool                            | HTTP under `/api/gateway/`            | Input besides path                                                                    | Result                                           |
@@ -1261,7 +1261,7 @@ enter the harness. Starts and resumes use the current listener address.
 
 - `provision.ts` reconciles a bot's 0600 `.mcp.json` on connect and every
   start. Each entry uses the base URL and Authorization bearer of `/bot-mcp`,
-  including the forwarded bots listener on a remote machine. `lassoGateway`
+  including the forwarded bots listener on a remote machine. `throneGateway`
   tracks the managed names. A hand-written server wins a gateway name conflict.
   `list_bot_mcp_servers` shows the direct entry and a separate gateway row
   with `conflict: true`. Gateway rows report `granted`, `enabled`, `written`
@@ -1272,23 +1272,23 @@ enter the harness. Starts and resumes use the current listener address.
   Strict bots launch with an empty config. The listing reports a `problem`.
   Explicit `connect_bot` saves an invalid file as a unique 0600
   `.mcp.json.bak.<timestamp>.<uuid>` before replacing it and reports the
-  path in `connected.backup`. It refuses to replace user entries when both `lasso`
-  and `lasso-tools` are occupied.
+  path in `connected.backup`. It refuses to replace user entries when both `throne`
+  and `throne-tools` are occupied.
 - Local Claude Code agents get `--mcp-config` with a private file of their
   gateway servers on create and resume, including resumes from Done. This
   leaves Claude's own configuration enabled. SDK and remote agents receive no
   gateway config.
 - `omp-mcp.ts` uses `<cwd>/.omp/.mcp.json` (or `.omp/mcp.json` if the first
-  is tracked). Git ignores a generated file through `info/exclude`. Lasso
+  is tracked). Git ignores a generated file through `info/exclude`. Throne
   leaves tracked files alone and needs one untracked path. Entries in either
   project file and the user's native omp MCP files take precedence.
   `omp_projects` stores each live launch's folder and server ids. The shared
-  file contains their union. `lassoGateway` records generated URLs so edits
-  by the user survive cleanup. When the last agent leaves, lasso removes its
+  file contains their union. `throneGateway` records generated URLs so edits
+  by the user survive cleanup. When the last agent leaves, throne removes its
   entries and deletes an empty file it created. omp loads local skills via
   one `--skill=<dir>` per grant.
 
-Both local harnesses send `X-Lasso-Terminal` from `${HC_TERMINAL_ID}` to the
+Both local harnesses send `X-Throne-Terminal` from `${HC_TERMINAL_ID}` to the
 loopback listener, so the gateway checks each process's own access. Access
 changes take effect immediately. Claude Code reads new entries on restart.
 In omp, `/mcp reload` rereads the current project file. A grant change alone
@@ -1301,10 +1301,10 @@ Through `/bot-mcp`, the `create_agent` of a bot that does not get everything
 takes a custom copy of its effective servers, tool allowlists and skills at
 launch, even when empty. A bot that gets everything creates agents with the
 usual agent defaults. This restriction
-controls what lasso hands the bot and its agent. It provides no sandbox or
+controls what throne hands the bot and its agent. It provides no sandbox or
 isolation from files, local listeners or other tools the process can reach.
 
-Lasso records grants when herdr-core returns an address. Fleet reconciliation
+Throne records grants when herdr-core returns an address. Fleet reconciliation
 keeps them until the terminal appears and while its record exists, including
 a finished terminal available to `resume_agent`. Only live terminals keep omp
 project entries. `parked.gateway` records the custom selection or JSON `null`
@@ -1319,7 +1319,7 @@ Installs, checks, tests and builds run in this directory's isb sandbox
 
 Every checkout has a sandbox of its own, so agents in different worktrees
 never build, test or deploy each other's tree. `infra/src/checkout.ts` names
-it from the checkout's path (`LASSO_SANDBOX`, `lasso-<tail>-<hash>`); the mise
+it from the checkout's path (`THRONE_SANDBOX`, `throne-<tail>-<hash>`); the mise
 tasks and the tools set that name, and `isb.yaml` refuses to run without it.
 A bare isb command is `scripts/isb.ts` in place of `isb`: `scripts/isb.ts ps`,
 `scripts/isb.ts exec dev -- …`. A new checkout needs `mise run install` once:
@@ -1329,7 +1329,7 @@ packages, the test Postgres, what the layout check needs (this machine's `hc`
 and a headless Chrome) and what the desktop app's checks need (Rust,
 sccache, WebKitGTK). Its state is in the checkout's git directory, and
 `bun infra/sandbox.ts destroy` removes the sandbox by its name. The sandboxes of
-checkouts that are gone expire by themselves; `isb prune -l lasso.checkout
+checkouts that are gone expire by themselves; `isb prune -l throne.checkout
 --missing-path -y` removes them now.
 
 ```sh
@@ -1337,8 +1337,8 @@ mise run install
 mise run check      # tsc, oxlint, oxfmt --check
 mise run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
 mise run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
-mise run build      # the UI, then one binary with the UI inside: dist/lasso, and the model gateway's bundle
-mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the lasso on 127.0.0.1:8390
+mise run build      # the UI, then one binary with the UI inside: dist/throne, and the model gateway's bundle
+mise run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
 mise run dev -- --server   # the same, plus this checkout's server with hot reload (bun --watch)
 mise run plan       # what a deploy would change
 mise run deploy     # install what dist/ holds; the host restarts what changed
@@ -1354,7 +1354,7 @@ Keep focused tests for cases such as malformed input, access rules and races.
 
 The server's Bun tests discover the browser journeys like any other test.
 They build the UI once and run each journey with
-a private home, Postgres database, herdr-core, Lasso process and Chrome profile.
+a private home, Postgres database, herdr-core, Throne process and Chrome profile.
 No model account is needed. The browser sees the same HTTP and WebSocket
 listeners as a normal session. `mise run install` supplies Chrome and copies
 `hc` into the sandbox; have `hc` on the host's PATH before installing.
@@ -1368,38 +1368,38 @@ the tree it lands. A focused run during development is not a release gate.
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
 on the first free loopback port from 5173 and put on the tailnet over HTTPS
 by `tailscale serve` on the same port; it prints the URL. Vite passes `/api`
-and the `/ws` terminal sockets to a running lasso's local listener
-(`LASSO_DEV_BACKEND=<port>` for another than 8390), speaking for the page as
+and the `/ws` terminal sockets to a running throne's local listener
+(`THRONE_DEV_BACKEND=<port>` for another than 8390), speaking for the page as
 the backend's own origin only when the request came from the dev page, so a
 foreign origin is still refused. The UI reloads as its files change. One run
 per worktree; the sandbox stops when the run ends or whoever started it goes
 away.
 
-With `--server` (or `LASSO_DEV_SERVER=1`) the run also starts this checkout's
+With `--server` (or `THRONE_DEV_SERVER=1`) the run also starts this checkout's
 server on the host with `bun --watch`, on the first free loopback port from
 8291, and points Vite at it, so a server edit is live in about a second with
 no deploy. It is the run's child and ends with it, even when the run is killed.
 It shares production's database and herdr-core, so it starts with
-`LASSO_RUNNER=0`: it connects to production's `LASSO_DATABASE_URL` (from
-`/etc/lasso.env` when its own environment has none), and the once-only work stays with production, which holds the
+`THRONE_RUNNER=0`: it connects to production's `THRONE_DATABASE_URL` (from
+`/etc/throne.env` when its own environment has none), and the once-only work stays with production, which holds the
 runner lease (`packages/server/src/lease.ts`, a row in the database renewed
 every 5 s, taken over 30 s after its holder goes quiet) — the bot supervisor,
 the admin's agent notifications and the trust dialog's answer — and chat's
 loops, which hold their own lock. It shares production's tap too (its
 socket is in the same state folder), so an agent it starts streams when
-`lasso-tap.service` runs; `lasso tap` from the checkout stands in for it. It reads production's settings from that
+`throne-tap.service` runs; `throne tap` from the checkout stands in for it. It reads production's settings from that
 database (Settings, below), never bringing any in, and never takes its Access
 or bots listeners. Bots keep talking to production. Claude Code agents
-started here use this checkout's `mod/`. The explicit `LASSO_DEV_MOD_DIR`
+started here use this checkout's `mod/`. The explicit `THRONE_DEV_MOD_DIR`
 overrides the installed plugin check. Start a new agent from the dev page to try draft handoff:
 existing agents still connect to the server that started them. A server
 change that production should run still needs a deploy.
 
 ## The desktop app
 
-`desktop/` is a Tauri 2 app: one window that shows a lasso server's own UI,
+`desktop/` is a Tauri 2 app: one window that shows a throne server's own UI,
 for macOS, Windows and Linux. It carries no UI of its own except
-`desktop/connect/index.html`, the page that asks which lasso to open (a
+`desktop/connect/index.html`, the page that asks which throne to open (a
 Cloudflare Access address over https, or http on loopback, `.local` or the
 tailnet) and remembers the recent ones (`servers.json` in the app's config
 folder). Everything else is the server's page.
@@ -1427,12 +1427,12 @@ folder). Everything else is the server's page.
   and browsers only. A raised notification is not withdrawn when its item
   leaves the Inbox.
 - **Links.** A link that opens a new window goes to the default browser.
-  `lasso://<path>` opens that path on the current server, and only there:
+  `throne://<path>` opens that path on the current server, and only there:
   a link that would leave the server opens its root (`on_server`). The window reports
-  a browser's user agent (plus `Lasso/<version>`), so Access's identity
+  a browser's user agent (plus `Throne/<version>`), so Access's identity
   provider does not refuse it as an embedded view.
-- **Version.** `tauri.conf.json` reads lasso's version from `package.json`;
-  every lasso release is an app release. `lasso-desktop --version` prints the
+- **Version.** `tauri.conf.json` reads throne's version from `package.json`;
+  every throne release is an app release. `throne-desktop --version` prints the
   one it was built as, which the Mac release checks.
 - **Updates.** The updater reads
   `releases/latest/download/latest.json` at launch and every six hours, and
@@ -1440,7 +1440,7 @@ folder). Everything else is the server's page.
   installs it as the app quits (`install_waiting`): macOS refuses Accessibility
   on a running app whose bundle was replaced, so window managers could not move
   its window. Its public key is in
-  `tauri.conf.json`; the private key is `LASSO_DESKTOP_UPDATER_KEY` (and
+  `tauri.conf.json`; the private key is `THRONE_DESKTOP_UPDATER_KEY` (and
   `_PASSWORD`) in minime's fnox and the repository's
   `TAURI_SIGNING_PRIVATE_KEY` secret. Without it a build still runs, with
   `tauri.no-updater.conf.json`, and makes no update archive.
@@ -1464,12 +1464,12 @@ Rust and WebKitGTK in it). Releases:
   `mac` target, `infra/release.ts`: the `Lasso.MacApp` and
   `Lasso.GitHubRelease` resources) syncs
   `desktop/` and `package.json` to minime
-  (`~/builds/lasso-tauri`, or `LASSO_MAC_DIR`) and runs
+  (`~/builds/throne-tauri`, or `THRONE_MAC_DIR`) and runs
   `desktop/scripts/release-mac.ts` there with bun: a universal build, signed with the
   Developer ID (Recap's certificate, team JF4UNR89NW, imported from fnox into
   a keychain made for the run), notarized with the App Store Connect key and
   stapled; then the DMG, signed, notarized and stapled too. It attaches
-  `Lasso-<version>.dmg`, `Lasso.dmg` and the update archive, and adds the
+  `Throne-<version>.dmg`, `Throne.dmg` and the update archive, and adds the
   Mac to the release's `latest.json` once it names Windows and Linux. The release
   workflow creates each release without marking it Latest; the same run marks it once the DMG,
   the Windows and Linux installers and a `latest.json` naming every platform are attached, so
@@ -1483,49 +1483,49 @@ Rust and WebKitGTK in it). Releases:
 ## The iPhone app
 
 `mobile/` is a Capacitor app for iPhone that does what the desktop app does
-there: it shows a lasso server's own UI. Its only page is
+there: it shows a throne server's own UI. Its only page is
 `mobile/connect/index.html`, the desktop's connect page at phone size (16 px
-fields, so iOS never zooms): it asks which lasso to open, under the
+fields, so iOS never zooms): it asks which throne to open, under the
 desktop's rules (`https`, or `http` on loopback, `.local` or the tailnet),
 remembers the recent ones in `UserDefaults` and opens the last one at launch.
-The app record in App Store Connect is **Lasso Bots** (bundle
-`com.orangecountyai.Lasso.ios`, Apple ID `6832812337`; the name Lasso was
-taken), and its home-screen name is Lasso.
+The app record in App Store Connect is **Throne Bots** (bundle
+`com.orangecountyai.Lasso.ios`, Apple ID `6832812337`; the name Throne was
+taken), and its home-screen name is Throne.
 
 - **The shell** (`ios/App/App`). `Shell.swift` puts Capacitor's web view below
-  the status bar and down to the bottom edge, as iOS lays out lasso's Home
+  the status bar and down to the bottom edge, as iOS lays out throne's Home
   Screen web app (status bar style `default`), so the UI's safe-area padding
   and its keyboard handling work unchanged; the web view is not resized for the
   keyboard, as in Safari. The status bar's strip, and what shows behind the
   keyboard, take the page's `theme-color` (KVO on `WKWebView.themeColor`), with
   light or dark status bar text to match. A server that does not load at all
-  (no network, a wrong address, lasso down) returns to the connect page,
+  (no network, a wrong address, throne down) returns to the connect page,
   which says so.
-- **The plugin** (`LassoShellPlugin.swift`, `LassoShell` in JavaScript):
+- **The plugin** (`ThroneShellPlugin.swift`, `ThroneShell` in JavaScript):
   `servers`, `connect` and `forget`, as the desktop's commands, answered only
   for the bundled page. It also decides where a navigation goes: the server
   and anything a redirect reaches (Cloudflare Access, its identity provider)
-  stay in the app; a new window, a non-web scheme, or a link tapped on lasso's
+  stay in the app; a new window, a non-web scheme, or a link tapped on throne's
   page that leaves the server opens in Safari. The web view appends a Safari
   user agent (`appendUserAgent` in `capacitor.config.json`) so identity
   providers do not refuse it as an embedded view.
-- **From outside.** `lasso://<path>` opens that path on the current server
+- **From outside.** `throne://<path>` opens that path on the current server
   (`onServer`, as the desktop's `on_server`). The icon's **Switch Server**
   quick action returns to the connect page.
 - **Notifications** (`Notifications.swift`, the server's `apns.ts`). A web
   view has no Web Push, so the app takes the same notifications through
-  Apple's push service. Once a page of the current lasso has loaded, the app
-  asks for permission (iOS asks once) and gives that lasso its device token
+  Apple's push service. Once a page of the current throne has loaded, the app
+  asks for permission (iOS asks once) and gives that throne its device token
   from the page itself, `POST /api/push/apns` with the page's sign-in, on
   every launch. On the server the token is a device of the admin's like a
   browser: an `apns` subscription in chat's notifier, with its kinds in
   Settings › Notifications, behind the same `PushGate` (only what is in the
   Inbox, in `notice.ts`'s words, its tag as the collapse id). A tap opens the
-  notice's page on the lasso that sent it, an ask's at its card in Now's
+  notice's page on the throne that sent it, an ask's at its card in Now's
   carousel (`askLink`); when its thing leaves the Inbox a
   silent push removes it. The server sends nothing until the four
-  `LASSO_APNS_*` settings are set (Settings › Notifications › Advanced); the key
-  may be a reference, such as the `LASSO_APNS_KEY_P8` field of the 1Password
+  `THRONE_APNS_*` settings are set (Settings › Notifications › Advanced); the key
+  may be a reference, such as the `THRONE_APNS_KEY_P8` field of the 1Password
   item the signing secrets are in. A Debug build's token is APNs's sandbox
   environment (`APS_ENVIRONMENT`, read in `App.entitlements`), a TestFlight
   build's production.
@@ -1539,7 +1539,7 @@ taken), and its home-screen name is Lasso.
 ```sh
 mise run mobile:dev        # a Debug build in minime's simulator, opened there
 mise run mobile:test       # the UI tests (mobile/ios/UITests) on that simulator
-LASSO_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real lasso (mise run dev serves one)
+THRONE_TEST_SERVER=<tailnet address> mise run mobile:test   # also opens a real throne (mise run dev serves one)
 mise run mobile:release    # build, sign, upload to TestFlight, wait until Apple has processed it
 mise run mobile:release -- --plan        # what that would do
 mise run mobile:release -- --no-upload   # a signed archive only
@@ -1548,23 +1548,23 @@ mise run mobile:release -- builds        # recent builds, their state, and which
 
 Capacitor's packages and `cap sync` run on the Mac, which builds: the sync
 copies `package.json` and `mobile/` to minime
-(`~/builds/lasso-mobile`, or `LASSO_MOBILE_MAC_DIR`) without
+(`~/builds/throne-mobile`, or `THRONE_MOBILE_MAC_DIR`) without
 `node_modules` or build output. Xcode is the newest under
 `/Applications` (`DEVELOPER_DIR`;
 `xcode-select` there points at the Command Line Tools and is left alone), and
 bun is `~/.bun/bin/bun`. Simulator builds go to
-`~/Library/Caches/lasso-mobile`, because a simulator cannot open an app on
+`~/Library/Caches/throne-mobile`, because a simulator cannot open an app on
 a removable drive. The UI tests drive the installed app by bundle ID from a
 separate XcodeGen project (`ios/UITests/project.yml`; XcodeGen 2.46.0 is
 fetched into `mobile/build/tools` and checked against its SHA-256), with the
 hardware keyboard disconnected so the software keyboard appears: the connect
-page's field and Open stay above it, and with `LASSO_TEST_SERVER` a real
-lasso opens below the status bar and an agent's composer stays above the
-keyboard. They focus fields and type nothing into lasso.
+page's field and Open stay above it, and with `THRONE_TEST_SERVER` a real
+throne opens below the status bar and an agent's composer stays above the
+keyboard. They focus fields and type nothing into throne.
 
 **Signing** is manual, with what is on minime: the identity `Apple
 Distribution: Stephan Fitzpatrick (JF4UNR89NW)` in
-`~/Library/Keychains/lasso-ios-signing.keychain-db` (in the user keychain
+`~/Library/Keychains/throne-ios-signing.keychain-db` (in the user keychain
 search list), and the App Store profile `Lasso iOS App Store` (UUID
 `c1d1d347-466d-4675-8a58-5e8ed427177e`) installed in both
 `~/Library/MobileDevice/Provisioning Profiles` and
@@ -1584,34 +1584,34 @@ key's role can upload and read, not create certificates or profiles.
 **Renewal.** The certificate (to 2027-11-09) and profile (to 2027-11-10) last
 a year; `release-ios.ts` warns under 30 days. Renew on
 https://developer.apple.com/account/resources: a CSR from the existing private
-key in `~/.lasso-ios-signing/` on minime (`openssl req -new -key <key> -subj
+key in `~/.throne-ios-signing/` on minime (`openssl req -new -key <key> -subj
 "/CN=Stephan Fitzpatrick"`), a new Apple Distribution certificate from it
-imported into the signing keychain, then a new App Store profile named `Lasso
+imported into the signing keychain, then a new App Store profile named `Throne
 iOS App Store` for `com.orangecountyai.Lasso.ios` with it, installed under its
 UUID in both folders. The profile also grants Siri, push and an App Group; the
 app claims none of them, which signing allows.
 
 **Testers.** Builds reach the people in the app's internal TestFlight group
-in App Store Connect (Apps › Lasso Bots › TestFlight). They install the
-TestFlight app on the iPhone and Lasso from it.
+in App Store Connect (Apps › Throne Bots › TestFlight). They install the
+TestFlight app on the iPhone and Throne from it.
 
 ## Deploying
 
-lasso's deployment is the `host` target of the one Alchemy program,
-`infra/alchemy.run.ts` (stage `ALCHEMY_STAGE`, `prod`): the machine lasso runs
+throne's deployment is the `host` target of the one Alchemy program,
+`infra/alchemy.run.ts` (stage `ALCHEMY_STAGE`, `prod`): the machine throne runs
 on and what is in front of it. Each install's settings live in
 `deploy.env` (git-ignored), beside `mise.toml`, else the host's
-`~/.config/lasso/deploy.env`, which every checkout deploys with: copy
+`~/.config/throne/deploy.env`, which every checkout deploys with: copy
 `deploy.env.example` and fill it in. A secret there is an `op://` reference,
 which the tools resolve with `op run`, so no secret sits in the file.
 
-`infra/deploy.ts` (`mise run deploy:script`; `-- --plan`, `-- --hotfix`) builds lasso in the sandbox (the
+`infra/deploy.ts` (`mise run deploy:script`; `-- --plan`, `-- --hotfix`) builds throne in the sandbox (the
 typechecks and tests first, unless `mise run verify` passed on this tree: its
 stamp in the checkout's git directory names that tree), then deploys it with
 `infra/host.ts`, holding the host's deploy lock throughout (a flock on
 `~/.local/state/lasso-deploy.lock`: a second deploy waits for the first, a
 hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
-INSTALLED`; `LASSO_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `mise run plan` shows
+INSTALLED`; `THRONE_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `mise run plan` shows
 what a deploy would change; `mise run deploy` applies the stack with whatever
 `dist/` holds.
 
@@ -1627,51 +1627,51 @@ deploys once it is committed. Its packages are installed there from
 stack's state is there too, its secrets (the env file's content) encrypted with
 `ALCHEMY_STATE_PASSPHRASE`. Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
 changes waits for approval, and with no terminal Alchemy changes nothing and
-the task fails (status 3); `--yes`, `CI=true` or `LASSO_DEPLOY_YES=1` approves
+the task fails (status 3); `--yes`, `CI=true` or `THRONE_DEPLOY_YES=1` approves
 it up front. The stack holds:
 
 - **The machine** ([`@execution-associates/alchemy-host`](https://github.com/execution-associates/alchemy-host),
-  from npm), over ssh: `LASSO_HOST` (this machine's loopback by default,
-  with the key `~/.ssh/alchemy_localhost`). `lasso` and the mod in
-  `~/.local/share/lasso` (`LASSO_INSTALL_DIR`), with `lasso`, `lasso-ask` and
-  `lasso-ask-wait` linked to it onto the PATH; `/etc/lasso.env`, its lines
-  from deploy.env (`LASSO_ENV_KEYS` names them in order, each
-  `LASSO_ENV_<NAME>`; those in `LASSO_ENV_SECRETS` stay `Redacted`, so only
-  the file's sha256 is in state); and `lasso.service`, `lasso-tap.service`
-  and `lasso-llm.service`, rendered from `deploy/host/*.service.in`. A unit
-  restarts only when what it runs changed: lasso for its binary, mod or
+  from npm), over ssh: `THRONE_HOST` (this machine's loopback by default,
+  with the key `~/.ssh/alchemy_localhost`). `throne` and the mod in
+  `~/.local/share/throne` (`THRONE_INSTALL_DIR`), with `throne`, `throne-ask` and
+  `throne-ask-wait` linked to it onto the PATH; `/etc/throne.env`, its lines
+  from deploy.env (`THRONE_ENV_KEYS` names them in order, each
+  `THRONE_ENV_<NAME>`; those in `THRONE_ENV_SECRETS` stay `Redacted`, so only
+  the file's sha256 is in state); and `throne.service`, `throne-tap.service`
+  and `throne-llm.service`, rendered from `deploy/host/*.service.in`. A unit
+  restarts only when what it runs changed: throne for its binary, mod or
   environment, the tap for its own code, the gateway for its bundle or
   environment. A plan reads the machine as it is, so a file changed by hand
   shows as a change, and a deploy puts it back.
-- **The database**: lasso's Postgres. With `LASSO_DB_NAME`, an isb database
+- **The database**: throne's Postgres. With `THRONE_DB_NAME`, an isb database
   on the host published on loopback (`Lasso.IsbDatabase`, the rest defaulting
-  to org `default`, project `lasso`, database and user `lasso`,
-  `127.0.0.1:5432`, each overridable as `LASSO_DB_…`): adopted when it exists,
+  to org `default`, project `throne`, database and user `throne`,
+  `127.0.0.1:5432`, each overridable as `THRONE_DB_…`): adopted when it exists,
   refused without a change when its settings differ, created otherwise; its
   password goes from isb into the user's `~/.pgpass` on the host, never
-  through the deploy. Without it, `LASSO_ENV_LASSO_DATABASE_URL` names a
+  through the deploy. Without it, `THRONE_ENV_THRONE_DATABASE_URL` names a
   Postgres anywhere, and no isb is needed. Its backups are the host's:
   titan's nightly database dump covers isb databases.
-- **Cloudflare**: the `LASSO_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
+- **Cloudflare**: the `THRONE_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
-  (`LASSO_ACCESS_APP_ID`) and made otherwise, admitting `LASSO_ADMIN_EMAILS`. Only
-  the app's identity is declared, plus its policy when `LASSO_ADMIN_EMAILS` is set;
+  (`THRONE_ACCESS_APP_ID`) and made otherwise, admitting `THRONE_ADMIN_EMAILS`. Only
+  the app's identity is declared, plus its policy when `THRONE_ADMIN_EMAILS` is set;
   its other settings keep their live values. Both are protected: a plan that would
-  delete or replace them fails. The tunnel's ingress (the domain to lasso's Access
+  delete or replace them fails. The tunnel's ingress (the domain to throne's Access
   listener) is the tunnel's own config and is not part of the stack.
 - **`LassoRuntimeToken`**: an account token limited to Access apps and policies,
-  for lasso itself, written into `/etc/lasso.env` as `LASSO_CLOUDFLARE_API_TOKEN`
-  and `LASSO_CLOUDFLARE_ACCOUNT_ID`; lasso brings a new one into its database when
+  for throne itself, written into `/etc/throne.env` as `THRONE_CLOUDFLARE_API_TOKEN`
+  and `THRONE_CLOUDFLARE_ACCOUNT_ID`; throne brings a new one into its database when
   it starts (Settings). Creating it needs a deploy token with "API Tokens
-  Write"; `LASSO_INFRA_TOKEN=0` deploys without it.
+  Write"; `THRONE_INFRA_TOKEN=0` deploys without it.
 
-`LASSO_INFRA_READONLY=1` makes every Cloudflare API call other than a read fail
+`THRONE_INFRA_READONLY=1` makes every Cloudflare API call other than a read fail
 before it is sent, for proving that a deploy writes nothing there.
 
 ### Rolling back bots' jobs
 
 A release that keeps bots' jobs in `chat_jobs` can be deployed over this one
-(`LASSO_DEPLOY_ALLOW_DOWNGRADE=1`) with nothing to undo in the database: it
+(`THRONE_DEPLOY_ALLOW_DOWNGRADE=1`) with nothing to undo in the database: it
 fires from `chat_jobs` and writes its mirrors over the jobs those rows name.
 Under it, edits made to bots' jobs here are absent, jobs made here do not fire,
 and a one-off that fired here in the last hour may fire again. Deploying this
@@ -1692,36 +1692,36 @@ with `Setting` (`settings/Setting.ts`). A switch or a choice is saved at once,
 what is typed with its row's Save. What is set once and left goes under its
 section's Advanced.
 
-Lasso's own settings live in lasso's database (`server-settings.ts`, its actions
+Throne's own settings live in throne's database (`server-settings.ts`, its actions
 in `api-server-settings.ts`) and are drawn in the rows they belong to
 (`settings/ServerPanel.ts`). What tells one
 process where to listen and which state to open stays in that process's
-environment (`/etc/lasso.env` for the service), since a dev server sharing the
+environment (`/etc/throne.env` for the service), since a dev server sharing the
 database must not take production's ports. The Access listener's port is the
-exception: it is a setting, so reaching lasso from anywhere is set up in
+exception: it is a setting, so reaching throne from anywhere is set up in
 Settings alone, and a dev server never opens it from the shared database
 (`access-listener.ts`).
 
 ### In the database
 
-On start, the lasso that holds the runner lease brings each setting in from its
+On start, the throne that holds the runner lease brings each setting in from its
 environment when the value there is new: one it has not brought in before (it
 keeps a digest of what it took, never the value). A change made in Settings then
 stays until that environment line itself changes, so a release that writes the
-Cloudflare token into `/etc/lasso.env` still lands it. The start's log names the
-environment lines lasso no longer reads: delete them when you like (a lasso
+Cloudflare token into `/etc/throne.env` still lands it. The start's log names the
+environment lines throne no longer reads: delete them when you like (a throne
 rolled back to an earlier release still starts from them). A dev server
-(`LASSO_RUNNER=0`) only reads.
+(`THRONE_RUNNER=0`) only reads.
 
 The database's values are put back into the process's environment, so the code
-reads `process.env.LASSO_…` as before. A live setting applies at once; the others
-when lasso restarts. A secret is kept in the `secrets` table and never served:
+reads `process.env.THRONE_…` as before. A live setting applies at once; the others
+when throne restarts. A secret is kept in the `secrets` table and never served:
 Settings shows only that one is set. The Access settings decide who reaches
-lasso, so they change only on the local listener (`set_access_settings`, `PUT
+throne, so they change only on the local listener (`set_access_settings`, `PUT
 /api/server-settings/access`): refused through Access and the bots listener, and
 never a tool behind Access. So does `connect_access` (`POST
 /api/server-settings/access/connect`, Settings' "Set up with Cloudflare"): with
-lasso's Cloudflare token it adopts the self-hosted application at the public
+throne's Cloudflare token it adopts the self-hosted application at the public
 host name, or makes one (remembered in `kv` as `access_front_app`) whose one
 policy admits the admins and follows them when they change, then sets the team,
 adds the audience and sets the listener's port to 8096 when none is set
@@ -1730,26 +1730,26 @@ are never changed.
 
 | setting                                 | section       | applies |                                                                                                                                      |
 | --------------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `LASSO_ACCESS_EMAILS`                   | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                        |
-| `LASSO_ACCESS_TEAM`, `LASSO_ACCESS_AUD` | Access        | at once | the Access team and application audiences that are accepted                                                                          |
-| `LASSO_ACCESS_PORT`                     | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port |
-| `LASSO_ACCESS_SERVICE_TOKENS`           | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                       |
-| `LASSO_HOSTNAMES`                       | Access        | at once | extra host names the local listener answers to, comma-separated                                                                      |
-| `LASSO_PUBLIC_HOSTNAME`                 | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `LASSO_HOSTNAMES`)                                  |
-| `LASSO_CLOUDFLARE_API_TOKEN`            | Access        | at once | lasso's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                            |
-| `LASSO_CLOUDFLARE_ACCOUNT_ID`           | Access        | at once | the Cloudflare account those apps are in                                                                                             |
-| `LASSO_VAPID_SUBJECT`                   | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                 |
-| `LASSO_ASK_PUSH`                        | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                    |
-| `LASSO_PAGE_PUSH`                       | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                    |
-| `LASSO_PAGE_QUIET_SECONDS`              | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                          |
-| `LASSO_APNS_KEY_P8`                     | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                |
-| `LASSO_APNS_KEY_ID`                     | Notifications | at once | that key's 10-character id                                                                                                           |
-| `LASSO_APNS_TEAM_ID`                    | Notifications | at once | the Apple developer team the key belongs to                                                                                          |
-| `LASSO_APNS_TOPIC`                      | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                      |
-| `LASSO_LAUNCH_SHELL`                    | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                     |
-| `LASSO_MOD_DIR`                         | Machines      | at once | where the lasso mod for Claude Code is installed from (default: the release's own)                                                   |
-| `LASSO_NAMING_CLAUDE_MODEL`             | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                             |
-| `LASSO_ADMIN_PERSON`                    | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                    |
+| `THRONE_ACCESS_EMAILS`                   | Access        | at once | the admins: only they are admitted, and no service token; `/mcp` there is served to them only                                        |
+| `THRONE_ACCESS_TEAM`, `THRONE_ACCESS_AUD` | Access        | at once | the Access team and application audiences that are accepted                                                                          |
+| `THRONE_ACCESS_PORT`                     | Access        | at once | the Access listener's loopback port, for a tunnel; it opens once the team and an audience are set, and moves or closes with the port |
+| `THRONE_ACCESS_SERVICE_TOKENS`           | Access        | at once | Access service tokens' client ids that are admitted (a secret)                                                                       |
+| `THRONE_HOSTNAMES`                       | Access        | at once | extra host names the local listener answers to, comma-separated                                                                      |
+| `THRONE_PUBLIC_HOSTNAME`                 | Access        | at once | the hostname bots are served under, `<hostname>/b/<bot>/` (default: the first of `THRONE_HOSTNAMES`)                                  |
+| `THRONE_CLOUDFLARE_API_TOKEN`            | Access        | at once | throne's token for its bots' Access apps and policies (a secret); without it Access reads as not connected                            |
+| `THRONE_CLOUDFLARE_ACCOUNT_ID`           | Access        | at once | the Cloudflare account those apps are in                                                                                             |
+| `THRONE_VAPID_SUBJECT`                   | Notifications | restart | the contact Web Push services are given, a `mailto:` or `https:` URL                                                                 |
+| `THRONE_ASK_PUSH`                        | Notifications | restart | `0`: an answer to an agent's ask is never typed into its terminal; agents pull it                                                    |
+| `THRONE_PAGE_PUSH`                       | Notifications | restart | `0` holds page events for agents to read with `page_events` instead of typing them into terminals                                    |
+| `THRONE_PAGE_QUIET_SECONDS`              | Notifications | restart | seconds to wait after the person types before delivering page events (0 to 86400 whole seconds, default 20)                          |
+| `THRONE_APNS_KEY_P8`                     | Notifications | at once | the key that sends to the iPhone app through APNs, a secret or a reference (`op://…`)                                                |
+| `THRONE_APNS_KEY_ID`                     | Notifications | at once | that key's 10-character id                                                                                                           |
+| `THRONE_APNS_TEAM_ID`                    | Notifications | at once | the Apple developer team the key belongs to                                                                                          |
+| `THRONE_APNS_TOPIC`                      | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                      |
+| `THRONE_LAUNCH_SHELL`                    | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                     |
+| `THRONE_MOD_DIR`                         | Machines      | at once | where the throne mod for Claude Code is installed from (default: the release's own)                                                   |
+| `THRONE_NAMING_CLAUDE_MODEL`             | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                             |
+| `THRONE_ADMIN_PERSON`                    | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                    |
 
 ### Sending a secret to a host
 
@@ -1761,31 +1761,31 @@ name (no wildcard, address, port or `api.anthropic.com`), a header
 with `{secret}` where the key goes (`Bearer {secret}`). No two secrets are sent
 to the same host as the same header.
 
-The lasso that runs the loops reads every value and hands the tap the send
+The throne that runs the loops reads every value and hands the tap the send
 rules, the masks (Secrets, above) and the sessions that unmasked which, over
 `tap.sock` (`PUT /rules`), where they live in memory only
 (`NetworkSecretsSync`). It checks the tap every 5 s and hands them over
 whenever the tap's generation is not its own: when the tap restarted, and when
-what it holds changed: a secret changed (in this lasso or a dev server on the
+what it holds changed: a secret changed (in this throne or a dev server on the
 same database), a session unmasked one, or a value read again every hour, so a
 reference follows its secret, came out different. A secret that cannot be read
 still has its host decrypted, and the tap answers its requests with a 502
 saying why rather than sending them without it.
 
 For a host a secret is sent to, a CONNECT to port 443 is decrypted with a
-certificate from that host's own authority (`LASSO_STATE_DIR/tap/hosts/<host>`,
+certificate from that host's own authority (`THRONE_STATE_DIR/tap/hosts/<host>`,
 name-constrained to permit the host and exclude every name under it). Each
 request goes on to `https://<host>` and nowhere else, whatever its `Host`
 header says: the client's own value of the rule's header is dropped, then the
 rule's is set (`tap-inject.ts`). Redirects come back to the client as they
 are. When the last rule for a host goes, so do its authority and key, and its
 CONNECTs are tunnels again. A set of rules the tap cannot take (an authority
-it cannot make) leaves it as it was. Agents and bots trust `LASSO_STATE_DIR/tap/trust.pem`
+it cannot make) leaves it as it was. Agents and bots trust `THRONE_STATE_DIR/tap/trust.pem`
 (`NODE_EXTRA_CA_CERTS`): `api.anthropic.com`'s authority and each listed
 host's, rewritten as hosts come and go at the same path. While a host is
 listed they also get `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
 `CURL_CA_BUNDLE` pointing at `system-trust.pem`, the system's authorities
-(`/etc/ssl/certs/ca-certificates.crt` or the like) followed by lasso's, made
+(`/etc/ssl/certs/ca-certificates.crt` or the like) followed by throne's, made
 again at each tap start and each change, since those variables replace the
 system's file rather than add to it. Once made it is never removed, so the
 sessions that name it keep the system's authorities after the last host goes.
@@ -1804,53 +1804,53 @@ What it covers and what it does not:
   without the key. Only HTTP/1.1 requests are passed on: no WebSocket upgrade.
 - An agent or bot can use a key on its host, and the host's answer may echo
   it (an echo service will); the mask then keeps it from the model. Agents run
-  as the person's own user, so one that sets out to can still read lasso's
+  as the person's own user, so one that sets out to can still read throne's
   database or the `op` CLI itself: this keeps keys out of models and
   transcripts, it is not a sandbox. Anything that reaches `127.0.0.1:8380` can
   send requests to a listed host with its key.
 - An agent or bot on another machine, on a profile with `ANTHROPIC_BASE_URL`,
-  or started with `LASSO_TAP=0`, goes out directly and gets no key.
+  or started with `THRONE_TAP=0`, goes out directly and gets no key.
 
 ### In the environment
 
 | variable              |                                                                                                                                                                                                                |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LASSO_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                  |
-| `LASSO_LISTEN_ACCESS` | the Access listener's address, which wins over `LASSO_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
-| `LASSO_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
-| `LASSO_STATE_DIR`     | lasso's own state (default `~/.lasso/state`)                                                                                                                                                                   |
-| `LASSO_DATABASE_URL`  | the Postgres server lasso keeps its database on, such as `postgresql://lasso@127.0.0.1:5432/lasso`, its password in `~/.pgpass` (required)                                                                     |
-| `LASSO_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.lasso/sdk`)                                                                                                             |
-| `LASSO_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.lasso/checkouts`)                                                                                                                                                      |
-| `LASSO_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
-| `LASSO_MODELS_FILE`   | the mod's subagent types (default `~/.config/lasso/models.json`)                                                                                                                                               |
-| `LASSO_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/lasso/themes`, i.e. `~/.config/lasso/themes`)                                                                                                               |
-| `LASSO_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
-| `LASSO_TAP_PORT`      | `lasso tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
-| `LASSO_RUNNER`        | `0` for a lasso beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
-| `LASSO_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                 |
+| `THRONE_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                  |
+| `THRONE_LISTEN_ACCESS` | the Access listener's address, which wins over `THRONE_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
+| `THRONE_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                              |
+| `THRONE_STATE_DIR`     | throne's own state (default `~/.throne/state`)                                                                                                                                                                   |
+| `THRONE_DATABASE_URL`  | the Postgres server throne keeps its database on, such as `postgresql://throne@127.0.0.1:5432/throne`, its password in `~/.pgpass` (required)                                                                     |
+| `THRONE_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.throne/sdk`)                                                                                                             |
+| `THRONE_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.throne/checkouts`)                                                                                                                                                      |
+| `THRONE_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                      |
+| `THRONE_MODELS_FILE`   | the mod's subagent types (default `~/.config/throne/models.json`)                                                                                                                                               |
+| `THRONE_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                               |
+| `THRONE_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                              |
+| `THRONE_TAP_PORT`      | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `THRONE_RUNNER`        | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
+| `THRONE_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                 |
 
 ### Bot alerts
 
-`alerts.ts` (actions in `api-alerts.ts`, Settings › Notifications and each bot's Alerts tab) is lasso's
+`alerts.ts` (actions in `api-alerts.ts`, Settings › Notifications and each bot's Alerts tab) is throne's
 liveness alerting, judged on the supervisor's five-second tick by the runner lease's
-holder only, with its verdict in `bot_alert_state` for every lasso on the
+holder only, with its verdict in `bot_alert_state` for every throne on the
 database. A bot that should be running (not stopped, not held, kept running
 or running now) is `gone` (no live terminal), `shell` (a terminal where
-Claude Code reports nothing and the channel is silent) or `deaf` (lasso
+Claude Code reports nothing and the channel is silent) or `deaf` (throne
 has not reached its terminal for 75 s, a chat event has waited longer than
 `handle_within`, one of its `health_checks` fails, or one of its other
-channels cannot reach lasso); `starting` covers 90 s
+channels cannot reach throne); `starting` covers 90 s
 after a launch, and `unknown` (herdr-core not connected) pages only after
 three `down_after` windows. Transitions only: `down` after `down_after`
 (120 s), `recovered` after `up_after` (60 s), optional reminders.
 
-The other channels of a bot whose channels push through lasso are judged by
+The other channels of a bot whose channels push through throne are judged by
 `channel-watch.ts`, which looks at the bot's machine at most once a minute
-(the probe in `botchannels.ts`, which also reads each process's `LASSO_URL`
+(the probe in `botchannels.ts`, which also reads each process's `THRONE_URL`
 from `/proc/<pid>/environ`) and at `chat_channel_seen`. Each channel its
-launch names, other than lasso-chat, fails when its process is not running
-under the session, runs with no `LASSO_URL` or another address than lasso's,
+launch names, other than throne-chat, fails when its process is not running
+under the session, runs with no `THRONE_URL` or another address than throne's,
 has checked in before and not for 3 minutes (or not since the bot started),
 or says it holds events undelivered whose oldest has waited 15 minutes, or
 whose count grew for 15 minutes. Each failure is a reason the bot is deaf,
@@ -1870,24 +1870,24 @@ bot that is up and deaf still alerts. Dismissing an outage
 (`dismiss_bot_alert`, the down card's Dismiss; `dismissed` on
 `bot_alert_state` holds its `down_since`) takes only that outage out of the
 Inbox and off the admin's devices: channels, heartbeats and the supervisor
-carry on, and the next outage shows again. Where alerts go: lasso's own push to the
+carry on, and the next outage shows again. Where alerts go: throne's own push to the
 admin's devices (kinds `bot_down` and `bot_recovered`, the `push` setting),
 and channels: `webhook` (signed JSON, `X-Lasso-Signature`), `slack` (a Slack
 or Mattermost incoming webhook), `discord`, and `heartbeat`, bound to one bot
 and pinged every `every` seconds while it is up with its `ping_secret` as a
-bearer, so its monitor (Monicron) also goes down when lasso does; it posts
+bearer, so its monitor (Monicron) also goes down when throne does; it posts
 the reason to `<url>/report` on an outage and pauses the monitor
 (`<url>/pause`, `/resume`) while the bot is stopped or held. A channel's
-secret fields are sealed with AES-256-GCM under `LASSO_STATE_DIR/alert-secrets.key`
+secret fields are sealed with AES-256-GCM under `THRONE_STATE_DIR/alert-secrets.key`
 and never returned (`secrets_set` names them); errors are scrubbed of URLs and
 secret values before they are stored or logged. Each bot inherits the default
 channels, chooses its own, or routes nowhere (`set_bot_alerts`). The current
-lasso's email and Telegram channels are not here.
+throne's email and Telegram channels are not here.
 
 ### An agent's pane
 
 An agent's or a bot's page is one pane: the agent (its chat or its terminal:
-the one last switched to, kept in lasso's UI state, else what Settings ›
+the one last switched to, kept in throne's UI state, else what Settings ›
 Agents › New agents says, the Chat unless set; a phone always shows the
 chat) and, once anything is open beside it, one side area of tabs with a divider
 between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
@@ -1954,7 +1954,7 @@ from `secrets`, falling back to the Access token on its account. A separate shar
 leaves Access unchanged. Check permissions, choose a zone, then set up its Worker locally.
 Email Sending needs an enabled sending subdomain with verified DNS.
 
-For short links, grant Zone › Single Redirect › Edit on the public lasso hostname’s zone
+For short links, grant Zone › Single Redirect › Edit on the public throne hostname’s zone
 and run Set up Worker or Update Worker in the same account. `share-redirect.ts` manages
 one rule in `http_request_dynamic_redirect`. The first configured shared host with a
 confirmed rule owns `/share/<uuid>` for that origin. The rule sends a 302 to the share
@@ -1970,7 +1970,7 @@ If cleanup fails, Settings identifies the rule for manual review.
 (local only), save, resend, signout and removal. `share`, `list_shares` and `unshare` are
 available for Pages and Docs. `share_requests` binds an Inbox ask to its resource and
 configuration generation. Every Doc `share` issued through an agent tool needs approval.
-An agent asks before every first upload, including a private one. Lasso’s tools enforce approval.
+An agent asks before every first upload, including a private one. Throne’s tools enforce approval.
 Any program on the machine, including an agent, can reach the trusted local listener directly.
 Approval binds the source path and machine, owner and sharing settings. Edits to files are
 included at publication time. The folder walk skips hidden entries, node_modules, symbolic links
@@ -1989,20 +1989,20 @@ resume on startup. A missing agent leaves its Page published with events held. S
 marks the missing agent and offers Unshare. Unsharing or deleting the agent retries deletion
 until the Worker confirms the share is gone. Forget it here stops local retries.
 
-`share-edge.ts` signs requests and dials the Worker over WSS. No guest route reaches lasso.
+`share-edge.ts` signs requests and dials the Worker over WSS. No guest route reaches throne.
 The event cursor and validated event commit together before acknowledgement. Anonymous events
 stay held unless the person opts into session delivery. Treat every guest field as data.
 `page_deletes` retains tombstones alongside `page_state`. Shared changes compare per-key
-revisions, with lasso winning ties. Reconnect sends locally authored entries and receives
+revisions, with throne winning ties. Reconnect sends locally authored entries and receives
 the Worker snapshot. `mine` stays on each side. See `packages/share/README.md` for the wire
 contract and `packages/server/test/shares.test.ts` for the loopback API and workerd fixtures.
 
 ### Themes
 
-Lasso ships two themes, Execution Associates and Orange County AI. Every
-other theme is a file: one `<id>.json` per theme in `~/.config/lasso/themes`,
+Throne ships two themes, Execution Associates and Orange County AI. Every
+other theme is a file: one `<id>.json` per theme in `~/.config/throne/themes`,
 each matching the theme JSON Schema (`GET /api/theme/schema.json`, the
-`get_theme_schema` tool, or Settings › Appearance › Themes › Copy theme schema). Lasso
+`get_theme_schema` tool, or Settings › Appearance › Themes › Copy theme schema). Throne
 reads the folder on every listing, so a file a person or an agent writes there
 shows up without a restart; a file that is not a theme is listed in Settings ›
 Appearance › Themes with what is wrong with it. A theme may set its terminals' text
@@ -2010,36 +2010,36 @@ Appearance › Themes with what is wrong with it. A theme may set its terminals'
 Importing, duplicating, editing and deleting in Settings write and delete those
 files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
-kept in lasso's database.
+kept in throne's database.
 
-Claude Code paints with the terminal's colours on lasso's scheme
+Claude Code paints with the terminal's colours on throne's scheme
 (`claude-theme.ts`), chosen under Settings › Appearance › Claude Code theme. Follow,
-the default, keeps `~/.claude/themes/lasso.json` on `light-ansi` or `dark-ansi`
+the default, keeps `~/.claude/themes/throne.json` on `light-ansi` or `dark-ansi`
 as the scheme on screen changes (each screen reports it, `report_scheme`; a
-fixed mode wins) and sets the global Claude Code theme to `custom:lasso`, so
+fixed mode wins) and sets the global Claude Code theme to `custom:throne`, so
 every running session repaints, however it was started. Agents on other
 machines get the file written there and `--settings` pointing at it. Set at
 launch puts the person's own global theme back and gives each session its theme
 as it starts: agents through `--settings`, and `claude` typed in a terminal
-lasso started through a bash function in that shell's environment.
+throne started through a bash function in that shell's environment.
 
 omp picks its colours from the terminal background, not the last screen to
-report. Lasso writes `lasso-dark.json` and `lasso-light.json` under
+report. Throne writes `throne-dark.json` and `throne-light.json` under
 `~/.omp/agent/themes/` and sets `theme.dark` and `theme.light` in both
 `~/.omp/agent/config.yml` and each new agent's overlay. Agents on other
 machines get both files there too. herdr-core answers omp's OSC 11 query with
-a dark default whatever lasso shows, so each agent's overlay pins both slots
-to the palette of the screen it started on, and the shell lasso leaves after
-an omp agent exits gets `LASSO_OMP_CONFIG` (the same pinned palette) and
-`~/.lasso/omp/bin` first on PATH: lasso's `omp` shim adds that overlay to
+a dark default whatever throne shows, so each agent's overlay pins both slots
+to the palette of the screen it started on, and the shell throne leaves after
+an omp agent exits gets `THRONE_OMP_CONFIG` (the same pinned palette) and
+`~/.throne/omp/bin` first on PATH: throne's `omp` shim adds that overlay to
 every omp started there, including one restarted after closing the agent.
 The agents' shell and agent overlay paths are kept on their terminal labels;
 a fixed Appearance scheme switch (Light or Dark) rewrites every live agent's
-overlays and `lasso.scheme` label, and in System mode a screen reporting its
+overlays and `throne.scheme` label, and in System mode a screen reporting its
 own scheme (`report_scheme` with its browser id) rewrites just the agents that
 screen launched, so another screen's report leaves them alone.
 
-A secret reference, for lasso's own secrets, is `op://vault/item/field` or
+A secret reference, for throne's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with
-`set_bot_env` (or `PUT /api/bots/<name>/env/<key>`); lasso keeps each bot's
-age key under `LASSO_STATE_DIR/bot-keys`.
+`set_bot_env` (or `PUT /api/bots/<name>/env/<key>`); throne keeps each bot's
+age key under `THRONE_STATE_DIR/bot-keys`.

@@ -1,5 +1,6 @@
 import { parse } from "@babel/parser"
 import { traverseFast, type Node } from "@babel/types"
+import { jobsModules } from "./former-name.ts"
 
 export interface ShapeStep {
   kind: string
@@ -124,7 +125,7 @@ export function shapeOf(
     }
     const declaration =
       statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-    if (statement.type === "ImportDeclaration" && statement.source.value === "lasso/jobs") {
+    if (statement.type === "ImportDeclaration" && jobsModules.includes(statement.source.value)) {
       for (const spec of statement.specifiers) constructors.add(spec.local.name)
     } else if (declaration?.type === "VariableDeclaration") {
       for (const decl of declaration.declarations) {

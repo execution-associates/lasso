@@ -1,6 +1,6 @@
 // One image of a chat, as bytes: a paste in the person's turn or a tool's
-// screenshot, which a transcript page carries only as a ref (`lasso_image`,
-// transcript.ts). Served from lasso's own origin, so only a raster image told
+// screenshot, which a transcript page carries only as a ref (`throne_image`,
+// transcript.ts). Served from throne's own origin, so only a raster image told
 // by its bytes goes out (never an SVG or anything a browser would run, and
 // never on the type the record claims), under a size cap.
 import { sniffImage } from "./avatar.ts"

@@ -1,5 +1,5 @@
 // The MCP servers one Claude Code agent is started with, as a file for its
-// `claude --mcp-config`. It holds lasso's gateway entries, so it is private.
+// `claude --mcp-config`. It holds throne's gateway entries, so it is private.
 import { randomBytes } from "node:crypto"
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -29,7 +29,7 @@ export function writeAgentMcpConfig(state: string, mcpServers: Record<string, un
   const dir = join(state, "agent-mcp")
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   prune(dir)
-  // Where terminals started by lasso 10.37 and earlier keep theirs: their
+  // Where terminals started by throne 10.37 and earlier keep theirs: their
   // `claude` function still names those files, so they stay for the same week.
   prune(join(state, "agent-browsers"))
   const file = join(dir, `agent-${randomBytes(9).toString("hex")}.json`)

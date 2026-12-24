@@ -222,7 +222,7 @@ export const UpdateBotRequest = Schema.Struct({
 
 // ---- jobs -----------------------------------------------------------------
 
-/** A bot's job: one of lasso's Jobs that fires the bot. Its id is that Job's. */
+/** A bot's job: one of throne's Jobs that fires the bot. Its id is that Job's. */
 export const Job = Schema.Struct({
   id: Schema.String,
   bot: Schema.String,
@@ -239,14 +239,14 @@ export const Job = Schema.Struct({
   next_run: Schema.optionalKey(Schema.String),
   last_run: Schema.optionalKey(Schema.String),
   /**
-   * What became of the last firing, its run in lasso's Jobs. A prompt job:
+   * What became of the last firing, its run in throne's Jobs. A prompt job:
    * `queued`, `dropped_offline` or `failed`. A watch: `silent`, `output`,
    * `failed`, `timed_out` or `dropped_offline`. `running` while it runs.
    */
   last_status: Schema.optionalKey(Schema.String),
-  /** The last firing's run in lasso's Jobs. */
+  /** The last firing's run in throne's Jobs. */
   last_run_id: Schema.optionalKey(Schema.String),
-  /** A watch only: the shell line lasso runs in the bot's folder, where the bot runs. */
+  /** A watch only: the shell line throne runs in the bot's folder, where the bot runs. */
   command: Schema.optionalKey(Schema.String),
   timeout_seconds: Schema.optionalKey(Schema.Number),
   /** A watch only: its last run's exit code and how long it took. */
@@ -329,14 +329,14 @@ export const UpdateJobRequest = Schema.Struct({
 export type UpdateJobRequest = typeof UpdateJobRequest.Type
 
 /**
- * A webhook moved from lasso 8: its address there
+ * A webhook moved from throne 8: its address there
  * (`/hooks/bots/<bot>/<job>`) and the key its callers send, kept here as its
  * hash only. The job then answers that address and that key.
  */
 export const ImportWebhookRequest = Schema.Struct({
   path: Schema.String.check(
     Schema.isPattern(/^\/hooks\/bots\/[A-Za-z0-9._-]{1,64}\/[A-Za-z0-9._-]{1,64}$/u),
-  ).annotate({ description: "Its address on lasso 8: /hooks/bots/<bot>/<job>." }),
+  ).annotate({ description: "Its address on throne 8: /hooks/bots/<bot>/<job>." }),
   key: Schema.String.check(Schema.isMinLength(16), Schema.isMaxLength(256)).annotate({
     description: "The key its callers send (?key= or a bearer token).",
   }),
@@ -359,7 +359,7 @@ export const PreviewResponse = Schema.Struct({
 })
 export const JobsResponse = Schema.Struct({ jobs: Schema.Array(Job) })
 export const JobResponse = Schema.Struct({ job: Job })
-/** The run in lasso's Jobs the firing is. */
+/** The run in throne's Jobs the firing is. */
 export const RunJobResponse = Schema.Struct({
   job: Job,
   run_id: Schema.String,
@@ -441,7 +441,7 @@ export const StreamEvents = {
 // ---- Bot API (/bot/v1) and the channel's tools ----------------------------
 
 /**
- * One delivery to a bot. `content` is the body of the line lasso types into
+ * One delivery to a bot. `content` is the body of the line throne types into
  * its terminal and `meta` the facts in its mark; the server fills both from
  * its own records at claim time.
  */
@@ -452,7 +452,7 @@ export const BotEvent = Schema.Struct({
   /** The message's files: each is saved in the bot's folder before its line is typed. */
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /**
-   * Set on a relayed approval's verdict. Lasso presses the answer in the
+   * Set on a relayed approval's verdict. Throne presses the answer in the
    * bot's dialog and types the bot nothing.
    */
   permission: Schema.optionalKey(
@@ -461,7 +461,7 @@ export const BotEvent = Schema.Struct({
 })
 export type BotEvent = typeof BotEvent.Type
 
-/** A watch's command for lasso to run in the bot's folder, where the bot runs. Never shown to the session. */
+/** A watch's command for throne to run in the bot's folder, where the bot runs. Never shown to the session. */
 export const WatchRun = Schema.Struct({
   run_id: Schema.String,
   job_id: Schema.String,
@@ -510,7 +510,7 @@ export const ReplyToolInput = Schema.Struct({
     Schema.Array(text(300)).check(Schema.isMaxLength(Limits.attachments)),
   ).annotate({
     description:
-      'Files to send with the message: paths inside .lasso-chat/outbox/ in your folder (put the file there first), e.g. ["report.pdf"].',
+      'Files to send with the message: paths inside .throne-chat/outbox/ in your folder (put the file there first), e.g. ["report.pdf"].',
   }),
 })
 export type ReplyToolInput = typeof ReplyToolInput.Type
@@ -613,7 +613,7 @@ export type JobUpdateRequest = typeof JobUpdateRequest.Type
 export const JobDeleteRequest = Schema.Struct({ job: JobRef })
 
 /**
- * A tool-use dialog on a bot's screen, as lasso files it for the owner.
+ * A tool-use dialog on a bot's screen, as throne files it for the owner.
  * `request_id` is five letters a-z without `l`, made from the dialog.
  */
 export const PermissionRequest = Schema.Struct({
@@ -646,7 +646,7 @@ export const HistoryReadResponse = Schema.Struct({
   older_cursor: Schema.NullOr(Schema.String),
 })
 
-/** lasso-chat's tools: the Bot API route each one calls and its input. */
+/** throne-chat's tools: the Bot API route each one calls and its input. */
 export const BotTools = {
   reply: { path: "/bot/v1/reply", input: ReplyToolInput },
   ask: { path: "/bot/v1/ask", input: AskRequest },

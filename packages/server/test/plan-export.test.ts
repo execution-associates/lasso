@@ -38,9 +38,9 @@ async function filled() {
 const count = async (db: Awaited<ReturnType<typeof memoryStore>>, table: string) =>
   Number((await db.get<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`))?.n ?? -1)
 
-test("the export holds every row with its lasso id, counts match the tables, nothing is changed", async () => {
+test("the export holds every row with its throne id, counts match the tables, nothing is changed", async () => {
   const { db, first, second, doc } = await filled()
-  const dir = mkdtempSync(join(tmpdir(), "lasso-export-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-export-"))
   const before = {
     tasks: await count(db, "plan_tasks"),
     events: await count(db, "plan_task_events"),
@@ -67,18 +67,18 @@ test("the export holds every row with its lasso id, counts match the tables, not
   const tasks = readFileSync(join(dir, "tasks.jsonl"), "utf8")
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { lassoId: string; title: string; history: unknown[] })
-  expect(tasks.map((one) => one.lassoId).sort()).toEqual([first.id, second.id].sort())
-  const edited = tasks.find((one) => one.lassoId === second.id)!
+    .map((line) => JSON.parse(line) as { throneId: string; title: string; history: unknown[] })
+  expect(tasks.map((one) => one.throneId).sort()).toEqual([first.id, second.id].sort())
+  const edited = tasks.find((one) => one.throneId === second.id)!
   expect(edited.title).toBe("Send the brief to Acme")
   expect(edited.history).toContainEqual(expect.objectContaining({ field: "title", by: "bot:clem" }))
 
   const index = JSON.parse(readFileSync(join(dir, "docs.json"), "utf8")) as Array<{
-    lassoId: string
+    throneId: string
     file: string
     history: Array<{ file: string }>
   }>
-  const entry = index.find((one) => one.lassoId === doc.id)!
+  const entry = index.find((one) => one.throneId === doc.id)!
   expect(readFileSync(join(dir, entry.file), "utf8")).toContain("Second.")
   expect(entry.history.length).toBe(manifest.counts.docVersions)
 
@@ -96,7 +96,7 @@ test("the export holds every row with its lasso id, counts match the tables, not
 
 test("the export action writes a new folder, answers counts, and is the local listener's alone", async () => {
   const { db } = await filled()
-  const root = mkdtempSync(join(tmpdir(), "lasso-exports-"))
+  const root = mkdtempSync(join(tmpdir(), "throne-exports-"))
   const [exporter] = exportActions({ db, root, now: () => Date.parse("2026-12-19T12:00:00Z") })
   const answered = (await runAction(exporter!, {})) as { dir: string; counts: { tasks: number } }
   expect(answered.dir.startsWith(root)).toBe(true)

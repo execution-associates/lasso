@@ -1,7 +1,7 @@
-// The page tells lasso whose asks its Asks tab has on screen, so the agent's
-// own session keeps its ask band to one line meanwhile (the lasso mod reads it,
+// The page tells throne whose asks its Asks tab has on screen, so the agent's
+// own session keeps its ask band to one line meanwhile (the throne mod reads it,
 // server ask-views.ts). Said at once, every `beatMs` while it lasts, and once
-// more with none when it ends or the page goes; lasso forgets a page that
+// more with none when it ends or the page goes; throne forgets a page that
 // stops saying it.
 import { Effect, Stream } from "effect"
 
@@ -22,7 +22,7 @@ const say = (terminal: string | null, keepalive = false) => {
       body: JSON.stringify({ viewer, terminal }),
     }).catch(() => undefined)
   } catch {
-    // Lasso forgets it within its time anyway.
+    // Throne forgets it within its time anyway.
   }
 }
 
@@ -32,7 +32,7 @@ if (typeof window !== "undefined") {
   })
 }
 
-/** While it runs, lasso knows this page shows `terminal`'s asks; the stream emits nothing. */
+/** While it runs, throne knows this page shows `terminal`'s asks; the stream emits nothing. */
 export const keepAsksViewed = (terminal: string) =>
   Stream.tick(`${beatMs} millis`).pipe(
     Stream.tap(() =>

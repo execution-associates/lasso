@@ -1,6 +1,6 @@
 // A bot's folder, wherever it is: on this machine, read and written with the
 // file system, or on another machine herdr-core reaches (over ssh), read and
-// written through herdr-core's `machine.exec` there. Everything lasso keeps
+// written through herdr-core's `machine.exec` there. Everything throne keeps
 // in a bot's folder (its .mcp.json, its fnox store, the relay) goes
 // through this, so a bot on another machine is a bot like any other.
 import { spawn } from "node:child_process"
@@ -97,7 +97,7 @@ const decode = (base64: string | undefined): string =>
 
 /** Each path is given as an argument, never put into the shell line. */
 const writeLine =
-  'umask 077 && mkdir -p "$(dirname "$1")" && cat > "$1.lasso-tmp" && chmod "$2" "$1.lasso-tmp" && mv "$1.lasso-tmp" "$1"'
+  'umask 077 && mkdir -p "$(dirname "$1")" && cat > "$1.throne-tmp" && chmod "$2" "$1.throne-tmp" && mv "$1.throne-tmp" "$1"'
 
 /** A folder on another machine, reached through herdr-core. */
 export function remoteFolder(call: Call, machine: string, path: string): BotFolder {

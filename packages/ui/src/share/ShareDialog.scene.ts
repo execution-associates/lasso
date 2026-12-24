@@ -58,7 +58,7 @@ describe("Share Page", () => {
           host: host.host,
           id: props.id,
           url: "https://share.example.test/a/",
-          shortUrl: "https://lasso.example.test/share/a",
+          shortUrl: "https://throne.example.test/share/a",
           viewers: [],
           opened: [],
           held: 0,
@@ -229,7 +229,7 @@ describe("Share Doc", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ShareDialog, doc)
       s.resolve(loadShares, ShareMessage.Loaded({ data: ready }))
-      s.expect(Locator.text("Only you can open this Doc in lasso.")).toExist()
+      s.expect(Locator.text("Only you can open this Doc in throne.")).toExist()
       s.click(button("People"))
       s.type(HtmlLocator.role("textbox", { name: "Email" }), "Guest@example.test")
       s.change(HtmlLocator.role("combobox", { name: "Permission" }), "edit")

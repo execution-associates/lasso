@@ -1,11 +1,11 @@
-// A lasso theme as a file: what Settings › Appearance imports and copies, and
+// A throne theme as a file: what Settings › Appearance imports and copies, and
 // what an agent writes to make one. This one schema is the source of the
 // published JSON Schema (/api/theme/schema.json) and of the import's checks,
 // so the two cannot disagree. Every field says what it paints, so an agent can
 // author a theme from the JSON Schema alone.
 import { Schema } from "effect"
 
-/** Where the JSON Schema is served, relative to a lasso; also its `$id` path. */
+/** Where the JSON Schema is served, relative to a throne; also its `$id` path. */
 export const themeSchemaPath = "/api/theme/schema.json"
 
 // The `u` flag lets Effect export the pattern into the JSON Schema.
@@ -18,7 +18,7 @@ const colour = (description: string) =>
 
 const face = (description: string) =>
   Schema.String.annotate({
-    description: `${description} A CSS font-family list, such as '"Space Grotesk", system-ui, sans-serif'. Lasso loads Space Grotesk, Space Mono and JetBrains Mono; other families must be installed on the viewer's device.`,
+    description: `${description} A CSS font-family list, such as '"Space Grotesk", system-ui, sans-serif'. Throne loads Space Grotesk, Space Mono and JetBrains Mono; other families must be installed on the viewer's device.`,
   })
 
 export const ThemeUi = Schema.Struct({
@@ -80,7 +80,7 @@ export const ThemeFonts = Schema.Struct({
   label: Schema.optionalKey(face("Small all-caps labels.")),
   display: Schema.optionalKey(face("Titles.")),
 }).annotate({
-  description: "The faces it paints with. Each is optional; lasso's own fill the rest.",
+  description: "The faces it paints with. Each is optional; throne's own fill the rest.",
 })
 
 const finite = (description: string) =>
@@ -122,7 +122,7 @@ export const ThemeTerminal = Schema.Struct({
 })
 
 /**
- * Claude Code's terminal theme keys a lasso theme colours, in the order the
+ * Claude Code's terminal theme keys a throne theme colours, in the order the
  * editor lists them. The fills (backgrounds, diff bands) stay with the ANSI
  * base: a terminal lifts text's contrast but never a fill's.
  */
@@ -203,13 +203,13 @@ export const ThemeShape = Schema.Struct({
   ),
 }).annotate({
   description:
-    "The interface's shape: corners, lines, shadows, the focus ring and density. Each is optional; lasso's own fill the rest.",
+    "The interface's shape: corners, lines, shadows, the focus ring and density. Each is optional; throne's own fill the rest.",
 })
 export type ThemeShape = typeof ThemeShape.Type
 
 export const ThemeFile = Schema.Struct({
   $schema: Schema.optionalKey(
-    Schema.String.annotate({ description: `This schema's URL, ${themeSchemaPath} on a lasso.` }),
+    Schema.String.annotate({ description: `This schema's URL, ${themeSchemaPath} on a throne.` }),
   ),
   id: Schema.String.check(
     Schema.isPattern(/^[a-z0-9][a-z0-9-]{1,40}$/u, {
@@ -224,7 +224,7 @@ export const ThemeFile = Schema.Struct({
   }),
   scheme: Schema.Literals(["light", "dark"]).annotate({
     description:
-      "Whether it is a light or a dark theme: lasso offers it for that half of the system's light/dark mode.",
+      "Whether it is a light or a dark theme: throne offers it for that half of the system's light/dark mode.",
   }),
   ui: ThemeUi,
   ansi: ThemeAnsi,
@@ -244,15 +244,15 @@ export const ThemeFile = Schema.Struct({
   claude: Schema.optionalKey(ThemeClaude),
   shape: Schema.optionalKey(ThemeShape),
 }).annotate({
-  title: "Lasso theme",
+  title: "Throne theme",
   description:
-    "A lasso theme: the interface's colour roles, the terminals' 16 ANSI colours, and optionally its faces, shape, terminal text, backdrops, grain and Claude Code's colours. Save it as <id>.json in ~/.config/lasso/themes (lasso reads that folder as it changes), or paste it into Settings › Appearance › Import a theme.",
+    "A throne theme: the interface's colour roles, the terminals' 16 ANSI colours, and optionally its faces, shape, terminal text, backdrops, grain and Claude Code's colours. Save it as <id>.json in ~/.config/throne/themes (throne reads that folder as it changes), or paste it into Settings › Appearance › Import a theme.",
 })
 export type ThemeFile = typeof ThemeFile.Type
 
 /**
  * A complete theme, for the JSON Schema's `examples`: Execution Associates,
- * lasso's default dark theme (a UI test keeps it equal to the built-in).
+ * throne's default dark theme (a UI test keeps it equal to the built-in).
  */
 export const exampleTheme: ThemeFile = {
   id: "execution-associates",
@@ -352,11 +352,11 @@ export const themeFileProblems = (value: unknown): ReadonlyArray<string> => {
   }
   for (const [parent, keys] of missing)
     problems.push(`${parent === "" ? "The theme" : parent} is missing ${keys.join(", ")}.`)
-  return problems.length > 0 ? problems : ["This is not a lasso theme."]
+  return problems.length > 0 ? problems : ["This is not a throne theme."]
 }
 
-/** The faces lasso loads, which a theme that names none paints with. */
-export const lassoThemeFonts = {
+/** The faces throne loads, which a theme that names none paints with. */
+export const throneThemeFonts = {
   sans: '"Space Grotesk", "Geist", system-ui, sans-serif',
   mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
   label: '"Space Mono", "JetBrains Mono", ui-monospace, monospace',
@@ -370,15 +370,15 @@ const pick = (from: unknown, keys: ReadonlyArray<string>): Record<string, unknow
 
 /**
  * A theme file in one canonical form: only the schema's keys, in the schema's
- * order, lasso's own defaults left out (its faces, the subtle grain). Two
+ * order, throne's own defaults left out (its faces, the subtle grain). Two
  * themes that paint the same read the same here, whichever way they were
- * written, so lasso can tell an edit from a copy it served.
+ * written, so throne can tell an edit from a copy it served.
  */
 export const canonicalThemeFile = (value: unknown): ThemeFile => {
   const o = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>
   const fonts = Object.fromEntries(
     Object.entries(pick(o.fonts, Object.keys(ThemeFonts.fields))).filter(
-      ([k, v]) => v !== lassoThemeFonts[k as keyof typeof lassoThemeFonts],
+      ([k, v]) => v !== throneThemeFonts[k as keyof typeof throneThemeFonts],
     ),
   )
   const terminal = pick(o.terminal, Object.keys(ThemeTerminal.fields))
@@ -440,7 +440,7 @@ export const themeFileOfUi = (theme: Record<string, unknown>): ThemeFile => {
 }
 
 /**
- * Orange County AI, lasso's default light theme, as a file (a UI test keeps it
+ * Orange County AI, throne's default light theme, as a file (a UI test keeps it
  * equal to the built-in). The server maps it onto Claude Code's colours.
  */
 export const ocaiTheme: ThemeFile = {
@@ -504,7 +504,7 @@ export const ocaiTheme: ThemeFile = {
   wallpapersFrom: "ocai",
 }
 
-/** Lasso's two built-in themes as files, by id. */
+/** Throne's two built-in themes as files, by id. */
 export const builtInThemeFiles: ReadonlyArray<ThemeFile> = [exampleTheme, ocaiTheme]
 
 /** `a` moved toward `b` by `t` (0 to 1); `a` unchanged when either is not a #rrggbb hex. */
@@ -525,7 +525,7 @@ export const mixHex = (a: string, b: string, t: number): string => {
 }
 
 /**
- * Where each Claude Code key takes its colour in a lasso theme: one of its
+ * Where each Claude Code key takes its colour in a throne theme: one of its
  * interface roles, `toward` text by that much when it is a lighter or darker
  * step of one (the prompt border's shimmer).
  */
@@ -554,7 +554,7 @@ export const claudeColourRoles: Readonly<
 }
 
 /**
- * Claude Code's colours for a lasso theme: each key from the role it maps to,
+ * Claude Code's colours for a throne theme: each key from the role it maps to,
  * then the theme's own overrides. Empty when the theme leaves Claude Code to
  * the terminal's ANSI colours.
  */

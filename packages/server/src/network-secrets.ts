@@ -1,7 +1,7 @@
-// What lasso hands its tap of the secrets (agent-secrets.ts): the send rules,
+// What throne hands its tap of the secrets (agent-secrets.ts): the send rules,
 // and the masks.
 //
-// - A secret with `send` goes, as a header, on every request a session lasso
+// - A secret with `send` goes, as a header, on every request a session throne
 //   started on this machine makes to its host (tap-inject.ts), so a session
 //   calls that API without holding the key.
 // - Every secret's value is a mask: the tap replaces it with ⟨secret NAME⟩ in
@@ -10,11 +10,11 @@
 //   unmasked it (`unmask_secret`). Values shorter than `maskMin` are left:
 //   they would cut words.
 //
-// Lasso reads the values and hands them over the tap's socket, kept in its
-// memory only: again whenever the tap's generation is not lasso's (the tap
+// Throne reads the values and hands them over the tap's socket, kept in its
+// memory only: again whenever the tap's generation is not throne's (the tap
 // restarted, a secret changed), and every hour, so a reference follows its
 // secret.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import type { AgentSecrets } from "./agent-secrets.ts"
 import { readSecret, writeSecret } from "./secrets.ts"
@@ -126,8 +126,8 @@ export interface SendView {
 
 /**
  * Keeps the tap holding what the secrets say. `tick` runs every few seconds
- * in the lasso that runs the loops: it reads the values again when a secret
- * changed (here or in another lasso on this database), an hour has passed,
+ * in the throne that runs the loops: it reads the values again when a secret
+ * changed (here or in another throne on this database), an hour has passed,
  * a session unmasked one, or 30 s after a read failed; and hands them over
  * when the tap's generation is not its own.
  */
@@ -198,7 +198,7 @@ export class NetworkSecretsSync {
     await this.tick()
   }
 
-  /** Reads the secrets again when they are due: alone, what a lasso without the tap does. */
+  /** Reads the secrets again when they are due: alone, what a throne without the tap does. */
   read(): Promise<void> {
     this.reading ??= this.readDue().finally(() => {
       this.reading = undefined

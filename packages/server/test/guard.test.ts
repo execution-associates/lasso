@@ -12,7 +12,7 @@ test("an unknown host is refused, a known one goes on", () => {
 })
 
 test("on the access listener any host goes on, but one must be named", () => {
-  expect(refuse(request("/", { host: "lasso.example.com" }), false)).toBeUndefined()
+  expect(refuse(request("/", { host: "throne.example.com" }), false)).toBeUndefined()
   expect(refuse(request("/", {}), false)?.status).toBe(421)
 })
 

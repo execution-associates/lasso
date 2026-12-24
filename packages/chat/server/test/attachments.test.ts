@@ -249,10 +249,10 @@ describe("on a message", () => {
         body: PDF as Uint8Array<ArrayBuffer>,
       })
     expect((await botUpload({})).status).toBe(400)
-    expect((await botUpload({ "X-Lasso-Chat-Reply-Token": "prt_wrong" })).status).toBe(403)
+    expect((await botUpload({ "X-Throne-Chat-Reply-Token": "prt_wrong" })).status).toBe(403)
     // Another bot cannot use this one's key.
-    expect((await botUpload({ "X-Lasso-Chat-Reply-Token": key }, w.other.token)).status).toBe(403)
-    const up = await botUpload({ "X-Lasso-Chat-Reply-Token": key })
+    expect((await botUpload({ "X-Throne-Chat-Reply-Token": key }, w.other.token)).status).toBe(403)
+    const up = await botUpload({ "X-Throne-Chat-Reply-Token": key })
     expect(up.status).toBe(201)
     const id = ((await up.json()) as any).attachment.id
     // Not the person's until it is on a message.

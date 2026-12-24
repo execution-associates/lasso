@@ -1,5 +1,5 @@
 import { memoryStore } from "../src/store.ts"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
 import { PageState, type StateAddress } from "../src/page-state.ts"
 

@@ -1,9 +1,9 @@
 // The browser's chrome in the person's theme from the first byte: a phone's
-// status bar (lasso on an iPhone's Home Screen reads the page as it loads,
-// before the app runs), the page's ground behind the app. lasso keeps the
+// status bar (throne on an iPhone's Home Screen reads the page as it loads,
+// before the app runs), the page's ground behind the app. throne keeps the
 // appearance (`appearance` in kv), so the served index.html carries the
 // colours of the theme each scheme shows; the app then follows every change.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 /** The built-in themes' grounds (the UI's domain/themes.ts `ui.panelBg`). */
 const builtIn: Readonly<Record<string, string>> = {

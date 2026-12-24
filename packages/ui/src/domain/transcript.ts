@@ -4,15 +4,15 @@
 // out as they are (`GET /api/terminals/<address>/transcript`, owed). Only
 // what the chat shows is read; any record or block it does not know is
 // skipped, so a newer Claude Code never breaks the view.
-import { isOmpAgent, mainTurnEnded, onlyBackgroundShells, type Terminal } from "@lasso/protocol"
+import { isOmpAgent, mainTurnEnded, onlyBackgroundShells, type Terminal } from "@throne/protocol"
 import { Schema } from "effect"
 
-/** Only a local foreground turn needs lasso's editable queue. If the chat
+/** Only a local foreground turn needs throne's editable queue. If the chat
  * hasn't read far enough, the server looks further back to drain the queue. */
 export function shouldQueueChat(terminal: Terminal, records?: ReadonlyArray<unknown>): boolean {
   if (
     terminal.status?.state !== "working" ||
-    terminal.labels["lasso.sdk"] ||
+    terminal.labels["throne.sdk"] ||
     terminal.address.includes("/")
   )
     return false
@@ -126,14 +126,14 @@ const textOf = (content: unknown): string => {
 
 /**
  * The images a content array holds, each as the server's ref to its bytes
- * (`lasso_image`: a page never carries an image's base64), made a URL by `src`.
+ * (`throne_image`: a page never carries an image's base64), made a URL by `src`.
  */
 const imagesOf = (content: unknown, src: ((ref: string) => string) | undefined): Array<string> =>
   src === undefined || !Array.isArray(content)
     ? []
     : content.flatMap((block) =>
-        isObject(block) && block.type === "image" && typeof block.lasso_image === "string"
-          ? [src(block.lasso_image)]
+        isObject(block) && block.type === "image" && typeof block.throne_image === "string"
+          ? [src(block.throne_image)]
           : [],
       )
 
@@ -268,7 +268,7 @@ export const taskNote = (record: Record<string, unknown>, text: string): string 
  * What the person sent while the agent was working: Claude Code records it
  * as a `queued_command` attachment, absorbed into the running turn, never as
  * a user turn of its own. Only their own words count: typed (`human`) or
- * sent through a plugin as them (lasso's Chat composer); a channel's post, a
+ * sent through a plugin as them (throne's Chat composer); a channel's post, a
  * peer's message or a task's notice is not theirs.
  */
 const queuedPrompt = (record: Json): Json | undefined => {
@@ -352,13 +352,13 @@ export const chatOfRecords = (
   }
   for (const record of records) {
     if (!isObject(record) || record.isSidechain === true) continue
-    if (record.type === "lasso-agent-end") {
+    if (record.type === "throne-agent-end") {
       const job = str(record.id) ?? ""
       finish(jobs.get(job), str(record.status) ?? "finished")
       jobs.delete(job)
       continue
     }
-    if (record.type === "lasso-agents-end") {
+    if (record.type === "throne-agents-end") {
       for (const at of jobs.values()) finish(at, "session ended")
       jobs.clear()
       continue
@@ -439,8 +439,8 @@ export const chatOfRecords = (
           const id = str(block.tool_use_id) ?? ""
           const at = calls.get(id)
           const failed = block.is_error === true
-          if (!failed && Array.isArray(block.lasso_todos)) {
-            const snapshot = { kind: "todos", todos: todosOf(block.lasso_todos) } as const
+          if (!failed && Array.isArray(block.throne_todos)) {
+            const snapshot = { kind: "todos", todos: todosOf(block.throne_todos) } as const
             // A tail page can begin between the call and its result.
             if (at === undefined) push(snapshot)
             else {
@@ -453,9 +453,9 @@ export const chatOfRecords = (
             }
             continue
           }
-          if (!failed && Array.isArray(block.lasso_agents)) {
+          if (!failed && Array.isArray(block.throne_agents)) {
             let index = at
-            for (const agent of block.lasso_agents) {
+            for (const agent of block.throne_agents) {
               if (!isObject(agent) || typeof agent.id !== "string") continue
               const task = {
                 kind: "task",

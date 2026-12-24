@@ -107,5 +107,5 @@ rhythm.
 
 - `log_hit` by name matches case-insensitively among the caller's visible rhythms; an ambiguous name
   is refused with the candidates. Its reply says the streak after: "Duolingo: 13-day streak."
-- A bot may log a hit on a rhythm it carries. A lasso job that posts can call it.
+- A bot may log a hit on a rhythm it carries. A throne job that posts can call it.
 - Duet: "did my Duolingo" → `log_hit("duolingo")`.

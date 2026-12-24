@@ -1,9 +1,9 @@
 import { afterAll, afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Fleet, inboxItems, type Terminal } from "@lasso/protocol"
+import { type Fleet, inboxItems, type Terminal } from "@throne/protocol"
 import {
   type AlertConfig,
   Alerts,
@@ -63,15 +63,15 @@ test("health: each state from its signals", () => {
   expect(evalHealth(signals({ channelAge: -1 })).reason).toContain("never reached its terminal")
   expect(evalHealth(signals({ queued: 42 })).reason).toContain("chat event 42")
   expect(evalHealth(signals({ checks: ["bridge: answered HTTP 500"] })).state).toBe("deaf")
-  // Without lasso-chat, a silent channel says nothing.
+  // Without throne-chat, a silent channel says nothing.
   expect(evalHealth(signals({ channel: false, channelAge: -1 })).state).toBe("ok")
   // A fresh launch is not judged deaf for a channel that has not polled yet.
   expect(evalHealth(signals({ starting: true, channelAge: -1 })).state).toBe("starting")
   // Reporting and hearing inside the grace is up, so a recovery is not held back.
   expect(evalHealth(signals({ starting: true })).state).toBe("ok")
-  // Its relay polls, but another channel cannot reach lasso: deaf, naming that channel.
+  // Its relay polls, but another channel cannot reach throne: deaf, naming that channel.
   const lost =
-    "whatsapp-channel (pid 11) pushes to http://127.0.0.1:8090, but lasso is at http://127.0.0.1:8390"
+    "whatsapp-channel (pid 11) pushes to http://127.0.0.1:8090, but throne is at http://127.0.0.1:8390"
   expect(evalHealth(signals({ channels: [lost] }))).toEqual({ state: "deaf", reason: lost })
   // A launch's channels are still starting inside its grace.
   expect(evalHealth(signals({ starting: true, channels: [lost] })).state).toBe("ok")
@@ -259,7 +259,7 @@ const botTerminal = (
   status,
   statusMs: null,
   turn: 0,
-  labels: { "lasso.kind": "bot", "lasso.bot": bot },
+  labels: { "throne.kind": "bot", "throne.bot": bot },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -396,7 +396,7 @@ test("the tick: a bot gone past down_after alerts its channels and the admin, th
   expect(w.pushed.length).toBe(3)
 })
 
-test("the tick: a bot lasso was asked to restart is not alerted while it comes back", async () => {
+test("the tick: a bot throne was asked to restart is not alerted while it comes back", async () => {
   let asked: number | undefined
   const w = await world(() => asked)
   w.terminals.push(botTerminal("tester"))

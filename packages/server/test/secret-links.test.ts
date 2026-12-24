@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -79,7 +79,7 @@ const setup = async () => {
   opened.push(db)
   const state = vaults()
   const argvs: string[][] = []
-  const provider = new OnePassword(mkdtempSync(join(tmpdir(), "lasso-op-")), async (argv) => {
+  const provider = new OnePassword(mkdtempSync(join(tmpdir(), "throne-op-")), async (argv) => {
     argvs.push([...argv])
     return fakeOp(state, argv)
   })
@@ -141,7 +141,7 @@ test("a linked item's fields are served, synced by version, and only changes are
   expect(state.calls).toEqual({ "item list": 1, "item get": 1 })
 })
 
-test("changing and removing a linked secret change its vault; a new name stays in lasso", async () => {
+test("changing and removing a linked secret change its vault; a new name stays in throne", async () => {
   const { state, argvs, links, secrets } = await setup()
   await links.link({ provider: "1password", vault: "v-titan", item: "i-global", mode: "keys" })
   await secrets.set({ name: "STRIPE_KEY", value: "sk-live-rotated-77", note: "Stripe" })
@@ -156,15 +156,15 @@ test("changing and removing a linked secret change its vault; a new name stays i
     "cannot be pointed at another reference",
   )
 
-  await secrets.set({ name: "LOCAL_ONLY", value: "kept-in-lasso-1" })
-  expect(JSON.stringify(state.items)).not.toContain("kept-in-lasso-1")
+  await secrets.set({ name: "LOCAL_ONLY", value: "kept-in-throne-1" })
+  expect(JSON.stringify(state.items)).not.toContain("kept-in-throne-1")
 
   await secrets.remove("FAL_KEY")
   expect(state.items[0]!.fields.some((one) => one.id === "f-fal")).toBe(false)
   expect((await secrets.list()).map((one) => one.name).sort()).toEqual(["LOCAL_ONLY", "STRIPE_KEY"])
 })
 
-test("a name lasso keeps wins, and an imported reference becomes the link's", async () => {
+test("a name throne keeps wins, and an imported reference becomes the link's", async () => {
   const { state, links, secrets } = await setup()
   await secrets.set({
     name: "STRIPE_KEY",
@@ -173,11 +173,11 @@ test("a name lasso keeps wins, and an imported reference becomes the link's", as
   })
   await secrets.set({ name: "FAL_KEY", value: "my-own-fal-key" })
   await links.link({ provider: "1password", vault: "titan", item: "i-global", mode: "keys" })
-  // Lasso's own FAL_KEY is served; the linked one is listed with why not.
+  // Throne's own FAL_KEY is served; the linked one is listed with why not.
   expect((await secrets.values(["FAL_KEY"])).values.FAL_KEY).toBe("my-own-fal-key")
   expect(
     (await secrets.list()).find((one) => one.linked && one.name === "FAL_KEY")?.problem,
-  ).toContain("lasso keeps its own")
+  ).toContain("throne keeps its own")
   expect(await secrets.adoptLinked()).toEqual(["STRIPE_KEY"])
   const stripe = (await secrets.list()).filter((one) => one.name === "STRIPE_KEY")
   expect(stripe).toHaveLength(1)
@@ -187,7 +187,7 @@ test("a name lasso keeps wins, and an imported reference becomes the link's", as
   expect(state.calls).toEqual({})
 })
 
-test("logins are read when asked for, their codes computed by lasso", async () => {
+test("logins are read when asked for, their codes computed by throne", async () => {
   const { db, state, links, secrets } = await setup()
   await links.link({ provider: "1password", vault: "Agents", mode: "logins" })
   // Linking lists the vault; no login is read until asked for.
@@ -217,7 +217,7 @@ test("logins are read when asked for, their codes computed by lasso", async () =
   expect(state.calls["item get"]).toBe(1)
   // The password served is masked by the tap from now on.
   expect(await secrets.extraMasks()).toEqual([{ name: "login:GitHub", value: "hunter2-hunter2" }])
-  // Kept in the database, not this process: another lasso (or this one restarted) masks it too.
+  // Kept in the database, not this process: another throne (or this one restarted) masks it too.
   const other = new AgentSecrets(db)
   other.useLinks(new SecretLinks(db, []))
   expect(await other.extraMasks()).toEqual([{ name: "login:GitHub", value: "hunter2-hunter2" }])
@@ -258,9 +258,9 @@ test("unlinking keeps the secrets served, as references read from 1Password", as
 test("an edit someone else made meanwhile is named, and a sync never puts back an older value", async () => {
   const { state, links, secrets } = await setup()
   await links.link({ provider: "1password", vault: "titan", item: "i-global", mode: "keys" })
-  // Someone edits the item in 1Password while lasso writes it: the version jumps by two.
+  // Someone edits the item in 1Password while throne writes it: the version jumps by two.
   const before = state.items[0]!.version
-  const op = new OnePassword(mkdtempSync(join(tmpdir(), "lasso-op-")), async (argv) => {
+  const op = new OnePassword(mkdtempSync(join(tmpdir(), "throne-op-")), async (argv) => {
     const out = fakeOp(state, argv)
     if (argv[0] === "item" && argv[1] === "edit") {
       // fakeOp replaced the item; the other edit lands on top of it.
@@ -274,9 +274,9 @@ test("an edit someone else made meanwhile is named, and a sync never puts back a
   )
   expect(state.items[0]!.version).toBe(before + 2)
 
-  // A sync that read the item before lasso's own write lands after it: the write's version stays.
+  // A sync that read the item before throne's own write lands after it: the write's version stays.
   await links.sync()
-  const slow = new OnePassword(mkdtempSync(join(tmpdir(), "lasso-op-")), async (argv) => {
+  const slow = new OnePassword(mkdtempSync(join(tmpdir(), "throne-op-")), async (argv) => {
     const out = fakeOp(state, argv)
     if (argv[0] === "item" && argv[1] === "get")
       await secrets.set({ name: "STRIPE_KEY", value: "sk-written-later" })

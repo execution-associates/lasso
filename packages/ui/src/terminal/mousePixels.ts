@@ -1,7 +1,7 @@
 // In pixel mouse mode (DECSET 1016) a program divides a report by the cell size
 // it was told (`toldCell`), while xterm reports the browser's own pixels.
 
-import { toldCell } from "@lasso/protocol"
+import { toldCell } from "@throne/protocol"
 
 // oxlint-disable-next-line no-control-regex -- the escape is the report's own
 const pixelReport = /^\x1b\[<(\d+);(-?\d+);(-?\d+)([Mm])$/

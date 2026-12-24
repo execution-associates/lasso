@@ -155,7 +155,7 @@ export async function fixture(now = Date.now) {
       }
       if (path.includes("/r2/buckets/"))
         return fake.bucket ? ok({}) : new Response(null, { status: 404 })
-      if (/\/workers\/scripts\/lasso-share-[a-f0-9]{8}$/.test(path)) {
+      if (/\/workers\/scripts\/throne-share-[a-f0-9]{8}$/.test(path)) {
         const f = await req.formData()
         upload.metadata = String(f.get("metadata"))
         upload.worker = await (f.get("worker.mjs") as File).text()
@@ -181,8 +181,8 @@ export async function fixture(now = Date.now) {
     db,
     {},
     {
-      LASSO_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
-      LASSO_CLOUDFLARE_API_TOKEN: "test-only",
+      THRONE_CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
+      THRONE_CLOUDFLARE_API_TOKEN: "test-only",
     },
   )
   return { db, accounts, route, calls, fake, upload }

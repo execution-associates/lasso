@@ -7,15 +7,15 @@ import { spawnSync } from "node:child_process"
 import { hostname } from "node:os"
 import { must } from "./checkout.ts"
 
-export const MAC = process.env.LASSO_MAC || "minime"
+export const MAC = process.env.THRONE_MAC || "minime"
 
 export type App = "desktop" | "mobile"
 
 /** On the Mac's internal disk. A relative path starts at the home folder there, for ssh and rsync alike. */
 export const remoteDir = (app: App): string =>
   app === "desktop"
-    ? process.env.LASSO_MAC_DIR || "builds/lasso-tauri"
-    : process.env.LASSO_MOBILE_MAC_DIR || "builds/lasso-mobile"
+    ? process.env.THRONE_MAC_DIR || "builds/throne-tauri"
+    : process.env.THRONE_MOBILE_MAC_DIR || "builds/throne-mobile"
 
 /**
  * What a non-login ssh shell on the Mac lacks: rustup's cargo, bun (from

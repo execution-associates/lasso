@@ -24,11 +24,11 @@ describe("files pasted into an answer", () => {
 
   it("sends each shorthand as its path, and waits for one still going", () => {
     const files: ReadonlyArray<DraftFile> = [
-      { id: "a", n: 1, kind: "Image", path: "/home/me/.lasso/uploads/a.png" },
+      { id: "a", n: 1, kind: "Image", path: "/home/me/.throne/uploads/a.png" },
       { id: "b", n: 2, kind: "Image", path: null },
     ]
     expect(resolveFiles("look [Image 1]", files)).toEqual({
-      text: "look /home/me/.lasso/uploads/a.png",
+      text: "look /home/me/.throne/uploads/a.png",
       waiting: false,
     })
     expect(resolveFiles("look [Image 1] and [Image 2]", files).waiting).toBe(true)

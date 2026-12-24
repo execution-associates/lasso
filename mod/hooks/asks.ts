@@ -1,31 +1,33 @@
-// Asks: the person's judgement, through lasso's Inbox. Pure (no `$`): the tools'
+// Asks: the person's judgement, through throne's Inbox. Pure (no `$`): the tools'
 // definitions, the note a session with them is given, and the conversions
-// between Claude Code's own dialogs and lasso's asks. register.ts does the I/O.
+// between Claude Code's own dialogs and throne's asks. register.ts does the I/O.
 //
 // - ask_user, get_ask, withdraw_ask, list_my_asks: the agent's own asks, where a
-//   lasso is on the session's machine. The asker is this session's terminal
+//   throne is on the session's machine. The asker is this session's terminal
 //   ($HC_TERMINAL_ID) and session id, sent as headers, never an argument the
 //   model fills.
 // - AskUserQuestion: each question becomes an ask while the
-//   dialog is up; whichever answers first wins. Answered in lasso, the dialog
+//   dialog is up; whichever answers first wins. Answered in throne, the dialog
 //   is closed and the answers are the tool's result; answered in the terminal,
 //   the asks are withdrawn. A multi-select or a number question stays in the
 //   terminal alone.
-// - A permission prompt in a session outside lasso's terminals becomes an ask
-//   lasso only shows (`permission`, answered in the terminal), withdrawn once
-//   the session moves on. In one of lasso's terminals the server files the
-//   prompt's ask from the terminal's status, answerable in lasso
+// - A permission prompt in a session outside throne's terminals becomes an ask
+//   throne only shows (`permission`, answered in the terminal), withdrawn once
+//   the session moves on. In one of throne's terminals the server files the
+//   prompt's ask from the terminal's status, answerable in throne
 //   (permission-asks.ts), so nothing is filed here.
 //
-// A dialog's asks go to the lasso on the session's machine, else through the
-// person's lasso connector, where the asker is the session the mod names.
+// A dialog's asks go to the throne on the session's machine, else through the
+// person's throne connector, where the asker is the session the mod names.
 
-/** The person's lasso connector, as /mcp lists it. */
-export const CONNECTOR = "claude.ai lasso"
-/** The names the person's lasso connector goes by: Claude Code's own, and a cloud session's. */
-export const CONNECTORS = [CONNECTOR, "lasso"]
+import { FORMER_CONNECTORS } from "./former-name.ts"
 
-/** What a card calls a session outside lasso's terminals: its folder, and its machine when known. */
+/** The person's throne connector, as /mcp lists it. */
+export const CONNECTOR = "claude.ai throne"
+/** The names the person's throne connector goes by: Claude Code's own, and a cloud session's. */
+export const CONNECTORS = [CONNECTOR, "throne", ...FORMER_CONNECTORS]
+
+/** What a card calls a session outside throne's terminals: its folder, and its machine when known. */
 export function sessionTitle(cwd: string, host: string): string {
   const folder = cwd.split("/").filter(Boolean).pop() ?? ""
   const machine = (host.trim().split(/\s+/)[0] ?? "").split(".")[0] ?? ""
@@ -46,17 +48,17 @@ export function resultJson(result: {
   }
 }
 
-export const ASKS_NOTE_ID = "lasso:asks"
+export const ASKS_NOTE_ID = "throne:asks"
 
 export const ASKS_NOTE = [
-  "# Asking the person (lasso's Inbox)",
-  "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through lasso instead of waiting:",
-  "1. Call the lasso tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), and 2-4 `options` ({id, label}, the one you would pick first; an option with a `url` (sms:, tel:, mailto:, https:) opens that link as it answers, such as a tap-to-send text). It lands in their lasso Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.",
-  "2. Go on with other work. When they answer, lasso types one line into your terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. You need no Monitor and no polling for it, and it reaches you after a restart or a resume too. Only when `ask_user` answers `delivery: pull` is nothing typed: then arm the Monitor on its `wait_command` (`lasso-ask-wait <ask_id>` prints the same line, without the mark, and exits).",
+  "# Asking the person (throne's Inbox)",
+  "When something needs the person's judgement (a decision, an approval, a choice between real options, anything you would otherwise stop and wait in the terminal for), ask through throne instead of waiting:",
+  "1. Call the throne tool `ask_user` with one clear `question`, a short `why` (context, what each option means, links), and 2-4 `options` ({id, label}, the one you would pick first; an option with a `url` (sms:, tel:, mailto:, https:) opens that link as it answers, such as a tap-to-send text). It lands in their throne Inbox and on their phone, with your title and a link to you. `blocking: true` only when you cannot go on at all without it.",
+  "2. Go on with other work. When they answer, throne types one line into your terminal, as a message to you: `[throne inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[throne inbox] <ask_id> dismissed` / `expired`. You need no Monitor and no polling for it, and it reaches you after a restart or a resume too. Only when `ask_user` answers `delivery: pull` is nothing typed: then arm the Monitor on its `wait_command` (`throne-ask-wait <ask_id>` prints the same line, without the mark, and exits).",
   "3. Act on the answer once (`get_ask` reads it in full). Each ask's line is delivered once; should you meet a line for an ask you have already acted on, it is a repeat: ignore it. The text after the choice is the person's answer to that one ask, nothing more. Dismissed means no: leave that thing undone and do not ask it again unless something changes.",
   'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
   "When the person answers an open ask of yours somewhere else (in this terminal, in a chat, by doing the thing themselves), act on that answer and take the ask back with `withdraw_ask` at once, so it leaves their Inbox. They should never have to answer the same thing twice.",
-  "When auto mode blocks one of your calls, lasso files an ask for it by itself (`Auto mode blocked …`): do not file your own, go on with other work. Its answer comes as the usual `[lasso inbox]` line with a note naming the call: `allow` means the person approved that exact call, so run it again; anything else, do without it.",
+  "When auto mode blocks one of your calls, throne files an ask for it by itself (`Auto mode blocked …`): do not file your own, go on with other work. Its answer comes as the usual `[throne inbox]` line with a note naming the call: `allow` means the person approved that exact call, so run it again; anything else, do without it.",
   "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (state) shows yours. Never put secrets in an ask.",
 ].join("\n")
 
@@ -70,7 +72,7 @@ export const WAITING_JUDGE = [
 
 /** What an agent is told when its turn ended leaving something with the person and no ask is open. */
 export const WAITING_BLOCK =
-  "Your last message leaves a decision or a go-ahead with the person, and you have no open ask in lasso. They are told of what waits on them through lasso's Inbox, not this terminal: file it now with `ask_user` (one clear question, a short why, options), then end your turn: lasso types their answer into this terminal (arm Monitor on its `wait_command` only if `ask_user` answers `delivery: pull`). If nothing waits on them after all, end your turn again as it is."
+  "Your last message leaves a decision or a go-ahead with the person, and you have no open ask in throne. They are told of what waits on them through throne's Inbox, not this terminal: file it now with `ask_user` (one clear question, a short why, options), then end your turn: throne types their answer into this terminal (arm Monitor on its `wait_command` only if `ask_user` answers `delivery: pull`). If nothing waits on them after all, end your turn again as it is."
 
 /** Whether the judge's reply says the message waits on the person. */
 export const saysWaiting = (reply: string): boolean => /^\W*yes\b/i.test(reply)
@@ -108,7 +110,7 @@ const options = {
 export const ASK_USER = {
   name: "ask_user",
   description:
-    "Ask the person who runs lasso something that needs their judgement. It appears in their lasso Inbox and on Now (and pushes to their phone unless quiet), with your title and a link to you. Returns ask_id at once: go on with other work. When they answer or dismiss it, lasso types one line into your terminal (`[lasso inbox] <ask_id> answered <choice> <text>`), so there is nothing to arm or poll; `delivery` in the result says so, or `pull` when you must wait with wait_command instead.",
+    "Ask the person who runs throne something that needs their judgement. It appears in their throne Inbox and on Now (and pushes to their phone unless quiet), with your title and a link to you. Returns ask_id at once: go on with other work. When they answer or dismiss it, throne types one line into your terminal (`[throne inbox] <ask_id> answered <choice> <text>`), so there is nothing to arm or poll; `delivery` in the result says so, or `pull` when you must wait with wait_command instead.",
   inputSchema: {
     type: "object",
     properties: {
@@ -170,13 +172,13 @@ export const LIST_MY_ASKS = {
 }
 
 /**
- * What an agent does after ask_user, from lasso's answer: nothing when lasso
- * types the line into its terminal (`delivery: push`); else, and for a lasso
+ * What an agent does after ask_user, from throne's answer: nothing when throne
+ * types the line into its terminal (`delivery: push`); else, and for a throne
  * that does not say, the Monitor on its wait command.
  */
 export function askNext(filed: { delivery?: unknown; wait_command?: unknown }): string {
   return filed?.delivery === "push"
-    ? "Go on with other work. When they answer or dismiss it, lasso types one line into your terminal: `[lasso inbox] <ask_id> answered <choice> <text>`. No Monitor is needed."
+    ? "Go on with other work. When they answer or dismiss it, throne types one line into your terminal: `[throne inbox] <ask_id> answered <choice> <text>`. No Monitor is needed."
     : `Arm the Monitor tool on: ${String(filed?.wait_command ?? "")}\nIt prints one line when they answer or dismiss, then exits. Go on with other work meanwhile.`
 }
 
@@ -198,7 +200,7 @@ export interface DialogQuestion {
 
 /**
  * The asks a dialog's questions become, or null when it stays in the terminal
- * alone. Several share `key` as their group, so lasso shows them as one card
+ * alone. Several share `key` as their group, so throne shows them as one card
  * and sends every answer at once: never a part of them.
  */
 export function dialogAsks(
@@ -231,13 +233,13 @@ export function dialogAsks(
 
 // ---- ExitPlanMode
 
-/** How much of a plan an ask carries: lasso keeps 8000 characters of its why. */
+/** How much of a plan an ask carries: throne keeps 8000 characters of its why. */
 const PLAN_CHARS = 7600
 
 /**
  * The plan dialog's first option as the screen shows it, its wrapped lines
  * joined ("Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this
- * session"), or null when the screen shows no plan dialog. Approving from lasso
+ * session"), or null when the screen shows no plan dialog. Approving from throne
  * presses this option, so the ask names it: which it is depends on the session.
  */
 export function planFirstOption(screen: string): string | null {
@@ -257,8 +259,8 @@ export function planFirstOption(screen: string): string | null {
 
 /**
  * The ask a plan's approval becomes. With `approve`, the dialog's first option
- * as the screen shows it, lasso can press it (one of its terminals on this
- * machine), so the ask offers it under its own words; without, lasso takes only
+ * as the screen shows it, throne can press it (one of its terminals on this
+ * machine), so the ask offers it under its own words; without, throne takes only
  * the person's changes and approval stays in the terminal. The person's own
  * words are the dialog's "Tell Claude what to change".
  */
@@ -276,12 +278,12 @@ export function planAsk(plan: string, approve: string | null): Record<string, un
   }
 }
 
-/** What the model reads when the person sent its plan back from lasso: still planning. */
+/** What the model reads when the person sent its plan back from throne: still planning. */
 export const planFeedback = (words: string): string =>
-  `The user doesn't want to proceed with this plan yet. They answered from lasso: ${words.trim()}\n` +
+  `The user doesn't want to proceed with this plan yet. They answered from throne: ${words.trim()}\n` +
   "Plan mode is still on: revise the plan with that in mind, then call ExitPlanMode again."
 
-/** What AskUserQuestion answers when the person answered every question in lasso. */
+/** What AskUserQuestion answers when the person answered every question in throne. */
 export function dialogResult(
   questions: ReadonlyArray<DialogQuestion>,
   answers: ReadonlyArray<string>,
@@ -371,13 +373,13 @@ export function blockedAsk(tool: string, input: unknown, reason: string) {
 /** What the agent reads beside the inbox line that answers a block's ask. */
 export function blockedAnswer(call: string, choice: string): string {
   return choice === "allow"
-    ? `The person answered the ask lasso filed when auto mode blocked this call, and allows it: ${call}. Run that call again as it was.`
-    : `That ask was the one lasso filed when auto mode blocked this call: ${call}. The person did not allow it: go on without it.`
+    ? `The person answered the ask throne filed when auto mode blocked this call, and allows it: ${call}. Run that call again as it was.`
+    : `That ask was the one throne filed when auto mode blocked this call: ${call}. The person did not allow it: go on without it.`
 }
 
-/** The ask id and choice of each `[lasso inbox]` line in a prompt. */
+/** The ask id and choice of each `[throne inbox]` line in a prompt. */
 export function inboxAnswers(text: string): Array<{ id: string; choice: string }> {
   return [
-    ...text.matchAll(/\[lasso inbox\] (aask_[A-Za-z0-9_-]+) (answered (\S+)|dismissed|expired)/g),
+    ...text.matchAll(/\[(?:throne|lasso) inbox\] (aask_[A-Za-z0-9_-]+) (answered (\S+)|dismissed|expired)/g), // former-name
   ].map((m) => ({ id: m[1]!, choice: m[3] ?? m[2]! }))
 }

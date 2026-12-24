@@ -1,9 +1,9 @@
 // Everything that comes in, as one list: webhooks and MCP events (push
 // sources), the webhooks that start jobs, and what bots' channel servers push
 // to them; and one's log, each arrival with what became of it.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { Schema as S } from "effect"
-import { action, ActionError, type LassoAction } from "../actions.ts"
+import { action, ActionError, type ThroneAction } from "../actions.ts"
 import type { Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog, LogView } from "../log/log.ts"
@@ -40,12 +40,12 @@ export interface WebhookDeps {
 const channelId = (bot: string, server: string) => `channel:${bot}:${server}`
 const channelMs = 30 * 86_400_000
 
-export function webhookActions(deps: WebhookDeps): ReadonlyArray<LassoAction> {
+export function webhookActions(deps: WebhookDeps): ReadonlyArray<ThroneAction> {
   const { db, store, asking } = deps
   const now = deps.now ?? Date.now
   let channelsAt = 0
   let channelRows: ReadonlyArray<{ source: string; to_who: string; last: number }> = []
-  /** What channel servers handed lasso for a bot, from the log: a server that never did cannot be seen. */
+  /** What channel servers handed throne for a bot, from the log: a server that never did cannot be seen. */
   const channels = async (self: string | null) => {
     if (now() - channelsAt > 20_000) {
       channelRows = await db.all(
@@ -99,7 +99,7 @@ export function webhookActions(deps: WebhookDeps): ReadonlyArray<LassoAction> {
     action({
       name: "list_webhooks",
       description:
-        "Everything that comes into lasso, where it goes and which jobs push to it: webhooks (kind webhook; auth null when closed to the outside), MCP events (event), the webhooks that start jobs (job) and what channel servers push to bots (channel). A bot sees its own. list_webhook_log has what came by one.",
+        "Everything that comes into throne, where it goes and which jobs push to it: webhooks (kind webhook; auth null when closed to the outside), MCP events (event), the webhooks that start jobs (job) and what channel servers push to bots (channel). A bot sees its own. list_webhook_log has what came by one.",
       method: "GET",
       path: "webhooks",
       run: async () => {

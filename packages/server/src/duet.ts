@@ -12,7 +12,7 @@
 // already receives from the relay, with its sender named.
 //
 // Every message is marked from-mode="prompting", whatever mode the sending
-// agent runs in: lasso vouches for the agents it runs, which are Stephan's, so
+// agent runs in: throne vouches for the agents it runs, which are Stephan's, so
 // the coordinator delivers them. A "bypass" mark would have it hold each one
 // (cause mode-mismatch) until Stephan approved it.
 //
@@ -24,8 +24,8 @@ import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { Schema } from "effect"
-import type { Fleet } from "@lasso/protocol"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import type { Fleet } from "@throne/protocol"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { agentEntry, machineArg } from "./agents-find.ts"
 
 const S = Schema
@@ -231,8 +231,8 @@ export function duet(deps: Omit<DuetDeps, "fleet">): Duet {
   return {
     find,
     async send(channel, body, name) {
-      // One sender for every agent, so the coordinator can let lasso through once.
-      const from = "lasso"
+      // One sender for every agent, so the coordinator can let throne through once.
+      const from = "throne"
       const content = envelope(from, name, body)
       let target = await find(channel)
       let answer = await post(target.id, content, from, name, body)
@@ -248,7 +248,7 @@ export function duet(deps: Omit<DuetDeps, "fleet">): Duet {
   }
 }
 
-export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
+export function duetActions(deps: DuetDeps): ReadonlyArray<ThroneAction> {
   const { find, send } = duet(deps)
   const channelArg = optional(
     S.String.annotate({
@@ -283,12 +283,12 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
         machine: optional(
           S.String.annotate({
             description:
-              "On a machine other than lasso's: your machine's name as list_hosts shows it.",
+              "On a machine other than throne's: your machine's name as list_hosts shows it.",
           }),
         ),
         from: optional(
           S.String.annotate({
-            description: "Who is sending, when you are not a lasso terminal; default: lasso.",
+            description: "Who is sending, when you are not a throne terminal; default: throne.",
           }),
         ),
         channel: channelArg,
@@ -302,7 +302,7 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
           throw new ActionError(`a message to Duet is at most ${maxMessage} characters`)
         }
         const id = terminal?.trim() || undefined
-        // An agent elsewhere knows itself as t2; lasso lists it as macmini/t2.
+        // An agent elsewhere knows itself as t2; throne lists it as macmini/t2.
         const on = machineArg(machine)
         const address = id && on !== null && on !== "" && !id.includes("/") ? `${on}/${id}` : id
         const sender = address
@@ -310,13 +310,13 @@ export function duetActions(deps: DuetDeps): ReadonlyArray<LassoAction> {
           : undefined
         if (address && !sender) {
           throw new ActionError(
-            `no terminal ${address} in lasso; pass your $HC_TERMINAL_ID, and on another machine your machine too`,
+            `no terminal ${address} in throne; pass your $HC_TERMINAL_ID, and on another machine your machine too`,
             404,
           )
         }
         const name = sender
-          ? `${agentEntry(sender).title} (lasso ${address})`
-          : named?.trim() || "lasso"
+          ? `${agentEntry(sender).title} (throne ${address})`
+          : named?.trim() || "throne"
         const session = await send(channel, body, name)
         return { sent: true, session, channel, from: name }
       },

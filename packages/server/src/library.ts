@@ -4,9 +4,9 @@
 // where the page outlives it, so the Library can list it and /api/pages can
 // still serve its file (pages.ts servePage). Its events and state stay with
 // the pane: a page kept here only shows.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { Schema } from "effect"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { keepOpenedPage, readUiState, type PaneKeptPage } from "./api-settings.ts"
 
 const seededKey = "library_seeded"
@@ -163,7 +163,7 @@ export function libraryActions(
   store: Db,
   /** Retires a page's event queue when a reopen pushes another out of its pane (page-events.ts). */
   forget?: (page: string, id?: string, ownerRef?: string) => Promise<void>,
-): ReadonlyArray<LassoAction> {
+): ReadonlyArray<ThroneAction> {
   return [
     action({
       name: "list_pages",
@@ -189,7 +189,7 @@ export function libraryActions(
         )
         if (!row) throw new ActionError("no such page in the Library", 404)
         // A reopen is not a new open: it keeps the time its agent opened it, in
-        // its pane and the Library, so no other lasso takes it for an open it
+        // its pane and the Library, so no other throne takes it for an open it
         // missed (App.ts, catchUpPages) and moves its pane over it.
         await keepOpenedPage(
           store,

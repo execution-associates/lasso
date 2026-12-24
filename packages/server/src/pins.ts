@@ -3,7 +3,7 @@
 // (t7, macmini/t2); a bot's is `bot:<name>`. A terminal's pin goes when its
 // terminal does (closed, or marked done: a resumed one is a new terminal); a
 // bot's when the bot is deleted.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 /** A bot's pin key. Addresses never hold a colon, so the two never meet. */
 export const botPin = (name: string): string => `bot:${name}`
@@ -29,7 +29,7 @@ export class Pins {
   /**
    * Pins one at the end, or unpins it; a pin already there keeps its place.
    * `gone` says which pins are of things that no longer exist, so they drop:
-   * for a terminal, only one on a machine lasso can see now, since a machine
+   * for a terminal, only one on a machine throne can see now, since a machine
    * that is out of reach for a moment still has its terminals.
    */
   set(

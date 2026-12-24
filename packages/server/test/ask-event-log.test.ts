@@ -1,11 +1,11 @@
 // The ask event log's boundaries the journeys cannot reach: a crash between
-// writing a line and deleting its row, the switch, pruning, and the asks lasso
+// writing a line and deleting its row, the switch, pruning, and the asks throne
 // closes on their asker's behalf.
 import { afterEach, expect, test } from "bun:test"
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { AgentAsks } from "../src/agent-asks.ts"
 import { AskEventLog, type AskEventLine } from "../src/ask-event-log.ts"
 import { memoryStore } from "../src/store.ts"
@@ -97,7 +97,7 @@ test("dismissed, reopened and withdrawn, each a line with its revision", async (
   expect(new Set(got.map((one) => one.event_id)).size).toBe(got.length)
 })
 
-test("an ask lasso takes back for its agent says so, and the next one does not", async () => {
+test("an ask throne takes back for its agent says so, and the next one does not", async () => {
   const { asks, file, log, lines } = await setup()
   const one = await file("First?")
   const two = await file("Second?")
@@ -106,7 +106,7 @@ test("an ask lasso takes back for its agent says so, and the next one does not",
   await log().drain()
   const withdrawn = (await lines()).filter((line) => line.kind === "withdrawn")
   expect(withdrawn.map((line) => [line.ask_id, line.settled_by, line.reason])).toEqual([
-    [one, "lasso", "agent_gone"],
+    [one, "throne", "agent_gone"],
     [two, "asker", undefined],
   ])
 })

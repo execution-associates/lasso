@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import type { ProviderModel } from "@lasso/protocol"
+import type { ProviderModel } from "@throne/protocol"
 import { type Json, passThroughBody, signatureFor } from "../src/llm/anthropic.ts"
 import {
   ChatStream,

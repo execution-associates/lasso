@@ -1,6 +1,6 @@
 import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Bot, BotSpec, Terminal } from "@lasso/protocol"
+import { Bot, BotSpec, Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { BotInfo } from "../domain/chat.ts"
 import { forkable } from "../domain/fleet.ts"
@@ -73,7 +73,7 @@ export const BotPageEvents = UiSchema.TaggedEnum({
   RequestedFork: {},
 })
 
-/** Reads which bots have an inbox in chat. A lasso with no chat answers 404. */
+/** Reads which bots have an inbox in chat. A throne with no chat answers 404. */
 export const LoadChatBots = Command.make("bot/LoadChatBots", {}, () =>
   Effect.promise(async () => {
     const read = await loadChatBots()
@@ -83,7 +83,7 @@ export const LoadChatBots = Command.make("bot/LoadChatBots", {}, () =>
   }),
 )
 
-/** Has lasso make the bot's chat inbox and write it into the folder's `.mcp.json`. */
+/** Has throne make the bot's chat inbox and write it into the folder's `.mcp.json`. */
 export const ConnectBot = Command.make(
   "bot/ConnectBot",
   { args: { name: Schema.String } },
@@ -138,7 +138,7 @@ const BotPageProps = Schema.Struct({
   state: BotState,
   /** Where it runs, in words: its machine's name. */
   where: Schema.String,
-  /** How lasso reaches that machine (`via ssh eba-box`); null for this machine. */
+  /** How throne reaches that machine (`via ssh eba-box`); null for this machine. */
   reach: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The phone layout: the tabs move into the ⋯ menu. */
   narrow: Schema.Boolean,
@@ -160,7 +160,7 @@ const BotPageProps = Schema.Struct({
 })
 
 const BotPageModel = Schema.Struct({
-  /** Whether lasso has a chat at all; not known until it first answers. */
+  /** Whether throne has a chat at all; not known until it first answers. */
   chat: Schema.Literals(["unknown", "absent", "present"]),
   /** The bot's inbox in chat, when it has one. */
   inbox: Schema.NullOr(BotInfo),
@@ -241,8 +241,8 @@ export const BotPage = Html.component({
         .emit(
           BotPageEvents.Noticed({
             text: chat
-              ? `${$.props.bot.name} is connected to lasso's chat. It loads it at its next start.`
-              : "Nothing was connected: this lasso has no chat for bots.",
+              ? `${$.props.bot.name} is connected to throne's chat. It loads it at its next start.`
+              : "Nothing was connected: this throne has no chat for bots.",
           }),
         ),
     FailedConnectBot: ($, { reason }) => $.evolve({ connecting: false, error: reason }),
@@ -279,7 +279,7 @@ export const BotPage = Html.component({
           }).run(
             SaveBot.make({
               spec: specWith($.props.bot, { autostart: on }),
-              text: on ? "lasso keeps it running." : "lasso no longer brings it back.",
+              text: on ? "throne keeps it running." : "throne no longer brings it back.",
             }),
           ),
     PickedProfile: ($, { value }) =>
@@ -293,7 +293,7 @@ export const BotPage = Html.component({
               spec: specWith($.props.bot, { profile: value === "" ? null : value }),
               text:
                 value === ""
-                  ? "it follows lasso's default profile."
+                  ? "it follows throne's default profile."
                   : `its fallbacks come from ${value}.`,
             }),
           ),
@@ -361,10 +361,10 @@ export const BotPage = Html.component({
         )
         .children(
           model.chat === "absent"
-            ? h.p.children(`This lasso has no chat for bots, so ${name} has no ${what}.`)
+            ? h.p.children(`This throne has no chat for bots, so ${name} has no ${what}.`)
             : [
                 h.p.children(
-                  `${name} is not connected to lasso's chat yet, so it has no ${what}. Connect writes the connection into its folder's .mcp.json; it loads it at its next start.`,
+                  `${name} is not connected to throne's chat yet, so it has no ${what}. Connect writes the connection into its folder's .mcp.json; it loads it at its next start.`,
                 ),
                 Button(h, {
                   kind: "primary",
@@ -401,7 +401,7 @@ export const BotPage = Html.component({
                   )
             : settings()
 
-    // Settings, laid out as today's lasso: General, Connections, Jobs, People, Skills,
+    // Settings, laid out as today's throne: General, Connections, Jobs, People, Skills,
     // Environment, Launch. /bot/<name>/jobs opens it on Jobs; /setup on General.
     function settings() {
       return BotSettings(h, {

@@ -1,5 +1,5 @@
 // Panes other Claude Code mods draw, and what they draw at the prompt (a companion, a
-// meter), mirrored by the lasso mod (mod/hooks/panes.ts) so an agent's Chat can show them. Kept in memory, per session: the latest tree
+// meter), mirrored by the throne mod (mod/hooks/panes.ts) so an agent's Chat can show them. Kept in memory, per session: the latest tree
 // of each pane, gone when its mod closes it or after a day without a word.
 // The tree is the mod's plain-data render tree, drawn read only by the UI.
 
@@ -63,7 +63,7 @@ export class ModPaneError extends Error {}
 
 export class ModPanes {
   private readonly sessions = new Map<string, Map<string, ModPane>>()
-  /** This lasso's run: what it was told is gone in the next, so a mod that sees another tells it all again. */
+  /** This throne's run: what it was told is gone in the next, so a mod that sees another tells it all again. */
   readonly run = crypto.randomUUID()
   private readonly offered = new Map<string, ReadonlyArray<ModCommand>>()
   private readonly watchers = new Map<string, Set<(news: ModNews) => void>>()
@@ -84,7 +84,7 @@ export class ModPanes {
       ["plugin", input.plugin],
       ["requestId", input.requestId],
     ] as const) {
-      if (!word.test(value)) throw new ModPaneError(`${name} is not a name lasso keeps`)
+      if (!word.test(value)) throw new ModPaneError(`${name} is not a name throne keeps`)
     }
     if (JSON.stringify(input.tree ?? null).length > MAX_BODY) {
       throw new ModPaneError("the pane's tree is too large")
@@ -126,7 +126,7 @@ export class ModPanes {
 
   /** The slash commands a session takes, as its own menu lists them. */
   setCommands(session: string, commands: ReadonlyArray<ModCommand>): void {
-    if (!word.test(session)) throw new ModPaneError("session is not a name lasso keeps")
+    if (!word.test(session)) throw new ModPaneError("session is not a name throne keeps")
     // The latest told goes last, so the cap drops who has been quiet longest.
     this.offered.delete(session)
     this.offered.set(

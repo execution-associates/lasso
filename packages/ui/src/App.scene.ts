@@ -25,7 +25,7 @@ import { Locator } from "@effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { HtmlCommand } from "@effect/ui/html"
-import type { Bot, Meeting } from "@lasso/protocol"
+import type { Bot, Meeting } from "@throne/protocol"
 import { App, MakeDoc, NoteLibrary } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
 import {
@@ -65,7 +65,7 @@ import {
   blocked,
   bot as botTerminal,
   done,
-  lassos,
+  thrones,
   terminal,
   working,
 } from "./domain/fleet.fixtures.ts"
@@ -229,7 +229,7 @@ describe("the app on screen", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(working("t3"), terminal("t4", { labels: lassos })),
+          fleet: fleetOf(working("t3"), terminal("t4", { labels: thrones })),
         }),
       )
       s.click(button("Hide the sidebar"))
@@ -276,9 +276,9 @@ describe("the app on screen", () => {
           AppMessage.ChangedFleet({
             fleet: fleetOf(
               blocked("t1", 1, "answer: Tea or coffee? (Tea · Coffee)"),
-              done("t2", 2, { labels: lassos }),
+              done("t2", 2, { labels: thrones }),
               working("t3"),
-              terminal("t4", { labels: lassos }),
+              terminal("t4", { labels: thrones }),
             ),
           }),
         )
@@ -317,7 +317,7 @@ describe("the app on screen", () => {
         s.subscription(
           'fleet:"live"',
           AppMessage.ChangedFleet({
-            fleet: fleetOf(done("t2", 2, { labels: lassos }), terminal("t4", { labels: lassos })),
+            fleet: fleetOf(done("t2", 2, { labels: thrones }), terminal("t4", { labels: thrones })),
           }),
         )
         // A finished agent's row is swiped left to archive it on a phone.
@@ -378,7 +378,7 @@ describe("the app on screen", () => {
         AppMessage.ChangedFleet({
           fleet: fleetOf(
             terminal("t1", { title: "Login fix", program: "zsh" }),
-            terminal("t2", { title: "build", program: "zsh", labels: { "lasso.parent": "t1" } }),
+            terminal("t2", { title: "build", program: "zsh", labels: { "throne.parent": "t1" } }),
           ),
         }),
       )
@@ -427,7 +427,7 @@ describe("the app on screen", () => {
         }),
       )
       s.resolve(NoteLibrary, undefined)
-      // The address is framed as it is, not through lasso.
+      // The address is framed as it is, not through throne.
       s.expectMount(
         AddressFrame({
           page: "t1",
@@ -447,7 +447,7 @@ describe("the app on screen", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: lassos })),
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: thrones })),
         }),
       )
       if (s.pending.some((run) => run.command.name === MarkSeen.name))
@@ -500,7 +500,7 @@ describe("the app on screen", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({
             fleet: fleetOf(
-              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+              terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
             ),
           }),
         )
@@ -521,7 +521,7 @@ describe("the app on screen", () => {
           .toHaveAttribute("aria-busy", "true")
           .expect(HtmlLocator.role("textbox", { name: "Message Login fix" }))
           .toBeDisabled(false)
-        // Its Chat shows other mods' panes too, as the lasso mod mirrors them.
+        // Its Chat shows other mods' panes too, as the throne mod mirrors them.
         s.expectMount(ModPanes({ address: "t1" }))
         // The chat is there before its session is read: scrolled near its top it asks for the page before.
         s.expectMount(NearTop())
@@ -609,7 +609,7 @@ describe("the app on screen", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({
             fleet: fleetOf(
-              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+              terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
             ),
           }),
         )
@@ -648,7 +648,7 @@ describe("the app on screen", () => {
                       {
                         type: "image",
                         source: { type: "base64", media_type: "image/png", data: "…" },
-                        lasso_image: "s:1:0",
+                        throne_image: "s:1:0",
                       },
                       { type: "text", text: "Same problem, different shape." },
                     ],
@@ -679,9 +679,9 @@ describe("the app on screen", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({
             fleet: fleetOf(
-              terminal("idle", { title: "Idle one", labels: lassos, cwd: "/work/api" }),
-              { ...working("busy"), title: "Busy one", labels: lassos },
-              { ...blocked("asks", 5), title: "Asking one", labels: lassos },
+              terminal("idle", { title: "Idle one", labels: thrones, cwd: "/work/api" }),
+              { ...working("busy"), title: "Busy one", labels: thrones },
+              { ...blocked("asks", 5), title: "Asking one", labels: thrones },
             ),
           }),
         )
@@ -708,9 +708,9 @@ describe("pinned", () => {
   const fleet = () =>
     AppMessage.ChangedFleet({
       fleet: fleetOf(
-        terminal("idle", { title: "Idle one", labels: lassos, cwd: "/work/api" }),
-        { ...working("busy"), title: "Busy one", labels: lassos },
-        { ...blocked("asks", 5), title: "Asking one", labels: lassos },
+        terminal("idle", { title: "Idle one", labels: thrones, cwd: "/work/api" }),
+        { ...working("busy"), title: "Busy one", labels: thrones },
+        { ...blocked("asks", 5), title: "Asking one", labels: thrones },
       ),
     })
   const bot = (name: string): Bot => ({
@@ -757,7 +757,7 @@ describe("pinned", () => {
     })
 
   it.effect(
-    "a row's right click pins an agent into Pinned, above Agents, kept by lasso; Unpin puts it back",
+    "a row's right click pins an agent into Pinned, above Agents, kept by throne; Unpin puts it back",
     () =>
       Effect.gen(function* () {
         const s = yield* scene()
@@ -768,7 +768,7 @@ describe("pinned", () => {
         s.fire(idle, "contextmenu", { clientX: 40, clientY: 80 })
         s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "pin" })).expectExact(SavePin)
         assert.deepStrictEqual(s.pending[0]!.command.args, { key: "idle", pinned: true, rev: 1 })
-        // On screen at once, before lasso answers: out of Agents, into Pinned, with its project.
+        // On screen at once, before throne answers: out of Agents, into Pinned, with its project.
         s.expect(idle).toBeAbsent()
         s.expect(Locator.inside(pinnedList, Locator.attr("title", "Idle one"))).toExist()
         s.expect(pinnedList).toHaveText(/api/)
@@ -975,7 +975,7 @@ describe("deleting a bot", () => {
       const s = yield* scene(nowRoute, [fitty])
       chooseDelete(s)
       s.expect(dialog).toExist()
-      s.expect(dialog).toHaveText(/lasso forgets it/)
+      s.expect(dialog).toHaveText(/throne forgets it/)
       s.expect(dialog).toHaveText(/\/home\/you\/bots\/fitty/)
       s.expect(dialog).toHaveText(/stays as it is/)
       // A stopped bot (fitty, retired): nothing to stop first.
@@ -1064,7 +1064,7 @@ it.effect("omp settings target this session, not the message queue or a saved mo
     const { s } = yield* openAgentChat({
       ...working("t1"),
       program: "omp",
-      labels: { ...lassos, "lasso.harness": "omp" },
+      labels: { ...thrones, "throne.harness": "omp" },
     })
     s.expectMount(OrbSpin())
     s.mounted(ChatOmpCatalog, {
@@ -1109,7 +1109,7 @@ it.effect("omp settings target this session, not the message queue or a saved mo
 
 it.effect("Claude Chat shows a running agent after launch, not after its completion notice", () =>
   Effect.gen(function* () {
-    const { s } = yield* openAgentChat(terminal("t1", { labels: lassos }))
+    const { s } = yield* openAgentChat(terminal("t1", { labels: thrones }))
     s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
     s.resolve(
       LoadTranscript,
@@ -1165,7 +1165,7 @@ it.effect("Claude Chat shows a running agent after launch, not after its complet
 it.effect("omp tasks and running subagents fold independently as progress arrives", () =>
   Effect.gen(function* () {
     const { s } = yield* openAgentChat(
-      terminal("t1", { program: "omp", labels: { ...lassos, "lasso.harness": "omp" } }),
+      terminal("t1", { program: "omp", labels: { ...thrones, "throne.harness": "omp" } }),
     )
     const page = (from: string, cursor: string, records: unknown[]) => {
       s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
@@ -1179,9 +1179,9 @@ it.effect("omp tasks and running subagents fold independently as progress arrive
       message: { content: [{ type: "tool_result", ...fields }] },
     })
     page("", "s:3", [
-      result({ lasso_todos: [{ content: "Read code", status: "in_progress", phase: "Plan" }] }),
+      result({ throne_todos: [{ content: "Read code", status: "in_progress", phase: "Plan" }] }),
       result({
-        lasso_agents: [
+        throne_agents: [
           { id: "Auth", text: "Check tokens" },
           { id: "Web", text: "Update form" },
         ],
@@ -1197,8 +1197,8 @@ it.effect("omp tasks and running subagents fold independently as progress arrive
     s.expect(list).toExist()
     s.click(button(/Subagents.*2 running/))
     page("s:3", "s:5", [
-      result({ lasso_todos: [{ content: "Read code", status: "completed" }] }),
-      { type: "lasso-agent-end", id: "Auth", status: "completed" },
+      result({ throne_todos: [{ content: "Read code", status: "completed" }] }),
+      { type: "throne-agent-end", id: "Auth", status: "completed" },
     ])
     s.expect(list).toBeAbsent()
     s.expect(button(/Tasks.*1 of 1 done/)).toHaveAttribute("aria-expanded", "false")
@@ -1207,8 +1207,8 @@ it.effect("omp tasks and running subagents fold independently as progress arrive
     s.click(button(/Tasks.*1 of 1 done/))
     s.expect(withClass("todo-done")).toHaveText(/Read code/)
     page("s:5", "s:7", [
-      result({ lasso_todos: [] }),
-      { type: "lasso-agent-end", id: "Web", status: "failed" },
+      result({ throne_todos: [] }),
+      { type: "throne-agent-end", id: "Web", status: "failed" },
     ])
     s.expect(tasks).toBeAbsent()
     s.expect(withClass("subagents-dock")).toBeAbsent()
@@ -1217,7 +1217,7 @@ it.effect("omp tasks and running subagents fold independently as progress arrive
 
 it.effect("chat sends between foreground turns even while background agents keep working", () =>
   Effect.gen(function* () {
-    const { s } = yield* openAgentChat({ ...working("t1"), title: "Login fix", labels: lassos })
+    const { s } = yield* openAgentChat({ ...working("t1"), title: "Login fix", labels: thrones })
     s.expectMount(OrbSpin())
     const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
     s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
@@ -1271,7 +1271,7 @@ describe("a chat whose session is not read", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: lassos })),
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: thrones })),
         }),
       )
       if (s.pending.some((run) => run.command.name === MarkSeen.name))
@@ -1314,7 +1314,7 @@ describe("a chat whose session is not read", () => {
       }),
   )
 
-  it.effect("a send lasso refuses puts the words back in the box", () =>
+  it.effect("a send throne refuses puts the words back in the box", () =>
     Effect.gen(function* () {
       const s = yield* open(agentRoute("t1"))
       s.subscription(
@@ -1399,7 +1399,7 @@ describe("a chat whose session is not read", () => {
           status,
           statusMs: 1,
           turn,
-          labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+          labels: { "throne.kind": "agent", "throne.harness": "omp" },
         })
       const { s, settle } = yield* openAgentChat(omp(null))
       // Its session is written at its first reply's end: the read finds none yet.
@@ -1442,7 +1442,7 @@ describe("a chat whose session is not read", () => {
           terminal("t1", {
             title: "Login fix",
             program: "omp",
-            labels: { ...lassos, "lasso.harness": "omp", "lasso.ompStream": "1" },
+            labels: { ...thrones, "throne.harness": "omp", "throne.ompStream": "1" },
           }),
         )
         // Its stream, its first read: what was asked, and the reply under way, before
@@ -1542,7 +1542,7 @@ describe("a chat's attachments", () => {
       s.subscription(
         'fleet:"live"',
         AppMessage.ChangedFleet({
-          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: lassos })),
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "claude", labels: thrones })),
         }),
       )
       if (s.pending.some((run) => run.command.name === MarkSeen.name))
@@ -1595,13 +1595,13 @@ describe("a chat's attachments", () => {
           ...sending,
           state: "landed",
           sent: 2048,
-          path: "/home/me/.lasso/uploads/dropped-files/2026-11-29-101010-shot.png",
+          path: "/home/me/.throne/uploads/dropped-files/2026-11-29-101010-shot.png",
         })
         s.expect(files).toHaveText(/^(?![\s\S]*Uploading)/)
         s.expect(
           Locator.attr(
             "src",
-            "/api/file/raw?path=%2Fhome%2Fme%2F.lasso%2Fuploads%2Fdropped-files%2F2026-11-29-101010-shot.png",
+            "/api/file/raw?path=%2Fhome%2Fme%2F.throne%2Fuploads%2Fdropped-files%2F2026-11-29-101010-shot.png",
           ),
         ).toExist()
         const notes = { ...sending, key: "f2", name: "notes.txt", image: false, size: 5 }
@@ -1610,13 +1610,13 @@ describe("a chat's attachments", () => {
           ...notes,
           state: "landed",
           sent: 5,
-          path: "/home/me/.lasso/uploads/dropped-files/2026-11-29-101011-notes.txt",
+          path: "/home/me/.throne/uploads/dropped-files/2026-11-29-101011-notes.txt",
         })
         s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Look at these")
         s.click(button("Send")).expectExact(SendToTerminal)
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
           terminal: "t1",
-          text: "Look at these /home/me/.lasso/uploads/dropped-files/2026-11-29-101010-shot.png /home/me/.lasso/uploads/dropped-files/2026-11-29-101011-notes.txt",
+          text: "Look at these /home/me/.throne/uploads/dropped-files/2026-11-29-101010-shot.png /home/me/.throne/uploads/dropped-files/2026-11-29-101011-notes.txt",
           chat: "t1",
           restore: "Look at these",
         })
@@ -1635,12 +1635,12 @@ describe("a chat's attachments", () => {
           ...sending,
           state: "landed",
           sent: 2048,
-          path: "/home/me/.lasso/uploads/dropped-files/2026-12-05-044117-image.jpeg",
+          path: "/home/me/.throne/uploads/dropped-files/2026-12-05-044117-image.jpeg",
         })
         s.click(button("Send")).expectExact(SendToTerminal)
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
           terminal: "t1",
-          text: "Attached: /home/me/.lasso/uploads/dropped-files/2026-12-05-044117-image.jpeg",
+          text: "Attached: /home/me/.throne/uploads/dropped-files/2026-12-05-044117-image.jpeg",
           chat: "t1",
           restore: "",
         })
@@ -1843,7 +1843,7 @@ describe("an agent's Asks tab", () => {
     Effect.gen(function* () {
       const asked = ask("a1", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } })
       const { s } = yield* openAgentChat(
-        terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+        terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
         [asked],
       )
       const tab = button(/^Asks/)
@@ -1877,7 +1877,7 @@ describe("an ask in an agent's Chat", () => {
           'fleet:"live"',
           AppMessage.ChangedFleet({
             fleet: fleetOf(
-              terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+              terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
             ),
           }),
         )
@@ -1932,7 +1932,7 @@ describe("an ask in an agent's Chat", () => {
         terminal("t1", {
           title: "Login fix",
           program: "omp",
-          labels: { ...lassos, "lasso.harness": "omp", "lasso.ompStream": "1" },
+          labels: { ...thrones, "throne.harness": "omp", "throne.ompStream": "1" },
         }),
         [asked],
       )
@@ -1951,7 +1951,7 @@ describe("an ask in an agent's Chat", () => {
   it.effect("a Claude Code hook ask stays out of its Chat: its session's dialog is the card", () =>
     Effect.gen(function* () {
       const { s } = yield* openAgentChat(
-        terminal("t1", { title: "Login fix", program: "claude", labels: lassos }),
+        terminal("t1", { title: "Login fix", program: "claude", labels: thrones }),
         [ask("a1", 0, { bot: "", agent: { address: "t1", title: "Login fix", source: "hook" } })],
       )
       s.expect(Locator.attr("data-ask", "a1")).toBeAbsent()

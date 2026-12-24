@@ -1,5 +1,5 @@
 // Run with: claude plugin test mod
-// The request, the box and the answer, without an engine or a lasso.
+// The request, the box and the answer, without an engine or a throne.
 import { describe, expect, test } from "claude-code/testing"
 import { answerDraft, draftRequest } from "./draft"
 
@@ -17,8 +17,8 @@ function fills(write: (text: string, cursor?: number) => { isFilled: boolean }) 
   }
 }
 
-describe("a request from lasso", () => {
-  test("no expected is a read; text and a cursor are read when lasso writes", () => {
+describe("a request from throne", () => {
+  test("no expected is a read; text and a cursor are read when throne writes", () => {
     expect(draftRequest(null)).toBeNull()
     expect(draftRequest({})).toBeNull()
     expect(draftRequest({ id: "" })).toBeNull()
@@ -53,7 +53,7 @@ describe("answering a request", () => {
     expect(write.calls).toEqual([])
   })
 
-  test("a write that no longer matches what lasso saw is a conflict, not a replacement", async () => {
+  test("a write that no longer matches what throne saw is a conflict, not a replacement", async () => {
     const write = fills(() => ({ isFilled: true }))
     const reply = await answerDraft(
       { id: "d1", expected: "old", text: "new" },
@@ -64,7 +64,7 @@ describe("answering a request", () => {
     expect(write.calls).toEqual([])
   })
 
-  test("a write that still matches replaces the draft, caret where lasso put it", async () => {
+  test("a write that still matches replaces the draft, caret where throne put it", async () => {
     const write = fills((text, cursor) => ({ isFilled: true, text, cursor }))
     const reply = await answerDraft(
       { id: "d1", expected: "old", text: "new", cursor: 1 },
@@ -125,7 +125,7 @@ describe("answering a request", () => {
     for (const text of ["[Image #1]", "see [Pasted text #2 +40 lines] here"]) {
       const read = await answerDraft({ id: "d1" }, async () => box(text), write.fill)
       expect(read).toEqual({ id: "d1", status: "unavailable", text, cursor: text.length })
-      // Not even a write lasso believes still matches may replace the chip.
+      // Not even a write throne believes still matches may replace the chip.
       const wrote = await answerDraft(
         { id: "d2", expected: text, text: "plain" },
         async () => box(text),

@@ -1,5 +1,5 @@
 // Bot liveness alerts: whether each bot that is meant to be running can do
-// its job, decided on the runner's tick from what lasso already sees (its
+// its job, decided on the runner's tick from what throne already sees (its
 // terminal, herdr-core's status for it, chat's record of its channel's
 // polls, its queued chat events, its own health checks), and alerts on the
 // transitions. docs/development.md's "Bot alerts" describes it.
@@ -13,27 +13,27 @@
 //   shell     a terminal, but Claude Code reports nothing in it and its channel is silent
 //   deaf      up, but cannot hear its channel (it stopped polling, an event
 //             waits undelivered, a health check fails, one of its other
-//             channels cannot reach lasso: channel-watch.ts)
+//             channels cannot reach throne: channel-watch.ts)
 //   unknown   herdr-core is not connected: down only after 3 × down_after
 //
 // A hold (hold_until) is a deliberate outage: the supervisor does not relaunch
 // the bot, nothing about it pages anybody, a heartbeat pauses its monitor. A
-// start or restart lasso was asked for (Save & restart, restart_bot, a
+// start or restart throne was asked for (Save & restart, restart_bot, a
 // migration's cutover) is a deliberate outage too, for `restartGraceMs`.
-// Only the runner lease's holder evaluates and sends; every lasso on the
+// Only the runner lease's holder evaluates and sends; every throne on the
 // database reads the stored result.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
-import { stillFailing, type Fleet } from "@lasso/protocol"
+import { presentName, stillFailing, type Fleet } from "@throne/protocol"
 
 // ---- settings ---------------------------------------------------------------
 
 /** The global half, kv `alerts`. Durations are seconds. */
 export interface AlertSettings {
   enabled: boolean
-  /** lasso's own push to the admin's devices (kinds bot_down, bot_recovered). */
+  /** throne's own push to the admin's devices (kinds bot_down, bot_recovered). */
   push: boolean
   /** Whether a recovery is pushed too; off, it only closes the down notification and its Inbox card. */
   push_recovered: boolean
@@ -43,7 +43,7 @@ export interface AlertSettings {
   remind_every: number
   remind_max: number
   handle_within: number
-  /** Makes an alert's link to the bot absolute, e.g. https://lasso.example.com; "" sends none. */
+  /** Makes an alert's link to the bot absolute, e.g. https://throne.example.com; "" sends none. */
   link_base: string
 }
 
@@ -273,9 +273,9 @@ export function holdView(holdUntil: number, reason: string | null, nowMs: number
 
 /** How long a launch may take before the bot is judged. */
 export const startGraceMs = 90_000
-/** A start or restart lasso was asked for is neutral this long, whatever the bot shows meanwhile. */
+/** A start or restart throne was asked for is neutral this long, whatever the bot shows meanwhile. */
 export const restartGraceMs = 180_000
-/** A bot lasso reached within this long hears: chat looks for its terminal every few seconds. */
+/** A bot throne reached within this long hears: chat looks for its terminal every few seconds. */
 export const channelFreshMs = 75_000
 
 export interface Signals {
@@ -288,14 +288,14 @@ export interface Signals {
   terminal: boolean
   /** Claude Code reports a status in it. */
   reporting: boolean
-  /** lasso-chat is one of its channels; channelAge is ms since chat last reached its terminal, -1 never. */
+  /** throne-chat is one of its channels; channelAge is ms since chat last reached its terminal, -1 never. */
   channel: boolean
   channelAge: number
   /** A chat event queued or claimed longer than handle_within ago (its id), else 0. */
   queued: number
   /** The channel server that pushed that event, when one did. */
   queuedFrom?: string
-  /** Its other channels that cannot reach lasso, each naming the channel (channel-watch.ts). */
+  /** Its other channels that cannot reach throne, each naming the channel (channel-watch.ts). */
   channels?: ReadonlyArray<string>
   /** Its health checks that failed, with why. */
   checks: ReadonlyArray<string>
@@ -312,7 +312,7 @@ const ago = (ms: number) => `${Math.round(ms / 1000)}s`
 
 export function evalHealth(s: Signals): Health {
   if (s.stopped) return { state: "stopped", ...(s.stoppedWhy ? { reason: s.stoppedWhy } : {}) }
-  if (s.hostErr) return { state: "unknown", reason: `lasso cannot see it: ${s.hostErr}` }
+  if (s.hostErr) return { state: "unknown", reason: `throne cannot see it: ${s.hostErr}` }
   if (!s.terminal && s.starting) return { state: "starting" }
   if (!s.terminal) {
     return {
@@ -331,8 +331,8 @@ export function evalHealth(s: Signals): Health {
   if (s.channel && !s.starting && !hears) {
     deaf.push(
       s.channelAge < 0
-        ? "lasso-chat has never reached its terminal"
-        : `lasso-chat last reached its terminal ${ago(s.channelAge)} ago`,
+        ? "throne-chat has never reached its terminal"
+        : `throne-chat last reached its terminal ${ago(s.channelAge)} ago`,
     )
   }
   if (s.queued > 0)
@@ -482,7 +482,7 @@ export interface AlertEvent {
   /** A job's alert: the job's name and the run it is about. */
   job?: string
   run?: string
-  /** The bot's (or the job's run's) page in lasso; url is it under link_base. */
+  /** The bot's (or the job's run's) page in throne; url is it under link_base. */
   path?: string
   url?: string
 }
@@ -496,7 +496,7 @@ export function humanDuration(ms: number): string {
 }
 
 export function subject(ev: AlertEvent): string {
-  if (ev.type === "test") return "lasso: test alert"
+  if (ev.type === "test") return "throne: test alert"
   if (ev.type === "job_failed") return `job ${ev.job} failed`
   if (ev.type === "job_late") return `job ${ev.job} has not succeeded in time`
   if (ev.type === "job_slow") return `job ${ev.job} is taking too long`
@@ -507,7 +507,7 @@ export function subject(ev: AlertEvent): string {
 
 export function detail(ev: AlertEvent): Array<string> {
   if (ev.type === "test") {
-    return ["This is a test from lasso's bot alerts. If you can read it, the channel works."]
+    return ["This is a test from throne's bot alerts. If you can read it, the channel works."]
   }
   const out: Array<string> = []
   if (ev.reason) out.push(ev.reason)
@@ -571,7 +571,7 @@ export async function postJson(
     response = await fetch(url, {
       method: "POST",
       body: typeof body === "string" ? body : JSON.stringify(body),
-      headers: { "content-type": "application/json", "user-agent": "lasso", ...headers },
+      headers: { "content-type": "application/json", "user-agent": "throne", ...headers },
       redirect: "manual",
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     })
@@ -758,7 +758,7 @@ export const alertKinds: ReadonlyArray<Kind> = [
   {
     id: "heartbeat",
     label: "Heartbeat",
-    help: "Pinged while one bot is up, so its monitor (Monicron, healthchecks.io) goes down when the bot or lasso does. On an outage it also posts the reason to <url>/report. While the bot is stopped or held, a Monicron monitor is paused (<url>/pause, which needs the ping secret) instead of going down.",
+    help: "Pinged while one bot is up, so its monitor (Monicron, healthchecks.io) goes down when the bot or throne does. On an outage it also posts the reason to <url>/report. While the bot is stopped or held, a Monicron monitor is paused (<url>/pause, which needs the ping secret) instead of going down.",
     fields: [
       { key: "bot", label: "Bot", required: true },
       { key: "every", label: "Ping every (seconds)", default: "60" },
@@ -815,7 +815,7 @@ export function scrub(error: unknown, secrets: Record<string, string> = {}): str
 
 // ---- secrets at rest ------------------------------------------------------------
 
-/** AES-256-GCM under a 32-byte key in a 0600 file of lasso's state, made when there is none. */
+/** AES-256-GCM under a 32-byte key in a 0600 file of throne's state, made when there is none. */
 export class Sealer {
   private key: Buffer | undefined
   constructor(private readonly file: string) {}
@@ -972,7 +972,7 @@ export interface BotRow {
   held: boolean
   hold_until: number
   hold_reason: string | null
-  /** lasso-chat is one of its channels. */
+  /** throne-chat is one of its channels. */
   chatChannel: boolean
   alerts: BotAlerts | null
 }
@@ -1007,11 +1007,11 @@ export interface AlertDeps {
   launchError: (bot: string) => string | undefined
   /** Whether a launch of the bot is on its way now. */
   launching?: (bot: string) => boolean
-  /** When lasso was last asked to start or restart the bot (not the supervisor's own relaunch), epoch ms. */
+  /** When throne was last asked to start or restart the bot (not the supervisor's own relaunch), epoch ms. */
   askedAt?: (bot: string) => number | undefined
-  /** Its other channels that cannot reach lasso, each naming the channel; never waits. */
+  /** Its other channels that cannot reach throne, each naming the channel; never waits. */
   channelProblems?: (bot: string) => ReadonlyArray<string>
-  /** The admin's devices: lasso's own push, by kind. */
+  /** The admin's devices: throne's own push, by kind. */
   push?: (kind: "bot_down" | "bot_recovered", notice: Notice) => Promise<number>
   now?: () => number
   /** The waits before each delivery attempt (0, 10 s, 60 s). */
@@ -1451,7 +1451,7 @@ export class Alerts {
         held: r.held === 1,
         hold_until: r.hold_until,
         hold_reason: r.hold_reason,
-        chatChannel: r.channel === "lasso-chat" || channels.includes("lasso-chat"),
+        chatChannel: [r.channel, ...channels].some((one) => one !== null && presentName(one) === "throne-chat"),
         alerts,
       }
     })
@@ -1581,7 +1581,7 @@ export class Alerts {
     const terminal = fleet.terminals.find(
       (t) =>
         t.live &&
-        t.labels["lasso.bot"] === r.name &&
+        t.labels["throne.bot"] === r.name &&
         (r.machine === null ? !t.address.includes("/") : t.address.startsWith(`${r.machine}/`)),
     )
     if (!terminal && !r.autostart) return { ...s, stopped: true, stoppedWhy: "not kept running" }
@@ -1676,7 +1676,7 @@ export class Alerts {
         }
         this.heartbeats(channels, r, next, now)
       }
-      // A bot that is gone from lasso leaves no state behind.
+      // A bot that is gone from throne leaves no state behind.
       await this.db.run("DELETE FROM bot_alert_state WHERE bot NOT IN (SELECT name FROM bots)")
     } finally {
       this.ticking = false

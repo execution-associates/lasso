@@ -36,7 +36,7 @@ const source = (id: string, name: string, to: string | null): Source => ({
   owner: "you",
   enabled: true,
   last: null,
-  url: `https://lasso.example/hooks/in/${id}`,
+  url: `https://throne.example/hooks/in/${id}`,
   auth: "bearer",
   routes: [route(`r${id}`, to)],
   jobs: [],

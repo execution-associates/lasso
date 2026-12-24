@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -53,7 +53,7 @@ const models = {
 }
 
 async function home(login: unknown, withModels = true) {
-  const dir = await mkdtemp(join(tmpdir(), "lasso-codex-"))
+  const dir = await mkdtemp(join(tmpdir(), "throne-codex-"))
   if (login !== undefined) {
     await writeFile(join(dir, "auth.json"), JSON.stringify(login), { mode: 0o600 })
   }
@@ -153,7 +153,7 @@ test("a conversation goes as Codex sends it: instructions, the system as develop
         { type: "text", text: "Be terse." },
       ],
       thinking: { type: "enabled", budget_tokens: 20000 },
-      tools: [{ name: "mcp__lasso chat__reply", input_schema: { type: "object" } }],
+      tools: [{ name: "mcp__throne chat__reply", input_schema: { type: "object" } }],
       messages: [
         {
           role: "user",
@@ -166,9 +166,9 @@ test("a conversation goes as Codex sends it: instructions, the system as develop
           role: "assistant",
           content: [
             { type: "thinking", thinking: "hmm", signature },
-            { type: "thinking", thinking: "not mine", signature: "lasso-llm:other/x" },
+            { type: "thinking", thinking: "not mine", signature: "throne-llm:other/x" },
             { type: "text", text: "Calling" },
-            { type: "tool_use", id: "call_1", name: "mcp__lasso chat__reply", input: { a: 1 } },
+            { type: "tool_use", id: "call_1", name: "mcp__throne chat__reply", input: { a: 1 } },
           ],
         },
         {
@@ -185,9 +185,9 @@ test("a conversation goes as Codex sends it: instructions, the system as develop
   expect(body).not.toHaveProperty("temperature")
   expect(body).toMatchObject({ store: false, stream: true, tool_choice: "auto" })
   expect(body.reasoning).toEqual({ effort: "high", summary: "auto" })
-  const safe = codexToolName("mcp__lasso chat__reply")
-  expect(safe).toMatch(/^mcp__lasso_chat__reply_[0-9a-f]{8}$/)
-  expect(names.get(safe)).toBe("mcp__lasso chat__reply")
+  const safe = codexToolName("mcp__throne chat__reply")
+  expect(safe).toMatch(/^mcp__throne_chat__reply_[0-9a-f]{8}$/)
+  expect(names.get(safe)).toBe("mcp__throne chat__reply")
   expect(body.tools).toEqual([
     { type: "function", name: safe, parameters: { type: "object" }, strict: false },
   ])
@@ -309,10 +309,10 @@ const ask = (stream: boolean) =>
 test("a streamed answer comes back as Anthropic's events: thinking with its reasoning kept, text, a tool call", async () => {
   const access = jwt(nowS() + 3600)
   const { options, sent, lines } = await gateway(() => sse(answer), access)
-  process.env.LASSO_LLM_LOG = "1"
+  process.env.THRONE_LLM_LOG = "1"
   const response = await serveLlm(ask(true), "/v1/messages", options)
   const text = await response.text()
-  delete process.env.LASSO_LLM_LOG
+  delete process.env.THRONE_LLM_LOG
   expect(response.status).toBe(200)
   const events = text
     .split("\n\n")

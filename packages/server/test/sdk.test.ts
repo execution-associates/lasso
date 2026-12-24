@@ -5,14 +5,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 
-const root = mkdtempSync(join(tmpdir(), "lasso-sdk-"))
-process.env.LASSO_SDK_DIR = root
+const root = mkdtempSync(join(tmpdir(), "throne-sdk-"))
+process.env.THRONE_SDK_DIR = root
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 const { prepareSdkAgent, readSdkEvents, sdkDir, sendSdk, SdkUnreachable } =
   await import("../src/sdk/agents.ts")
 const { Inbox, renderPlain, statusReport } = await import("../src/sdk/runner.ts")
-const { lassoSpend, organizationSpend, readCredits } = await import("../src/sdk/credits.ts")
+const { throneSpend, organizationSpend, readCredits } = await import("../src/sdk/credits.ts")
 const { cycleEnd, cycleStart, defaultClaudeApi } = await import("../src/sdk/settings.ts")
 
 test("an agent's folder holds its spec, and its key only for the user, to be read once", async () => {
@@ -66,12 +66,12 @@ test("the terminal shows the reply as it streams, and the tools it calls", () =>
 })
 
 test("the runner tells herdr-core its status over OSC 7501, its message one base64 line", () => {
-  expect(statusReport("working")).toBe("\x1b]7501;state=working:app=lasso-sdk\x1b\\")
-  expect(statusReport("idle", "  ")).toBe("\x1b]7501;state=idle:app=lasso-sdk\x1b\\")
+  expect(statusReport("working")).toBe("\x1b]7501;state=working:app=throne-sdk\x1b\\")
+  expect(statusReport("idle", "  ")).toBe("\x1b]7501;state=idle:app=throne-sdk\x1b\\")
   const report = statusReport("error", "Rate limited\nretry later")
   // oxlint-disable-next-line no-control-regex
   const msg = /:msg=([^\x1b]+)\x1b/.exec(report)?.[1] ?? ""
-  expect(report.startsWith("\x1b]7501;state=error:app=lasso-sdk:msg=")).toBe(true)
+  expect(report.startsWith("\x1b]7501;state=error:app=throne-sdk:msg=")).toBe(true)
   expect(Buffer.from(msg, "base64").toString("utf8")).toBe("Rate limited")
 })
 
@@ -139,7 +139,7 @@ test("credits: the organization's spend through the Admin API, in cents, every p
   expect(credits.remainingUsd).toBeCloseTo(187.495)
 })
 
-test("credits without an Admin key are lasso's own agents' spend, and say so; a refused Admin API too", async () => {
+test("credits without an Admin key are throne's own agents' spend, and say so; a refused Admin API too", async () => {
   const dir = sdkDir("fff444aaa")
   await mkdir(dir, { recursive: true })
   const at = Date.parse("2026-11-20T00:00:00Z")
@@ -147,10 +147,10 @@ test("credits without an Admin key are lasso's own agents' spend, and say so; a 
     join(dir, "spend.jsonl"),
     `${JSON.stringify({ at, usd: 1.5 })}\n${JSON.stringify({ at: Date.parse("2026-10-01T00:00:00Z"), usd: 9 })}\n`,
   )
-  expect(await lassoSpend(Date.parse("2026-11-03T00:00:00Z"))).toBeCloseTo(1.5)
+  expect(await throneSpend(Date.parse("2026-11-03T00:00:00Z"))).toBeCloseTo(1.5)
   const now = new Date("2026-11-28T00:00:00Z")
   expect(await readCredits(defaultClaudeApi, async () => "", now)).toMatchObject({
-    source: "lasso",
+    source: "throne",
     spentUsd: 1.5,
     remainingUsd: 198.5,
   })
@@ -161,5 +161,5 @@ test("credits without an Admin key are lasso's own agents' spend, and say so; a 
     now,
     refused,
   )
-  expect(fallback).toMatchObject({ source: "lasso", error: "the Admin API answered 401" })
+  expect(fallback).toMatchObject({ source: "throne", error: "the Admin API answered 401" })
 })

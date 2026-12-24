@@ -69,7 +69,7 @@ describe("Settings › Appearance: a theme for an agent", () => {
       }
       const schema = JSON.parse(args.text) as Record<string, unknown>
       assert.strictEqual(schema.$schema, "https://json-schema.org/draft/2020-12/schema")
-      assert.strictEqual(schema.title, "Lasso theme")
+      assert.strictEqual(schema.title, "Throne theme")
       s.resolve(CopyText, AppMessage.Answered({ text: "Copied the theme schema.", error: false }))
       s.expect(Locator.text("Copied the theme schema.")).toExist()
       // The box beside it holds the same schema, to copy by hand without a clipboard.

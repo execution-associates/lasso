@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import * as Y from "yjs"
-import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, toMarkdown } from "@lasso/docs"
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, toMarkdown } from "@throne/docs"
 import { docStateLimit, DocStore } from "../src/docs.ts"
 import { type DocLevel, ownerAccess } from "../src/doc-access.ts"
 import {

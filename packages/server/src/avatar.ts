@@ -1,7 +1,7 @@
-// A bot's picture, as today's lasso keeps it (src/botavatar.go): one image in
-// its folder, .lasso/avatar.<ext>, raster only and told by its bytes, never by
+// A bot's picture, as today's throne keeps it (src/botavatar.go): one image in
+// its folder, .throne/avatar.<ext>, raster only and told by its bytes, never by
 // its name or a type the client claims: an SVG is a document that can carry
-// script, and lasso serves this from its own origin. Read and written through
+// script, and throne serves this from its own origin. Read and written through
 // the bot's folder, so a bot on another machine has one too.
 import { createHash } from "node:crypto"
 import type { BotFolder } from "./folder.ts"
@@ -38,7 +38,7 @@ export const sniffImage = (bytes: Uint8Array) => kinds.find((one) => one.is(byte
 
 export class AvatarError extends Error {}
 
-const files = kinds.map((one) => `.lasso/avatar.${one.ext}`)
+const files = kinds.map((one) => `.throne/avatar.${one.ext}`)
 
 /** The picture, its type and a tag for revalidation; undefined when it has none. */
 export async function readAvatar(
@@ -68,7 +68,7 @@ export async function writeAvatar(folder: BotFolder, bytes: Uint8Array): Promise
   const kind = sniffImage(bytes)
   if (!kind) throw new AvatarError("the image must be a PNG, JPEG, WebP or GIF")
   await removeAvatar(folder)
-  await folder.write(`.lasso/avatar.${kind.ext}`, bytes, 0o644)
+  await folder.write(`.throne/avatar.${kind.ext}`, bytes, 0o644)
 }
 
 /** Takes the picture away; the bot shows its initial again. */

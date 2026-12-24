@@ -3,12 +3,12 @@ import WebKit
 import Capacitor
 
 /// The window's root. The page sits below the status bar and runs to the
-/// bottom edge, as lasso's Home Screen web app does on iOS (its status bar
+/// bottom edge, as throne's Home Screen web app does on iOS (its status bar
 /// style is "default"), so the UI's own safe-area padding fits unchanged; the
 /// status bar's strip takes the page's theme-color, which the UI paints in
 /// the active theme.
 final class ShellViewController: UIViewController {
-    private let page = LassoBridgeViewController()
+    private let page = ThroneBridgeViewController()
     private var themeObservation: NSKeyValueObservation?
     private var barStyle: UIStatusBarStyle = .lightContent
 
@@ -58,28 +58,28 @@ final class ShellViewController: UIViewController {
         }
     }
 
-    /// Back to the connect page, to pick another lasso.
+    /// Back to the connect page, to pick another throne.
     func pickServer() {
         page.shell.request(.pick)
     }
 
-    /// A lasso:// link: its path on the current server.
+    /// A throne:// link: its path on the current server.
     func open(link: URL) {
-        guard link.scheme?.lowercased() == "lasso" else { return }
+        guard ["throne", "lasso"].contains(link.scheme?.lowercased()) else { return } // former-name
         let path = (link.host ?? "") + link.path + (link.query.map { "?\($0)" } ?? "")
         page.shell.request(.path(path))
     }
 
-    /// A tapped notification: its page on the lasso that sent it.
+    /// A tapped notification: its page on the throne that sent it.
     func open(notification origin: String?, path: String) {
         page.shell.open(notification: origin, path: path)
     }
 }
 
-/// Capacitor's view controller with lasso's shell plugin, and a page of its own
+/// Capacitor's view controller with throne's shell plugin, and a page of its own
 /// when a server cannot be reached.
-final class LassoBridgeViewController: CAPBridgeViewController {
-    let shell = LassoShellPlugin()
+final class ThroneBridgeViewController: CAPBridgeViewController {
+    let shell = ThroneShellPlugin()
     private var failures: NavigationFailures?
 
     override func capacitorDidLoad() {
@@ -105,9 +105,9 @@ final class LassoBridgeViewController: CAPBridgeViewController {
 
 /// Stands in front of Capacitor's navigation delegate, passing everything on,
 /// to notice when a server's page does not load at all (no network, a wrong
-/// address, a lasso that is down): the window would otherwise stay blank. It
+/// address, a throne that is down): the window would otherwise stay blank. It
 /// also says when a page has loaded, so the app registers for notifications
-/// with the lasso it shows.
+/// with the throne it shows.
 final class NavigationFailures: NSObject, WKNavigationDelegate {
     private let inner: WKNavigationDelegate
     private let failed: (URL?) -> Void

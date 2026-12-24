@@ -1,5 +1,5 @@
-// The layout check against a real lasso, all inside the isb sandbox
-// (`mise run layout`): builds the UI, starts herdr-core and a lasso on a
+// The layout check against a real throne, all inside the isb sandbox
+// (`mise run layout`): builds the UI, starts herdr-core and a throne on a
 // throwaway state with a few real terminals (an agent, its split, a shell)
 // and a bot, runs scripts/layout.ts over every view at three widths, then
 // takes it all down again.
@@ -7,7 +7,7 @@
 //   bun scripts/layout-check.ts      (from packages/ui)
 //
 // LAYOUT_SHOTS="now:/now agents:/agents" also screenshots those views into
-// shots/, light and dark. LAYOUT_PORT picks lasso's port (default 8297).
+// shots/, light and dark. LAYOUT_PORT picks throne's port (default 8297).
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
 import type { Subprocess } from "bun"
@@ -15,7 +15,7 @@ import { ensurePostgres } from "../../../infra/verify/postgres.ts"
 
 const ui = resolve(import.meta.dir, "..")
 const repo = resolve(ui, "../..")
-const state = mkdtempSync("/tmp/lasso-layout.")
+const state = mkdtempSync("/tmp/throne-layout.")
 const port = Number(process.env.LAYOUT_PORT || 8297)
 
 const sh = (argv: Array<string>, options: { cwd?: string; quiet?: boolean } = {}) => {
@@ -64,15 +64,15 @@ const code = await (async () => {
     cwd: repo,
     env: {
       ...process.env,
-      LASSO_DATABASE_URL: `${pg.slice(0, pg.lastIndexOf("/"))}/${db}`,
-      LASSO_HC_SOCKET: socket,
-      LASSO_PORT: String(port),
-      LASSO_UI_DIR: join(ui, "dist"),
-      LASSO_STATE_DIR: join(state, "state"),
-      LASSO_PROJECT_ROOTS: join(state, "projects"),
-      LASSO_MODELS_FILE: join(state, "models.json"),
-      LASSO_CHECKOUTS_DIR: join(state, "checkouts"),
-      LASSO_LAUNCH_SHELL: "0",
+      THRONE_DATABASE_URL: `${pg.slice(0, pg.lastIndexOf("/"))}/${db}`,
+      THRONE_HC_SOCKET: socket,
+      THRONE_PORT: String(port),
+      THRONE_UI_DIR: join(ui, "dist"),
+      THRONE_STATE_DIR: join(state, "state"),
+      THRONE_PROJECT_ROOTS: join(state, "projects"),
+      THRONE_MODELS_FILE: join(state, "models.json"),
+      THRONE_CHECKOUTS_DIR: join(state, "checkouts"),
+      THRONE_LAUNCH_SHELL: "0",
     },
     stdin: "ignore",
     stdout: Bun.file(join(state, "server.log")),
@@ -96,9 +96,9 @@ const code = await (async () => {
     quietly(["hc", "label", address, ...labels])
     return address
   }
-  const agent = terminal(["lasso.kind=agent", "lasso.project=app"])
-  terminal(["lasso.kind=terminal", "lasso.project=app", `lasso.parent=${agent}`, "lasso.by=you"])
-  terminal(["lasso.kind=terminal", "lasso.project=app"])
+  const agent = terminal(["throne.kind=agent", "throne.project=app"])
+  terminal(["throne.kind=terminal", "throne.project=app", `throne.parent=${agent}`, "throne.by=you"])
+  terminal(["throne.kind=terminal", "throne.project=app"])
   await fetch(`http://127.0.0.1:${port}/api/bots`, {
     method: "POST",
     headers: { "content-type": "application/json" },

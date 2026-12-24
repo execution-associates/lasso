@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { memoryDb, migrate } from "@lasso/chat-server/pg"
-import { migrateChat } from "@lasso/chat-server/db"
-import { migrateLasso, steps } from "../src/schema.ts"
+import { memoryDb, migrate } from "@throne/chat-server/pg"
+import { migrateChat } from "@throne/chat-server/db"
+import { migrateThrone, steps } from "../src/schema.ts"
 
 test("a job's push source becomes a closed webhook, with its route, its log and what waits on it", async () => {
   const at = steps.findIndex((one) => one.includes("ADD COLUMN waiting_since"))
@@ -44,7 +44,7 @@ test("a job's push source becomes a closed webhook, with its route, its log and 
         source,
         kind,
       )
-    await migrateLasso(db)
+    await migrateThrone(db)
     expect(await db.all("SELECT id,kind,auth FROM push_sources ORDER BY id")).toEqual([
       { id: "src_a", kind: "webhook", auth: null },
       { id: "src_b", kind: "webhook", auth: "github" },

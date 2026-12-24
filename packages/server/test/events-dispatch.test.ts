@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mcpHeaders, modernParams } from "@lasso/protocol"
+import { mcpHeaders, modernParams } from "@throne/protocol"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayCaller, gatewayRoute } from "../src/gateway/http.ts"
 import { eventsExtension, type Fields, mirror, modern, prefix } from "../src/gateway/protocol.ts"
@@ -198,7 +198,7 @@ test("Events discovery and poll are modern, route-scoped, and regenerate mirrors
   }
   expect((await (await post("/gw/skills/mcp", "events/list")).json()).error.code).toBe(-32601)
   expect(
-    (await (await post(aggregate, "events/list", {}, { "x-lasso-terminal": "t1" })).json()).error
+    (await (await post(aggregate, "events/list", {}, { "x-throne-terminal": "t1" })).json()).error
       .code,
   ).toBe(-32601)
 })
@@ -254,7 +254,7 @@ test("revoking an active Events stream terminates it before the next payload", a
     aggregate,
     "events/stream",
     { name: qualified, cursor: "revoke" },
-    { "x-lasso-terminal": "t1" },
+    { "x-throne-terminal": "t1" },
   )
   await db.run("UPDATE mcp_event_policy SET policy=jsonb_set(policy, '{grants}', '[]') WHERE id=1")
   release.resolve()

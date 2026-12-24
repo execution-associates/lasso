@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
-import { stampGuestAwareness } from "@lasso/docs"
-import type { Db } from "@lasso/chat-server/pg"
+import { stampGuestAwareness } from "@throne/docs"
+import type { Db } from "@throne/chat-server/pg"
 import type { Edge } from "../src/share-edge.ts"
 import type { DocStore } from "../src/docs.ts"
 import { DocShareLink } from "../src/doc-share-link.ts"

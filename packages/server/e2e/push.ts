@@ -240,7 +240,7 @@ export async function run(s: System) {
 
   await s.tool("create_job", {
     name: "till",
-    code: `import { job } from "lasso/jobs"
+    code: `import { job } from "throne/jobs"
 export default job<{ what: string }>({
   async run({ input, hooks }) {
     await hooks.ORDERS.push({ id: input.what, title: "Order", text: \`a long receipt for \${input.what}\`, note: \`sold: \${input.what}\` })
@@ -306,7 +306,7 @@ export default job<{ what: string }>({
   // A script from before bindings, which has it by its name, goes on as it did.
   await s.tool("create_job", {
     name: "old till",
-    code: `import { job } from "lasso/jobs"
+    code: `import { job } from "throne/jobs"
 export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "again" }) })
 `,
   })

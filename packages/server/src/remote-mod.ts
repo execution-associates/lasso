@@ -3,6 +3,8 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { gzipSync } from "node:zlib"
 import type { Call } from "./folder.ts"
+import { FORMER_NAME } from "@throne/protocol"
+import { adoptFolderPython } from "./former-name.ts"
 import { fromLoginShell } from "./launch.ts"
 
 // Hash paths, executable bits and bytes in a stable order. Reinstalling the
@@ -37,7 +39,7 @@ async function bundle(root: string) {
 
 // A login profile may set CLAUDE_CONFIG_DIR and print a greeting. Only the
 // last marked line belongs to the probe, even if the greeting has no newline.
-const marker = "lasso-mod-result:"
+const marker = "throne-mod-result:"
 const remote = String.raw`
 import json, os, sys
 from pathlib import Path
@@ -73,7 +75,7 @@ def installed(config):
     entries = read(plugins / 'installed_plugins.json').get('plugins')
     if isinstance(entries, dict):
         for key, installs in entries.items():
-            if key.startswith('lasso@') and isinstance(installs, list) and any(applies(i) for i in installs):
+            if key.startswith(('throne@', '${FORMER_NAME}@')) and isinstance(installs, list) and any(applies(i) for i in installs):
                 yield key
     try:
         accounts = list((plugins / 'synced').iterdir())
@@ -81,12 +83,12 @@ def installed(config):
         return
     for account in accounts:
         entries = read(account / 'manifest.json').get('plugins')
-        if isinstance(entries, list) and any(isinstance(p, dict) and p.get('name') == 'lasso' for p in entries):
-            yield 'lasso@synced'
+        if isinstance(entries, list) and any(isinstance(p, dict) and p.get('name') in ('throne', '${FORMER_NAME}') for p in entries):
+            yield 'throne@synced'
             return
 
 home = Path.home()
-config = Path(os.environ.get('LASSO_SESSION_CONFIG', os.environ.get('CLAUDE_CONFIG_DIR')) or home / '.claude')
+${adoptFolderPython}config = Path(os.environ.get('THRONE_SESSION_CONFIG', os.environ.get('CLAUDE_CONFIG_DIR')) or home / '.claude')
 keys = [] if sys.argv[3] == 'dev' else list(installed(config))
 if keys:
     try:
@@ -98,7 +100,7 @@ if keys:
             result({"plugin": key})
 
 digest = sys.argv[1]
-target = home / '.lasso' / 'mod' / digest
+target = home / '.throne' / 'mod' / digest
 manifest = '.claude-plugin/plugin.json'
 os.umask(0o077)
 if target.parent.is_dir():
@@ -186,7 +188,7 @@ export function remoteMod(
           // Terminal env precedes login exports. fnox exec runs after them.
           env: {
             ...(configDir !== undefined ? { CLAUDE_CONFIG_DIR: configDir } : {}),
-            ...(fnoxDir !== undefined ? { LASSO_SESSION_CONFIG: fnoxDir } : {}),
+            ...(fnoxDir !== undefined ? { THRONE_SESSION_CONFIG: fnoxDir } : {}),
           },
           timeout: mode === "probe" ? 15 : 20,
           ...(mode === "install" ? { input } : {}),
@@ -213,7 +215,7 @@ export function remoteMod(
         if (!suppressed.has(machine)) {
           suppressed.add(machine)
           log(
-            `lasso mod on ${machine}: enabled ${/^lasso@[\w.-]+$/.test(key) ? key : "lasso plugin"} takes precedence`,
+            `throne mod on ${machine}: enabled ${/^throne@[\w.-]+$/.test(key) ? key : "throne plugin"} takes precedence`,
           )
         }
         return null
@@ -224,14 +226,14 @@ export function remoteMod(
         !isAbsolute(home) ||
         /\p{Cc}/u.test(home) ||
         join(home, ".") !== home ||
-        path !== join(home, ".lasso", "mod", digest)
+        path !== join(home, ".throne", "mod", digest)
       )
         throw new Error(reason)
       failed.delete(machine)
       return path
     } catch {
       if (failed.get(machine)?.reason !== reason) {
-        log(`lasso mod on ${machine}: ${reason}`)
+        log(`throne mod on ${machine}: ${reason}`)
       }
       failed.set(machine, { retryAt: now() + 3 * 60_000, reason })
       return null

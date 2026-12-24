@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Profile, Provider } from "@lasso/protocol"
+import { Profile, Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
@@ -14,11 +14,11 @@ import { SettingsSectionEvents } from "./events.ts"
 import { Confirm, ErrorLine } from "./parts.ts"
 import { count, OpenRow, Setting, unread } from "./Setting.ts"
 
-/** Where a profile's sessions are sent: lasso's gateway, Claude Code's own, or a URL. */
-type Endpoint = "lasso" | "claude" | "url"
+/** Where a profile's sessions are sent: throne's gateway, Claude Code's own, or a URL. */
+type Endpoint = "throne" | "claude" | "url"
 
 const endpointOf = (baseUrl: string): Endpoint =>
-  baseUrl === "lasso" ? "lasso" : baseUrl === "" ? "claude" : "url"
+  baseUrl === "throne" ? "throne" : baseUrl === "" ? "claude" : "url"
 
 const Slot = Schema.Literals([
   "name",
@@ -33,7 +33,7 @@ const Slot = Schema.Literals([
 
 const Draft = Schema.Struct({
   name: Schema.String,
-  endpoint: Schema.Literals(["lasso", "claude", "url"]),
+  endpoint: Schema.Literals(["throne", "claude", "url"]),
   url: Schema.String,
   model: Schema.String,
   opus: Schema.String,
@@ -54,7 +54,7 @@ export const ProfilesSectionMessage = UiSchema.TaggedEnum({
   ClickedAdd: {},
   ClickedEdit: { name: Schema.String },
   ClickedCancel: {},
-  PickedEndpoint: { endpoint: Schema.Literals(["lasso", "claude", "url"]) },
+  PickedEndpoint: { endpoint: Schema.Literals(["throne", "claude", "url"]) },
   Edited: { slot: Slot, value: Schema.String },
   RemovedToken: {},
   EditedEnv: { index: Schema.Number, key: Schema.String, value: Schema.String },
@@ -79,7 +79,7 @@ export const ListProfiles = Command.make("settings/ListProfiles", {}, () =>
     try {
       return M.SucceededList({ profiles: decodeList(answer.body).profiles })
     } catch {
-      return M.FailedList({ reason: "lasso's answer made no sense" })
+      return M.FailedList({ reason: "throne's answer made no sense" })
     }
   }),
 )
@@ -95,7 +95,7 @@ const tokenChange = (draft: Draft) => {
 
 export const bodyOf = (draft: Draft) => ({
   baseUrl:
-    draft.endpoint === "lasso" ? "lasso" : draft.endpoint === "claude" ? "" : draft.url.trim(),
+    draft.endpoint === "throne" ? "throne" : draft.endpoint === "claude" ? "" : draft.url.trim(),
   model: draft.model.trim(),
   opus: draft.opus.trim(),
   sonnet: draft.sonnet.trim(),
@@ -134,7 +134,7 @@ export const DeleteProfile = Command.make(
 
 const blank: Draft = {
   name: "",
-  endpoint: "lasso",
+  endpoint: "throne",
   url: "",
   model: "",
   opus: "",
@@ -164,7 +164,7 @@ const draftOf = (profile: Profile): Draft => ({
 
 /** Where a profile sends its sessions, in words. */
 export const endpointText = (baseUrl: string): string =>
-  baseUrl === "lasso" ? "lasso's gateway" : baseUrl === "" ? "Claude Code's own" : baseUrl
+  baseUrl === "throne" ? "throne's gateway" : baseUrl === "" ? "Claude Code's own" : baseUrl
 
 const ProfilesSectionModel = Schema.Struct({
   profiles: Schema.NullOr(Schema.Array(Profile)),
@@ -179,7 +179,7 @@ const ProfilesSectionModel = Schema.Struct({
 /**
  * Settings › Agents › Profiles: named sets of environment variables for agents and
  * bots that should not run on the person's Claude Code subscription: where
- * their sessions go (lasso's gateway, Claude Code's own endpoint, or a URL),
+ * their sessions go (throne's gateway, Claude Code's own endpoint, or a URL),
  * the model each alias asks for, an optional token, and more variables.
  */
 export const ProfilesSection = Html.component({
@@ -231,8 +231,8 @@ export const ProfilesSection = Html.component({
       const { draft, busy, editing } = $.model
       if (busy || editing === null) return $.model
       if (draft.name.trim() === "") return $.evolve({ error: "Give the profile a name." })
-      if (draft.endpoint === "lasso" && draft.model.trim() === "")
-        return $.evolve({ error: "On lasso's gateway a profile needs its main model." })
+      if (draft.endpoint === "throne" && draft.model.trim() === "")
+        return $.evolve({ error: "On throne's gateway a profile needs its main model." })
       if (draft.endpoint === "url" && !/^https?:\/\//.test(draft.url.trim()))
         return $.evolve({ error: "The endpoint is an http:// or https:// address." })
       return $.evolve({ busy: true, error: null }).run(SaveProfile.make({ draft }))
@@ -257,7 +257,7 @@ export const ProfilesSection = Html.component({
   },
   view: (h, model) => {
     const { draft } = model
-    const gateway = draft.endpoint === "lasso"
+    const gateway = draft.endpoint === "throne"
     const hasToken = draft.authTokenSet || draft.authToken !== ""
     const field = (key: "name" | "url", label: string, placeholder: string) =>
       FormRow(
@@ -284,10 +284,10 @@ export const ProfilesSection = Html.component({
             value: draft[key],
             source: {
               kind: "claude",
-              scope: draft.endpoint === "lasso" ? "gateway" : draft.endpoint,
+              scope: draft.endpoint === "throne" ? "gateway" : draft.endpoint,
               providers: h.props.providers,
               description: gateway
-                ? "Choose a model from lasso’s gateway or enter a provider/model ID."
+                ? "Choose a model from throne’s gateway or enter a provider/model ID."
                 : draft.endpoint === "url"
                   ? "Enter the model ID your endpoint accepts."
                   : "Choose an alias or enter a Claude model ID.",
@@ -321,10 +321,10 @@ export const ProfilesSection = Html.component({
               label: "Endpoint",
               items: [
                 {
-                  label: "lasso's gateway",
+                  label: "throne's gateway",
                   on: gateway,
-                  message: M.PickedEndpoint({ endpoint: "lasso" }),
-                  key: "lasso",
+                  message: M.PickedEndpoint({ endpoint: "throne" }),
+                  key: "throne",
                 },
                 {
                   label: "Claude Code's own",
@@ -343,7 +343,7 @@ export const ProfilesSection = Html.component({
             Hint(
               h,
               gateway
-                ? "Models as provider/model, served by lasso's gateway (Settings › Models)."
+                ? "Models as provider/model, served by throne's gateway (Settings › Models)."
                 : draft.endpoint === "claude"
                   ? "Claude Code's own endpoint, with its models remapped."
                   : "An Anthropic-compatible endpoint.",
@@ -381,10 +381,10 @@ export const ProfilesSection = Html.component({
               .on("input", ({ value }) => M.Edited({ slot: "tokenInput", value })),
             Hint(
               h,
-              "Use a 1Password reference (op://vault/item/field) or paste a token. Lasso stores pasted tokens unencrypted in its local database.",
+              "Use a 1Password reference (op://vault/item/field) or paste a token. Throne stores pasted tokens unencrypted in its local database.",
               gateway && " The gateway doesn’t need a token.",
               draft.authToken.startsWith("env:") &&
-                " This existing reference reads from the lasso server’s environment.",
+                " This existing reference reads from the throne server’s environment.",
             ),
           ),
           FormRow(

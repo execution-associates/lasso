@@ -1,4 +1,4 @@
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { digest } from "./share-edge.ts"
 import type { CfAccounts, CloudflareApi } from "./cf-accounts.ts"
 import { publicHostname } from "./cloudflare.ts"
@@ -6,8 +6,8 @@ import { settingValue } from "./server-settings.ts"
 
 export async function shareOrigin(db: Db) {
   return publicHostname({
-    LASSO_PUBLIC_HOSTNAME: (await settingValue(db, "LASSO_PUBLIC_HOSTNAME")) || undefined,
-    LASSO_HOSTNAMES: await settingValue(db, "LASSO_HOSTNAMES"),
+    THRONE_PUBLIC_HOSTNAME: (await settingValue(db, "THRONE_PUBLIC_HOSTNAME")) || undefined,
+    THRONE_HOSTNAMES: await settingValue(db, "THRONE_HOSTNAMES"),
   })
 }
 

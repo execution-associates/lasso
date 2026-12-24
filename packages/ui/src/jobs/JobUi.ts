@@ -1,7 +1,7 @@
-// A job's UI tab (its spec.ui): a json-render spec drawn with lasso's own
-// components, its state the spec's own under lasso's (the job, its runs, its
+// A job's UI tab (its spec.ui): a json-render spec drawn with throne's own
+// components, its state the spec's own under throne's (the job, its runs, its
 // last output, read every 3 seconds); or an HTML document in a sandboxed
-// frame, told the same through window.lasso.job (ui-bridge.js on the server).
+// frame, told the same through window.throne.job (ui-bridge.js on the server).
 import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import type { View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
@@ -11,7 +11,7 @@ import {
   resolveElementProps,
   type PropResolutionContext,
 } from "@json-render/core"
-import type { JobUi as Ui, JobUiElement, JobUiSpec } from "@lasso/protocol"
+import type { JobUi as Ui, JobUiElement, JobUiSpec } from "@throne/protocol"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { AppRoute, href, runRoute } from "../routes.ts"
 import { Badge, type BadgeTone } from "../ui/Badge.ts"
@@ -146,7 +146,7 @@ const Props = Schema.Struct({
 })
 type Props = typeof Props.Type
 
-const lassoState = (
+const throneState = (
   props: Props,
   model: {
     readonly runs: ReadonlyArray<RunSummary>
@@ -186,8 +186,8 @@ const runToWake = (
 /**
  * The document's frame: loads its address, posts it the job, and runs what it
  * asks. The frame can navigate itself to any page, as opaque as the document
- * lasso served, so neither the origin nor the source tells them apart:
- * lasso's document is given a key in its address (ui.ts puts it in the
+ * throne served, so neither the origin nor the source tells them apart:
+ * throne's document is given a key in its address (ui.ts puts it in the
  * bridge), and the load that says "ready" with it is handed a MessageChannel
  * port. Everything after goes over that port, which a page the frame goes on
  * to never has.
@@ -212,7 +212,7 @@ const UiFrame = Mount.makeStream(
         let job = ""
         let url = ""
         let port: MessagePort | undefined
-        const post = (payload: object) => port?.postMessage({ lassoJob: 1, ...payload })
+        const post = (payload: object) => port?.postMessage({ throneJob: 1, ...payload })
         const runsOf = () =>
           (JSON.parse(data) as { runs?: Array<{ id: string; status: string }> }).runs ?? []
         const answer = (id: unknown, run: () => Promise<unknown>) =>
@@ -231,7 +231,7 @@ const UiFrame = Mount.makeStream(
           )
         const asked = (event: MessageEvent) => {
           const message = event.data as Record<string, unknown> | null
-          if (!message || message.lassoJob !== 1) return
+          if (!message || message.throneJob !== 1) return
           if (message.type === "refresh") answer(message.id, async () => null)
           else if (message.type === "run")
             answer(message.id, async () => {
@@ -250,13 +250,13 @@ const UiFrame = Mount.makeStream(
         const listen = (event: MessageEvent) => {
           if (event.source !== frame.contentWindow) return
           const message = event.data as Record<string, unknown> | null
-          if (!message || message.lassoJob !== 1 || message.type !== "ready") return
+          if (!message || message.throneJob !== 1 || message.type !== "ready") return
           if (message.key !== key) return
           port?.close()
           const channel = new MessageChannel()
           port = channel.port1
           port.onmessage = asked
-          frame.contentWindow?.postMessage({ lassoJob: 1, type: "port", key }, "*", [channel.port2])
+          frame.contentWindow?.postMessage({ throneJob: 1, type: "port", key }, "*", [channel.port2])
           post({ type: "data", data: JSON.parse(data) })
         }
         yield* Effect.acquireRelease(
@@ -796,7 +796,7 @@ export const JobUi = Html.component({
       }),
     Set: ($, { path, value, change, scope }) => {
       const own = applyOps($.model.own as State, [{ path, value }])
-      const state = { ...own, ...lassoState($.props, $.model) }
+      const state = { ...own, ...throneState($.props, $.model) }
       const bindings = [
         ...bindingsFor({ change }, "change", {
           stateModel: state,
@@ -816,7 +816,7 @@ export const JobUi = Html.component({
         Act.make({
           job: $.props.name,
           bindings,
-          state: { ...($.model.own as State), ...lassoState($.props, $.model) },
+          state: { ...($.model.own as State), ...throneState($.props, $.model) },
           depth: 0,
         }),
       ),
@@ -824,7 +824,7 @@ export const JobUi = Html.component({
       const changes = ops as ReadonlyArray<Op>
       const own = applyOps($.model.own as State, changes)
       const model = { ...$.model, ...(started === null ? {} : { started }) }
-      const state = { ...own, ...lassoState($.props, model) }
+      const state = { ...own, ...throneState($.props, model) }
       // What the actions changed fires the watchers on it, a few levels deep at most.
       const watchers =
         depth >= 3
@@ -872,12 +872,12 @@ export const JobUi = Html.component({
           UiFrame({
             url: `/api/jobs/${encodeURIComponent(props.name)}/ui?v=${props.revision}`,
             job: props.name,
-            data: JSON.stringify(lassoState(props, model)),
+            data: JSON.stringify(throneState(props, model)),
           }),
         )
     const spec = specOf(props.ui)
     if (!spec) return h.p.class("text-13 text-muted").children("This job has no UI.")
-    const state: State = { ...(model.own as State), ...lassoState(props, model) }
+    const state: State = { ...(model.own as State), ...throneState(props, model) }
     return h.div
       .class(cx("job-ui flex min-w-0 flex-col gap-3", model.pending > 0 && "opacity-80"))
       .attr("aria-busy", model.pending > 0 ? "true" : undefined)

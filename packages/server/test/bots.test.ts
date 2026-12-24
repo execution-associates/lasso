@@ -1,7 +1,7 @@
 import { makeSessionMod } from "../src/session-mod.ts"
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import type { Fleet, Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Fleet, Terminal } from "@throne/protocol"
 import {
   BotError,
   Bots,
@@ -34,7 +34,7 @@ const terminal = (address: string, bot: string): Terminal => ({
   status: null,
   statusMs: null,
   turn: 0,
-  labels: { "lasso.kind": "bot", "lasso.bot": bot },
+  labels: { "throne.kind": "bot", "throne.bot": bot },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -73,12 +73,12 @@ async function world(
         return [...entries()].map(([key, one]) => ({
           name: key,
           secret: one.secret,
-          provider: one.secret ? "lasso" : "plain",
+          provider: one.secret ? "throne" : "plain",
         }))
       },
       set: async (key, value, secret = true) => {
         entries().set(key, { value, secret })
-        return { name: key, secret, provider: secret ? "lasso" : "plain" }
+        return { name: key, secret, provider: secret ? "throne" : "plain" }
       },
       get: async (key) => {
         if (name === "unreadable") throw new Error("fnox unavailable")
@@ -108,7 +108,7 @@ async function world(
       const machine = typeof params.on === "string" ? `${params.on}/` : ""
       const address = `${machine}t${next++}`
       terminals.push(
-        terminal(address, (params.labels as Record<string, string>)["lasso.bot"] ?? ""),
+        terminal(address, (params.labels as Record<string, string>)["throne.bot"] ?? ""),
       )
       return { address }
     },
@@ -128,23 +128,23 @@ async function world(
     },
     tap: async (spec) => (spec.machine ? undefined : tapped),
     omp: async () => ({
-      extension: "/home/.lasso/omp/chat/lasso.js",
-      overlay: "/home/.lasso/omp/bot.yml",
+      extension: "/home/.throne/omp/chat/throne.js",
+      overlay: "/home/.throne/omp/bot.yml",
       note: "how channels reach you",
-      env: { LASSO_URL: "http://127.0.0.1:8390" },
+      env: { THRONE_URL: "http://127.0.0.1:8390" },
     }),
     importClaude: async (spec, configDir, session) => {
       imports.push([spec.name, session])
       configs.push(configDir)
       return spec.name === "never-claude" ? null : `/omp/sessions/${spec.name}-imported.jsonl`
     },
-    mcpNames: async () => ["lasso-chat", "whatsapp-channel"],
+    mcpNames: async () => ["throne-chat", "whatsapp-channel"],
     pushEnv: async (spec) => {
       if (spec.name === "unprovisioned") throw new Error("no .mcp.json")
       return {
-        LASSO_URL: "http://127.0.0.1:8787",
-        LASSO_BOT: spec.name,
-        LASSO_CHANNEL_TOKEN: `token-${spec.name}`,
+        THRONE_URL: "http://127.0.0.1:8787",
+        THRONE_BOT: spec.name,
+        THRONE_CHANNEL_TOKEN: `token-${spec.name}`,
       }
     },
   }
@@ -177,7 +177,7 @@ async function world(
 }
 
 const spec = { name: "jess", folder: "/bots/jess" }
-// Every bot is told what lasso's lines are.
+// Every bot is told what throne's lines are.
 const note = ["--append-system-prompt", botTrustNote]
 // A bot loads only its own folder's MCP servers unless told otherwise.
 const mine = ["claude", "--strict-mcp-config", "--mcp-config", ".mcp.json", ...note]
@@ -189,7 +189,7 @@ test("the launch resumes only a bot that has run, and carries model, channel and
     machine: null,
     model: "opus",
     profile: null,
-    channel: "lasso-chat",
+    channel: "throne-chat",
     args: ["--verbose"],
     autostart: true,
     ownMcpOnly: false,
@@ -304,7 +304,7 @@ test("a bot on a machine runs there, and is found only there", async () => {
   expect((await bots.list())[0]?.terminal).toBe("sandbox/t1")
 })
 
-const claudeEnv = { LASSO_SESSION: "1", MCP_PROTOCOL_NEGOTIATION: "auto" }
+const claudeEnv = { THRONE_SESSION: "1", MCP_PROTOCOL_NEGOTIATION: "auto" }
 
 test("a bot on another machine runs in its folder there, under fnox driven there once it has a store", async () => {
   const { bots, runs, stores } = await world()
@@ -399,7 +399,7 @@ test("a bot inherits the person's connectors only when that is turned off on pur
   ])
 })
 
-test("a bot is launched with the lasso mod when it is installed", async () => {
+test("a bot is launched with the throne mod when it is installed", async () => {
   const { bots, runs } = await world(undefined, async () => "/opt/mod")
   const spec = await bots.save({ name: "modded", folder: "/bots/modded" })
   expect(botArgv(spec, true, "/opt/mod", "session")).toEqual([
@@ -421,7 +421,7 @@ test("a bot's profile adds to the Claude session environment", async () => {
   await bots.save({ name: "lost", folder: "/bots/lost", profile: "gone" })
   await bots.tick()
   const env = (name: string) =>
-    runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
+    runs.find((run) => (run.labels as Record<string, string>)["throne.bot"] === name)?.env
   expect(env("cheap")).toEqual({ ...claudeEnv, ANTHROPIC_MODEL: "deepseek/v4-flash" })
   expect(env("plain")).toEqual(claudeEnv)
   // A profile that does not exist fails the launch, saying why.
@@ -453,13 +453,13 @@ test("a store naming a variable its profile sets fails the launch, since fnox ex
   expect(runs[0]?.env).toMatchObject({ ANTHROPIC_MODEL: "deepseek/v4-flash" })
 })
 
-test("a bot's channels load once each, and lasso-chat, which lasso types into the session, is none", async () => {
+test("a bot's channels load once each, and throne-chat, which throne types into the session, is none", async () => {
   const { bots } = await world()
   const saved = await bots.save({
     name: "many",
     folder: "/bots/many",
-    channel: "lasso-chat",
-    channels: ["gmail-channel", "lasso-chat", "hotline"],
+    channel: "throne-chat",
+    channels: ["gmail-channel", "throne-chat", "hotline"],
     ownMcpOnly: false,
   })
   expect(botArgv(saved, false)).toEqual([
@@ -592,15 +592,15 @@ test("a bot on this machine goes out through the tap while it is up, labelled so
   await bots.save({ name: "direct", folder: "/bots/direct" })
   await bots.tick()
   expect(runs[0]?.env).toEqual(claudeEnv)
-  expect(runs[0]?.labels).not.toHaveProperty("lasso.tap")
+  expect(runs[0]?.labels).not.toHaveProperty("throne.tap")
   setTap(tapEnvFake)
   await bots.save({ name: "tapped", folder: "/bots/tapped" })
   await bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
   await bots.tick()
   const run = (name: string) =>
-    runs.find((one) => (one.labels as Record<string, string>)["lasso.bot"] === name)
+    runs.find((one) => (one.labels as Record<string, string>)["throne.bot"] === name)
   expect(run("tapped")?.env).toEqual({ ...claudeEnv, ...tapEnvFake })
-  expect(run("tapped")?.labels).toMatchObject({ "lasso.tap": "1" })
+  expect(run("tapped")?.labels).toMatchObject({ "throne.tap": "1" })
   // A profile that keeps Anthropic's endpoint goes through it too.
   expect(run("cheap")?.env).toMatchObject({ ...tapEnvFake, ANTHROPIC_MODEL: "deepseek/v4-flash" })
 })
@@ -627,7 +627,7 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
   expect(runs).toHaveLength(6)
   for (const run of runs) {
     expect(run.env as Record<string, string>).not.toHaveProperty("HTTPS_PROXY")
-    expect((run.labels as Record<string, string>)["lasso.tap"]).toBeUndefined()
+    expect((run.labels as Record<string, string>)["throne.tap"]).toBeUndefined()
   }
 })
 
@@ -636,13 +636,13 @@ test("the supervisor reconciles gateway servers on each launch and records the n
   const { bots, runs, advance, crash } = await world(async () => names)
   await bots.save(spec)
   await bots.tick()
-  expect(runs[0]?.labels).toMatchObject({ "lasso.gatewayServers": "notion,skills" })
+  expect(runs[0]?.labels).toMatchObject({ "throne.gatewayServers": "notion,skills" })
   advance(120_000)
   names = []
   crash()
   await bots.tick()
   expect(runs).toHaveLength(2)
-  expect(runs[1]?.labels).not.toHaveProperty("lasso.gatewayServers")
+  expect(runs[1]?.labels).not.toHaveProperty("throne.gatewayServers")
 })
 
 test("a malformed MCP file or failed gateway write does not block strict bot launches", async () => {
@@ -653,7 +653,7 @@ test("a malformed MCP file or failed gateway write does not block strict bot lau
     await bots.save(spec)
     await bots.tick()
     expect(runs).toHaveLength(1)
-    expect(runs[0]?.labels).not.toHaveProperty("lasso.gatewayServers")
+    expect(runs[0]?.labels).not.toHaveProperty("throne.gatewayServers")
     expect(runs[0]?.argv).toContain("--strict-mcp-config")
     if (error instanceof InvalidMcpFile) expect(runs[0]?.argv).toContain('{"mcpServers":{}}')
     expect(bots.gatewayProblems.has(spec.name)).toBe(true)
@@ -670,11 +670,11 @@ test("a remote bot selects its mod using its own fnox config on start and restar
       return {
         code: 0,
         stdout: Buffer.from(
-          `lasso-mod-result:{"home":"/remote","path":"/remote/.lasso/mod/${digest}"}`,
+          `throne-mod-result:{"home":"/remote","path":"/remote/.throne/mod/${digest}"}`,
         ).toString("base64"),
       } as T
     },
-    { LASSO_MOD_DIR: `${import.meta.dir}/../../../mod` },
+    { THRONE_MOD_DIR: `${import.meta.dir}/../../../mod` },
   )
   const { bots, runs } = await world(undefined, sessionMod)
   await bots.save({ name: "boxed", folder: "/home/dev/bot", machine: "mini" })
@@ -687,7 +687,7 @@ test("a remote bot selects its mod using its own fnox config on start and restar
   for (const probe of probes) {
     expect(probe.on).toBe("mini")
     expect(probe.cwd).toBe("/home/dev/bot")
-    expect(probe.env).toEqual({ LASSO_SESSION_CONFIG: "/private/config" })
+    expect(probe.env).toEqual({ THRONE_SESSION_CONFIG: "/private/config" })
     expect(JSON.stringify(probe.argv)).not.toContain("/private/config")
     expect(JSON.stringify(probe)).not.toContain("not-for-the-probe")
   }
@@ -695,7 +695,7 @@ test("a remote bot selects its mod using its own fnox config on start and restar
   for (const run of runs) {
     const argv = run.argv as string[]
     expect(argv.slice(0, 4)).toEqual(["fnox", "exec", "--", "claude"])
-    expect(argv[argv.indexOf("--plugin-dir") + 1]).toMatch(/^\/remote\/\.lasso\/mod\/[a-f0-9]{64}$/)
+    expect(argv[argv.indexOf("--plugin-dir") + 1]).toMatch(/^\/remote\/\.throne\/mod\/[a-f0-9]{64}$/)
   }
   expect(JSON.stringify(runs)).not.toContain("/private/config")
 })
@@ -707,7 +707,7 @@ test("a bot checks the default configuration if fnox cannot list or read the con
     async () => {
       throw new Error("unexpected remote")
     },
-    { LASSO_MOD_DIR: root, CLAUDE_CONFIG_DIR: `${root}/empty` },
+    { THRONE_MOD_DIR: root, CLAUDE_CONFIG_DIR: `${root}/empty` },
     (line) => logs.push(line),
   )
   const { bots, runs, stores } = await world(undefined, mod)
@@ -718,32 +718,32 @@ test("a bot checks the default configuration if fnox cannot list or read the con
   await bots.tick()
   expect(runs).toHaveLength(2)
   for (const run of runs) expect(run.argv).toContain(root)
-  expect(logs).toEqual(["lasso mod on local: could not read fnox config, checking the default"])
+  expect(logs).toEqual(["throne mod on local: could not read fnox config, checking the default"])
 })
 
-test("a bot whose channels push through lasso hands them its relay's address and token as it starts", async () => {
+test("a bot whose channels push through throne hands them its relay's address and token as it starts", async () => {
   const { bots, runs } = await world()
   await bots.save({ name: "plain", folder: "/bots/plain" })
-  const chat = { channel: "lasso-chat", pushViaLasso: true }
+  const chat = { channel: "throne-chat", pushViaThrone: true }
   await bots.save({ name: "pushing", folder: "/bots/pushing", ...chat })
   await bots.save({ name: "unprovisioned", folder: "/bots/u", ...chat })
-  // Without lasso-chat as its channel a pushed event would reach no session.
-  await bots.save({ name: "chatless", folder: "/bots/c", pushViaLasso: true })
+  // Without throne-chat as its channel a pushed event would reach no session.
+  await bots.save({ name: "chatless", folder: "/bots/c", pushViaThrone: true })
   await bots.tick()
   const env = (name: string) =>
-    runs.find((run) => (run.labels as Record<string, string>)["lasso.bot"] === name)?.env
+    runs.find((run) => (run.labels as Record<string, string>)["throne.bot"] === name)?.env
   expect(env("plain")).toEqual(claudeEnv)
   expect(env("pushing")).toEqual({
     ...claudeEnv,
-    LASSO_URL: "http://127.0.0.1:8787",
-    LASSO_BOT: "pushing",
-    LASSO_CHANNEL_TOKEN: "token-pushing",
+    THRONE_URL: "http://127.0.0.1:8787",
+    THRONE_BOT: "pushing",
+    THRONE_CHANNEL_TOKEN: "token-pushing",
   })
   // What it cannot be handed costs the push, never the launch.
   expect(env("unprovisioned")).toEqual(claudeEnv)
   expect(env("chatless")).toEqual(claudeEnv)
-  expect((await bots.spec("pushing")).pushViaLasso).toBe(true)
-  expect((await bots.spec("plain")).pushViaLasso).toBe(false)
+  expect((await bots.spec("pushing")).pushViaThrone).toBe(true)
+  expect((await bots.spec("plain")).pushViaThrone).toBe(false)
 })
 
 test("the bot's own terminal is its newest live one on its machine, and unknown while herdr-core is not reached", async () => {
@@ -778,14 +778,14 @@ test("an omp bot's Claude Code arguments are omp's: effort is thinking, bypass i
   ).toEqual(["--auto-approve", "--thinking", "low", "--verbose"])
 })
 
-test("an omp bot runs omp with lasso's extension, its model and its own servers, and pushes through lasso", async () => {
+test("an omp bot runs omp with throne's extension, its model and its own servers, and pushes through throne", async () => {
   const { bots, runs } = await world()
   await bots.save({
     name: "flaco",
     folder: "/bots/flaco",
     harness: "omp",
     model: "refuseless/deepseek-v4.1-flash-1214",
-    channel: "lasso-chat",
+    channel: "throne-chat",
     channels: ["whatsapp-channel"],
     args: ["--permission-mode", "bypassPermissions", "--effort", "low"],
   })
@@ -796,9 +796,9 @@ test("an omp bot runs omp with lasso's extension, its model and its own servers,
     "omp",
     // Its channel servers keep running while it does (omp-bots.ts).
     "--config",
-    "/home/.lasso/omp/bot.yml",
+    "/home/.throne/omp/bot.yml",
     "--extension",
-    "/home/.lasso/omp/chat/lasso.js",
+    "/home/.throne/omp/chat/throne.js",
     "--append-system-prompt",
     "how channels reach you",
     "--session-id",
@@ -806,24 +806,24 @@ test("an omp bot runs omp with lasso's extension, its model and its own servers,
     "--model",
     "refuseless/deepseek-v4.1-flash-1214",
     "--only-mcp",
-    "lasso-chat,whatsapp-channel",
+    "throne-chat,whatsapp-channel",
     "--auto-approve",
     "--thinking",
     "low",
   ])
-  expect((run!.labels as Record<string, string>)["lasso.harness"]).toBe("omp")
-  // Its channel servers can only reach omp through lasso, so they always push there.
+  expect((run!.labels as Record<string, string>)["throne.harness"]).toBe("omp")
+  // Its channel servers can only reach omp through throne, so they always push there.
   expect(run!.env).toEqual({
-    LASSO_SESSION: "1",
-    LASSO_URL: "http://127.0.0.1:8390",
-    LASSO_BOT: "flaco",
-    LASSO_CHANNEL_TOKEN: "token-flaco",
+    THRONE_SESSION: "1",
+    THRONE_URL: "http://127.0.0.1:8390",
+    THRONE_BOT: "flaco",
+    THRONE_CHANNEL_TOKEN: "token-flaco",
   })
 })
 
 test("a bot moved to omp brings its Claude Code conversation over once, then resumes its omp session", async () => {
   const { bots, runs, imports } = await world()
-  await bots.save({ name: "flaco", folder: "/bots/flaco", channel: "lasso-chat" })
+  await bots.save({ name: "flaco", folder: "/bots/flaco", channel: "throne-chat" })
   await bots.tick()
   expect(runs[0]!.argv).toContain("claude")
   const saved = await bots.spec("flaco")
@@ -907,7 +907,7 @@ test("an omp bot runs on this machine only, and a harness is claude or omp", asy
   expect((await bots.spec("plain")).harness).toBe("claude")
 })
 
-test("a launch whose lasso-chat entry was written is labelled as hearing typed lines", async () => {
+test("a launch whose throne-chat entry was written is labelled as hearing typed lines", async () => {
   const answers = new Map([
     ["hears", async () => true],
     ["unconnected", async () => false],
@@ -926,12 +926,12 @@ test("a launch whose lasso-chat entry was written is labelled as hearing typed l
   for (const name of answers.keys()) await bots.save({ name, folder: `/bots/${name}` })
   await bots.tick()
   const labels = (name: string) =>
-    runs.findLast((one) => (one.labels as Record<string, string>)["lasso.bot"] === name)?.labels
-  expect(labels("hears")).toMatchObject({ "lasso.chat": "lines" })
-  expect(labels("unconnected")).not.toHaveProperty("lasso.chat")
+    runs.findLast((one) => (one.labels as Record<string, string>)["throne.bot"] === name)?.labels
+  expect(labels("hears")).toMatchObject({ "throne.chat": "lines" })
+  expect(labels("unconnected")).not.toHaveProperty("throne.chat")
   // It starts all the same.
   expect(labels("broken")).toBeDefined()
-  expect(labels("broken")).not.toHaveProperty("lasso.chat")
+  expect(labels("broken")).not.toHaveProperty("throne.chat")
   // Every start writes it again, a restart included.
   advance(120_000)
   crash()

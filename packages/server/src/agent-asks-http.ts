@@ -1,23 +1,23 @@
 // Agent asks over HTTP and on `/mcp` (agent-asks.ts holds them).
 //
 // `/api/agent-asks/mine…` is the asking agent's side. The asker is the
-// terminal the lasso mod names in `X-Lasso-Terminal` (its session's own
-// `$HC_TERMINAL_ID`), with `X-Lasso-Session` (and, outside herdr-core,
-// `X-Lasso-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
+// terminal the throne mod names in `X-Throne-Terminal` (its session's own
+// `$HC_TERMINAL_ID`), with `X-Throne-Session` (and, outside herdr-core,
+// `X-Throne-Title`), never a field the model fills. `/api/agent-asks/:id/wait`,
 // `/api/agent-asks/wait` and `/api/agent-asks/:id/ack` are for
-// `lasso-ask-wait`: the pull beside lasso's own push (ask-delivery.ts).
-// `lasso ask` (`lasso-ask`, ask-cli.ts) is the same side as a command, for an agent or bot on a
+// `throne-ask-wait`: the pull beside throne's own push (ask-delivery.ts).
+// `throne ask` (`throne-ask`, ask-cli.ts) is the same side as a command, for an agent or bot on a
 // harness without Claude's mod: it names its terminal, posts a form, and
-// lasso reads which session that terminal runs.
+// throne reads which session that terminal runs.
 // `/api/agent-asks/mine/open` is what the mod's `/asks` pane lists: the asker's
 // open asks with their options, and its bot's when its terminal runs one.
-// `/api/agent-asks/mine/viewed` tells the mod whether a page of lasso shows its
+// `/api/agent-asks/mine/viewed` tells the mod whether a page of throne shows its
 // asks (its Asks tab), which `/api/agent-asks/viewed` reports.
 // `/api/agent-asks`, `…/:id/answer|drop|reopen` and `…/answers` (a dialog of
 // several questions, answered at once) are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import {
   AgentAsks,
   AskError,
@@ -29,6 +29,7 @@ import {
 import type { AskViews } from "./ask-views.ts"
 import type { Tool } from "./mcp.ts"
 import { pageOf, titleOf } from "./push.ts"
+import { headerOf } from "@throne/protocol"
 
 export interface AgentAskDeps {
   readonly asks: AgentAsks
@@ -38,18 +39,18 @@ export interface AgentAskDeps {
   /**
    * The session a terminal runs now (Claude Code's or omp's). A wait by a
    * resumed agent's terminal finds the asks its session filed, and an asker
-   * that names only its terminal (lasso-ask) is given the session lasso
+   * that names only its terminal (throne-ask) is given the session throne
    * reads there, so its answer is pushed.
    */
   readonly session?: (address: string) => Promise<string | undefined>
-  /** Whether lasso types settled asks into their askers' terminals (ask-delivery.ts). */
+  /** Whether throne types settled asks into their askers' terminals (ask-delivery.ts). */
   readonly pushes?: () => boolean
   /**
    * The open asks of the bot a terminal runs, as chat holds them (a bot's ask
    * is chat's), and none for any other terminal: `/asks` in a bot's session.
    */
   readonly botAsks?: (address: string) => Promise<ReadonlyArray<unknown>>
-  /** Which terminals' asks a page of lasso has on screen (ask-views.ts). */
+  /** Which terminals' asks a page of throne has on screen (ask-views.ts). */
   readonly views?: AskViews
 }
 
@@ -57,7 +58,7 @@ export interface AgentAskDeps {
 const terminalRule = /^([A-Za-z0-9._-]{1,64}\/)?t[0-9a-z]{1,32}$/
 
 /**
- * How a new ask's answer reaches its asker: `push` when lasso will type it
+ * How a new ask's answer reaches its asker: `push` when throne will type it
  * into the asker's terminal (a session in one of herdr-core's terminals that
  * filed it with ask_user), else `pull`.
  */
@@ -67,7 +68,7 @@ export const deliveryOf = (asker: Asker, hook: boolean, pushes: boolean): "push"
     : "pull"
 
 const deliveryNote = {
-  push: "lasso types one line into your terminal once this is settled, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` for their own words), or `<ask_id> dismissed` / `expired`. No Monitor is needed; go on with other work. wait_command prints the same line, should you want to wait on it.",
+  push: "throne types one line into your terminal once this is settled, as a message to you: `[throne inbox] <ask_id> answered <choice> <text>` (choice `-` for their own words), or `<ask_id> dismissed` / `expired`. No Monitor is needed; go on with other work. wait_command prints the same line, should you want to wait on it.",
   pull: "nothing is typed into this session: wait with wait_command (it prints one line once this is settled, then exits), or read it with get_ask.",
 }
 
@@ -87,9 +88,9 @@ const seconds = (raw: string | null, fallback: number): number => {
 
 /** The asking agent, from the headers the mod sends; undefined without one. */
 export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): Asker | undefined {
-  const terminal = (request.headers.get("x-lasso-terminal") ?? "").trim()
-  const session = (request.headers.get("x-lasso-session") ?? "").trim().slice(0, 100)
-  const given = (request.headers.get("x-lasso-title") ?? "").trim().slice(0, 200)
+  const terminal = (headerOf(request.headers, "x-throne-terminal") ?? "").trim()
+  const session = (headerOf(request.headers, "x-throne-session") ?? "").trim().slice(0, 100)
+  const given = (headerOf(request.headers, "x-throne-title") ?? "").trim().slice(0, 200)
   if (terminalRule.test(terminal)) {
     const found = terminals.find((one) => one.address === terminal)
     return {
@@ -108,7 +109,7 @@ export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): A
 
 /**
  * The asker with the session its terminal runs, when it named a terminal and
- * no session: lasso reads it (transcript.ts), so the answer can follow it.
+ * no session: throne reads it (transcript.ts), so the answer can follow it.
  */
 export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Asker> {
   if ((asker.session ?? "") !== "" || !terminalRule.test(asker.address)) return asker
@@ -117,7 +118,7 @@ export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Ask
 }
 
 /**
- * An ask's fields from a form (`lasso-ask`, a shell's curl, which has no JSON
+ * An ask's fields from a form (`throne-ask`, a shell's curl, which has no JSON
  * to write): `option` repeats, the flags are 1 or 0.
  */
 export function formAsk(text: string): Record<string, unknown> {
@@ -245,7 +246,7 @@ function groupAnswersOf(raw: unknown): GroupAnswer[] {
 }
 
 /** The command that waits for one ask and prints its line. */
-export const waitCommand = (id: string): string => `lasso-ask-wait ${id}`
+export const waitCommand = (id: string): string => `throne-ask-wait ${id}`
 
 /** `/api/agent-asks…`, or undefined for any other path. */
 export async function serveAgentAsks(
@@ -308,7 +309,7 @@ export async function serveAgentAsks(
       }
       if (verb === "drop") return json({ ask: await asks.drop(id) })
       if (verb === "reopen") return json({ ask: await asks.reopen(id) })
-      // lasso-ask-wait printed this ask's line: it has reached its agent.
+      // throne-ask-wait printed this ask's line: it has reached its agent.
       if (verb === "ack") return json({ ask_id: id, delivered: await asks.delivered(id, "pull") })
     }
 
@@ -328,7 +329,7 @@ export async function serveAgentAsks(
       const terminal = url.searchParams.get("terminal") ?? ""
       if (terminal === "") throw new AskError("terminal is the asking agent's $HC_TERMINAL_ID")
       const wait = seconds(url.searchParams.get("timeout"), WAIT_MAX_S) * 1000
-      // What is settled and not yet delivered: lasso keeps the place, the caller acknowledges.
+      // What is settled and not yet delivered: throne keeps the place, the caller acknowledges.
       if (url.searchParams.get("undelivered") === "1") {
         const session = terminalRule.test(terminal)
           ? await deps.session?.(terminal).catch(() => undefined)
@@ -351,7 +352,7 @@ export async function serveAgentAsks(
     const asker = askerOf(request, deps.terminals())
     if (!asker) {
       throw new AskError(
-        "no asker: this is called by the lasso mod, which sends its session's $HC_TERMINAL_ID",
+        "no asker: this is called by the throne mod, which sends its session's $HC_TERMINAL_ID",
       )
     }
     if (parts.length === 1 && method === "POST") {
@@ -394,7 +395,7 @@ export async function serveAgentAsks(
         viewed: deps.views?.viewed(asker.address) ?? false,
       })
     }
-    // Whether a page of lasso shows the asker's asks: answers once that is not
+    // Whether a page of throne shows the asker's asks: answers once that is not
     // `known` (0 or 1), or after `timeout` seconds (20).
     if (parts.length === 2 && parts[1] === "viewed" && method === "GET") {
       const known = url.searchParams.get("known") === "1"
@@ -427,13 +428,13 @@ export async function serveAgentAsks(
   }
 }
 
-// ---- the same, as tools on lasso's /mcp (claude.ai and other MCP clients)
+// ---- the same, as tools on throne's /mcp (claude.ai and other MCP clients)
 
-/** The Claude Code session a mod's hook asks for, on a machine whose lasso is not on its loopback. */
+/** The Claude Code session a mod's hook asks for, on a machine whose throne is not on its loopback. */
 const sessionSchema = {
   type: "object",
   description:
-    "Set by lasso's Claude Code mod, from its hooks: the Claude Code session that asks, by its id, and what the card calls it. Leave it out when you ask for yourself.",
+    "Set by throne's Claude Code mod, from its hooks: the Claude Code session that asks, by its id, and what the card calls it. Leave it out when you ask for yourself.",
   properties: { id: { type: "string" }, title: { type: "string" } },
   required: ["id"],
 }
@@ -455,14 +456,14 @@ export function mcpAsker(args: Record<string, unknown>, caller: Asker): Asker {
   return { address: `session:${session}`, title: given || "A Claude Code session", session }
 }
 
-/** How long a new ask waits for lasso to find the terminal running its session. */
+/** How long a new ask waits for throne to find the terminal running its session. */
 const FIND_MS = 5000
 
 /**
  * The asker of an agent's own ask, once it named only its session (the mod does,
  * through the connector): the terminal running that session, so the ask is in
  * that agent's Asks tab and its answer is typed there. A session in none of
- * lasso's terminals stays the asker by itself.
+ * throne's terminals stays the asker by itself.
  */
 export async function withTerminal(asker: Asker, deps: AgentAskDeps): Promise<Asker> {
   const { session } = asker
@@ -542,12 +543,12 @@ export const askUserSchema = {
       type: "string",
       enum: ["question", "permission"],
       description:
-        "Set by lasso's Claude Code mod when the ask mirrors a dialog the session shows: a question (answered here or there, whichever is first) or a permission prompt (shown here, answered in that session's terminal). Leave it out otherwise.",
+        "Set by throne's Claude Code mod when the ask mirrors a dialog the session shows: a question (answered here or there, whichever is first) or a permission prompt (shown here, answered in that session's terminal). Leave it out otherwise.",
     },
     group: {
       type: "object",
       description:
-        "Set by lasso's Claude Code mod for one question of a dialog of several: the Inbox shows the dialog as one card and sends every answer at once. Leave it out otherwise.",
+        "Set by throne's Claude Code mod for one question of a dialog of several: the Inbox shows the dialog as one card and sends every answer at once. Leave it out otherwise.",
       properties: {
         key: { type: "string" },
         index: { type: "integer", minimum: 0 },
@@ -563,8 +564,8 @@ export const askUserSchema = {
 
 /**
  * ask_user and the rest on /mcp, where the asker is the MCP caller (no terminal
- * of its own), or the session the lasso mod names when its hooks ask through
- * the person's lasso connector from a machine with no lasso of its own.
+ * of its own), or the session the throne mod names when its hooks ask through
+ * the person's throne connector from a machine with no throne of its own.
  */
 export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): ReadonlyArray<Tool> {
   const text = (out: unknown) => JSON.stringify(out, null, 2)
@@ -572,7 +573,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
     {
       name: "ask_user",
       description:
-        "Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only a call lasso can tie to a session in one of its terminals gets `push` into that terminal: a local one with a terminal header, or one lasso's Claude Code mod makes for its session. If you have an `ask_user` tool of your own beside this one, use that. whoami does not bind calls. In omp use the local lasso-ask command for push. For `pull`, use get_ask with wait_seconds; do not file again. Withdraw with withdraw_ask when no longer needed.",
+        "Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only a call throne can tie to a session in one of its terminals gets `push` into that terminal: a local one with a terminal header, or one throne's Claude Code mod makes for its session. If you have an `ask_user` tool of your own beside this one, use that. whoami does not bind calls. In omp use the local throne-ask command for push. For `pull`, use get_ask with wait_seconds; do not file again. Withdraw with withdraw_ask when no longer needed.",
       inputSchema: askUserSchema,
       run: async (args) => {
         const dialog = args.dialog

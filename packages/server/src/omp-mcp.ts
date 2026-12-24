@@ -12,25 +12,38 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { dirname, join } from "node:path"
 import { ActionError } from "./actions.ts"
 import { entries as gatewayEntries } from "./gateway-handoff.ts"
+import { formerName } from "@throne/protocol"
 
 interface File {
   mcpServers?: Record<string, unknown>
-  lassoGateway?: Record<string, string>
-  lassoCreated?: boolean
+  throneGateway?: Record<string, string>
+  throneCreated?: boolean
 }
 
 const object = (x: unknown) => x && typeof x === "object" && !Array.isArray(x)
+
+/** A file written under throne's former name, read by its present one. */
+function present(file: File): File {
+  const old = file as unknown as Record<string, unknown>
+  for (const key of ["throneGateway", "throneCreated"] as const) {
+    const was = formerName(key)
+    if (!(was in old)) continue
+    old[key] ??= old[was]
+    delete old[was]
+  }
+  return file
+}
 
 function read(path: string): File {
   if (!existsSync(path)) return {}
   if (!lstatSync(path).isFile()) throw new ActionError(`Expected a regular file at ${path}`)
   try {
     const file: File = JSON.parse(readFileSync(path, "utf8"))
-    if (object(file) && (file.mcpServers === undefined || object(file.mcpServers))) return file
+    if (object(file) && (file.mcpServers === undefined || object(file.mcpServers))) return present(file)
   } catch {}
   throw new ActionError(`Cannot merge MCP servers into ${path}`)
 }
@@ -75,23 +88,25 @@ export function writeOmpMcp(
     if (!adding) return
     throw error
   }
-  if (!adding && !file.lassoGateway) return
+  if (!adding && !file.throneGateway) return
   const before = JSON.stringify(file)
   const servers = { ...file.mcpServers }
   // Remember just the URLs. A person editing a generated entry takes it over.
-  for (const [id, url] of Object.entries(file.lassoGateway ?? {})) {
+  for (const [id, url] of Object.entries(file.throneGateway ?? {})) {
     if (
       typeof url === "string" &&
       url.startsWith("http://127.0.0.1:") &&
-      Bun.deepEquals(servers[id], {
-        type: "http",
-        url,
-        headers: { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" },
-      })
+      ["X-Throne-Terminal", formerName("X-Throne-Terminal")].some((header) =>
+        Bun.deepEquals(servers[id], {
+          type: "http",
+          url,
+          headers: { [header]: "${HC_TERMINAL_ID}" },
+        }),
+      )
     )
       delete servers[id]
   }
-  delete file.lassoGateway
+  delete file.throneGateway
   const managed: Record<string, string> = {}
   const alternate = names.find((n) => n !== name)!
   const own = new Set(Object.keys(servers))
@@ -112,14 +127,14 @@ export function writeOmpMcp(
     servers[id] = entry
     managed[id] = entry.url
   }
-  if (Object.keys(managed).length) file.lassoGateway = managed
+  if (Object.keys(managed).length) file.throneGateway = managed
   if (!Object.keys(servers).length && !file.mcpServers) return
   file.mcpServers = servers
   if (before === JSON.stringify(file)) return
-  if (!existsSync(path)) file.lassoCreated = true
+  if (!existsSync(path)) file.throneCreated = true
   if (
     !Object.keys(servers).length &&
-    file.lassoCreated === true &&
+    file.throneCreated === true &&
     Object.keys(file).length === 2
   ) {
     rmSync(path, { force: true })
@@ -140,7 +155,7 @@ export function writeOmpMcp(
 }
 
 // A project config is shared by all omp processes in this folder. Persist the
-// launch snapshots so an exit while lasso is down can be reconciled too.
+// launch snapshots so an exit while throne is down can be reconciled too.
 export class OmpProjects {
   private readonly pending = new Set<string>()
   constructor(

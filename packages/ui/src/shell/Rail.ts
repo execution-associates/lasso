@@ -2,7 +2,7 @@ import { GroupName, Kicker } from "../ui/Kicker.ts"
 import type { View } from "@effect/ui"
 import { Icon, type IconName } from "../icons.ts"
 import { Html } from "@effect/ui/html"
-import { botParentKey, nestLimit, type Bot, type Terminal, workingFor } from "@lasso/protocol"
+import { botParentKey, nestLimit, type Bot, type Terminal, workingFor } from "@throne/protocol"
 import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
 import { doneItems, doneKey } from "../domain/done.ts"
 import {
@@ -62,7 +62,7 @@ import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, type Movable, Row, rowFoldClass } from "../ui/Row.ts"
 import { areaOfRepo, planCount } from "../plan/lens.ts"
-import type { Mark as HealthMark } from "@lasso/protocol"
+import type { Mark as HealthMark } from "@throne/protocol"
 
 /** Where a list of rows sits: the rail's 8px inset, or a page's padding. */
 export type Inset = "rail" | "page"
@@ -630,7 +630,7 @@ export const BotRows = (
 /**
  * Pinned, in the rail between Now and Agents: the bots, agents and terminals
  * the person pinned, in the order they put them in (dragged, or Alt+↑/↓ on a
- * row), kept by lasso for every device. Each keeps its own row; an agent names
+ * row), kept by throne for every device. Each keeps its own row; an agent names
  * its project, as it has no group here. A row that asks keeps its place, since
  * a list that reorders itself would undo the person's own order.
  */
@@ -825,7 +825,7 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     )
 
 /**
- * Now, lasso's home, as an icon at the top of the folded strip (in the rail,
+ * Now, throne's home, as an icon at the top of the folded strip (in the rail,
  * the wordmark is its link); lit while it is the page on screen.
  */
 const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
@@ -983,7 +983,7 @@ const LogLink = (h: Html.H<AppMessage>, place: Place) => {
     .class("rail-log", buttonClass("icon"), here && "row-here bg-here text-strong")
     .attr("href", href(logRoute))
     .attr("aria-label", "Log")
-    .attr("title", "Log: what passed through lasso")
+    .attr("title", "Log: what passed through throne")
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "history"))
 }
@@ -1018,11 +1018,11 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     .class(
       "rail ground flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
     )
-    .attr("aria-label", "Lasso")
+    .attr("aria-label", "Throne")
     .children(
       h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
         h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
-          // The wordmark is Now's link, lasso's home.
+          // The wordmark is Now's link, throne's home.
           h.a
             .class(
               "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
@@ -1032,7 +1032,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             .attr("title", "Now · ⌘U")
             .attr("aria-keyshortcuts", "Meta+U Control+U")
             .attr("aria-current", place.kind === "now" ? "page" : undefined)
-            .children("Lasso"),
+            .children("Throne"),
           InboxButton(h, model),
         ),
         Places(h, model, place),
@@ -1338,7 +1338,7 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
     .class(
       "rail-strip ground flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
     )
-    .attr("aria-label", "Lasso")
+    .attr("aria-label", "Throne")
     .children(
       NowLink(h, needs, place.kind === "now"),
       InboxButton(h, model, true),

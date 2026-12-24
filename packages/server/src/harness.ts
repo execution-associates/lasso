@@ -6,7 +6,7 @@ export type HarnessId = "claude" | "omp"
 export interface Harness {
   readonly id: HarnessId
   readonly label: string
-  /** Its thinking levels, cheapest first; none for a harness lasso does not set one for. */
+  /** Its thinking levels, cheapest first; none for a harness throne does not set one for. */
   readonly effortLevels: ReadonlyArray<string>
   /** Models to offer: the host's own where it has them, else these. Any id may be typed. */
   readonly models: ReadonlyArray<string>
@@ -32,15 +32,15 @@ export const ompFallbackModels = [
   "anthropic/claude-opus-5",
 ]
 
-/** Claude Code's thinking efforts (`--effort`), as today's lasso offers them. */
+/** Claude Code's thinking efforts (`--effort`), as today's throne offers them. */
 export const claudeEffortLevels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh", "max"]
 
 /**
- * The prompt's border in lasso's Claude Code themes. light-ansi draws it in
+ * The prompt's border in throne's Claude Code themes. light-ansi draws it in
  * white, which a light theme keeps as a fill a shade off its ground (a sent
  * prompt's band is painted with it), and a terminal does not lift a
  * box-drawing line's contrast as it does text, so it vanished: there it is the
- * terminal's red, following whichever lasso theme is showing. dark-ansi draws
+ * terminal's red, following whichever throne theme is showing. dark-ansi draws
  * it white too, flat on a dark ground: there it is Orange County AI's rust.
  */
 export const promptBorders = {
@@ -51,12 +51,12 @@ export const promptBorders = {
 /**
  * Claude Code's theme for one session in launch mode (claude-theme.ts), by the
  * scheme it is shown in: the ANSI variants paint with the terminal's own
- * colours, which are the lasso theme's. Without it Claude Code paints its own
+ * colours, which are the throne theme's. Without it Claude Code paints its own
  * (or a pinned custom) palette, and its dim text can vanish on the ground.
  * Never written to the person's ~/.claude settings: it rides this session's
  * --settings alone.
  *
- * With lasso's look written on the agent's machine (`look`, its folder there),
+ * With throne's look written on the agent's machine (`look`, its folder there),
  * the session paints from the look's theme for the scheme, with its border.
  */
 export const claudeSchemeArgs = (scheme: "light" | "dark", look?: string): ReadonlyArray<string> =>
@@ -69,22 +69,22 @@ export const claudeSchemeArgs = (scheme: "light" | "dark", look?: string): Reado
       ]
     : ["--settings", JSON.stringify({ theme: `${scheme}-ansi` })]
 
-/** Lasso's look for Claude Code in launch mode: a plugin holding a theme per scheme. */
+/** Throne's look for Claude Code in launch mode: a plugin holding a theme per scheme. */
 export const claudeLook = {
-  name: "lasso-look",
+  name: "throne-look",
   files: {
     ".claude-plugin/plugin.json": JSON.stringify({
-      name: "lasso-look",
+      name: "throne-look",
       version: "1.1.0",
-      description: "Lasso's Claude Code themes, one per scheme.",
+      description: "Throne's Claude Code themes, one per scheme.",
     }),
     "themes/light.json": JSON.stringify({
-      name: "Lasso light",
+      name: "Throne light",
       base: "light-ansi",
       overrides: promptBorders.light,
     }),
     "themes/dark.json": JSON.stringify({
-      name: "Lasso dark",
+      name: "Throne dark",
       base: "dark-ansi",
       overrides: promptBorders.dark,
     }),
@@ -125,7 +125,7 @@ export const ompEffortLevel = (level: string): boolean =>
 
 /**
  * A role assignment as an `omp --model` value: a trailing ":<level>" that is
- * one of omp's levels is dropped (lasso has its own effort field), and any
+ * one of omp's levels is dropped (throne has its own effort field), and any
  * other colon is part of the id (openrouter's "…:free").
  */
 export const ompModelSelector = (raw: string): string => {
@@ -215,26 +215,26 @@ export const ompPresetNames = (text: string | undefined): ReadonlyArray<string> 
 
 /** One run's theme and plan settings, encoded as JSON (valid YAML). */
 export const ompOverlayText = (keys: Yaml, what: string): string =>
-  `# lasso's omp overlay for this run: ${what}.\n${JSON.stringify(keys, null, 2)}\n`
+  `# throne's omp overlay for this run: ${what}.\n${JSON.stringify(keys, null, 2)}\n`
 
 /**
  * Local omp sessions can wait in the native ask tool or ask asynchronously.
  */
 export const askCommandNote = [
-  "# Asking the person (lasso's Inbox)",
-  "When you need the person's judgement and must wait, use `ask` with a simple radio group or text field. Lasso mirrors it in their Inbox; the first answer there or in the terminal returns directly from the tool. Do not file a second ask for it.",
+  "# Asking the person (throne's Inbox)",
+  "When you need the person's judgement and must wait, use `ask` with a simple radio group or text field. Throne mirrors it in their Inbox; the first answer there or in the terminal returns directly from the tool. Do not file a second ask for it.",
   "When you can continue other work, ask asynchronously instead. Run this in a shell:",
-  '  lasso-ask "<one clear question>" --why "<short context>" --option "<the answer you would pick>" --option "<another>"',
-  "It prints the ask's id and returns at once: go on with other work. When they answer, lasso types one line into this terminal, as a message to you: `[lasso inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[lasso inbox] <ask_id> dismissed` / `expired`. Act on it once; a line for an ask you have already acted on is a repeat. Dismissed means no.",
-  "Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. `lasso-ask withdraw <ask_id>` takes one back when they answered some other way; `lasso-ask --help` has the rest. Never put secrets in an ask.",
+  '  throne-ask "<one clear question>" --why "<short context>" --option "<the answer you would pick>" --option "<another>"',
+  "It prints the ask's id and returns at once: go on with other work. When they answer, throne types one line into this terminal, as a message to you: `[throne inbox] <ask_id> answered <choice> <text>` (choice `-` when they wrote their own words), or `[throne inbox] <ask_id> dismissed` / `expired`. Act on it once; a line for an ask you have already acted on is a repeat. Dismissed means no.",
+  "Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. `throne-ask withdraw <ask_id>` takes one back when they answered some other way; `throne-ask --help` has the rest. Never put secrets in an ask.",
 ].join("\n")
 
 export interface OmpLaunch {
   readonly skillDirs?: readonly string[]
   readonly prompt: string
-  /** Appended to omp's system prompt (--append-system-prompt): what lasso tells an agent it runs. */
+  /** Appended to omp's system prompt (--append-system-prompt): what throne tells an agent it runs. */
   readonly note?: string | undefined
-  /** The per-launch extension on lasso's own machine. */
+  /** The per-launch extension on throne's own machine. */
   readonly extension?: string | undefined
   readonly preset?: string | undefined
   readonly model?: string | undefined
@@ -248,8 +248,8 @@ export interface OmpLaunch {
 
 /**
  * omp's argv for an agent: --yolo (omp's
- * skip-permissions; lasso's worktrees are isolated already), the overlay
- * first, then the model, thinking, advisor and lasso's note, and the prompt after "--" so
+ * skip-permissions; throne's worktrees are isolated already), the overlay
+ * first, then the model, thinking, advisor and throne's note, and the prompt after "--" so
  * no value-taking flag swallows it.
  */
 /**

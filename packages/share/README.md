@@ -1,6 +1,6 @@
-# Lasso share Worker
+# Throne share Worker
 
-`mise run build:share` produces `dist/worker.mjs` with the shell embedded and `dist/manifest.json` with the initial SQLite migration and binding requirements. Supply the `SHARES` namespace, `FILES` R2 bucket, `MAIL` Email Sending binding, `INSTALL_ID` plain text (eight hexadecimal characters), `HOSTS` JSON map of hostnames to `{slug,from}` (null slug for shared hosts, null sender until Email Sending is ready), and `ACCOUNT_KEY` secret (32 random bytes encoded as lowercase hex). The Worker and bucket use `lasso-share-<INSTALL_ID>`. Apply migration `v1` once. `mise run test` runs local workerd, a mail sink, a fake link and sandbox Chrome.
+`mise run build:share` produces `dist/worker.mjs` with the shell embedded and `dist/manifest.json` with the initial SQLite migration and binding requirements. Supply the `SHARES` namespace, `FILES` R2 bucket, `MAIL` Email Sending binding, `INSTALL_ID` plain text (eight hexadecimal characters), `HOSTS` JSON map of hostnames to `{slug,from}` (null slug for shared hosts, null sender until Email Sending is ready), and `ACCOUNT_KEY` secret (32 random bytes encoded as lowercase hex). The Worker and bucket use `throne-share-<INSTALL_ID>`. Apply migration `v1` once. `mise run test` runs local workerd, a mail sink, a fake link and sandbox Chrome.
 
 ## Control plane
 
@@ -19,11 +19,11 @@ POST JSON under `/_lasso/api/<slug>/` except for raw blob bytes. Slugs match `[a
 
 ## Sockets
 
-Lasso opens signed `GET /_lasso/link/<slug>` over WSS. One link per share. JSON messages use a `type` field.
+Throne opens signed `GET /_lasso/link/<slug>` over WSS. One link per share. JSON messages use a `type` field.
 
 - `event` carries `seq,who,anonymous,name,data,at` and optional `count`. Persist before sending cumulative `ack` with `seq`. Deduplicate by share and sequence. Reconnect replays up to 750 signed and 250 anonymous unacknowledged events. `presence` reports `viewers` and cumulative `dropped`. Treat anonymous events as held by default.
 - `send_page` with `data` fans out as `message`. Send `state` with `id,scope:"shared",op,key` and `value` for set, `prefix` for keys, `rev` for set/delete. `state.result` returns `id,ok` and the result or error. Stale writes return `current`.
-- `state.change` carries `scope,key,rev,source,by` and `value` unless deleted. Reconnect sends all shared entries including tombstones. Both peers advance the page counter to the highest observed revision and increment for local writes. Compare per key by revision, with `lasso` winning ties over `edge`. Send locally authored changes on reconnect. Never reissue an incoming change as a new write. Send `state.ack` with `key,rev` after persisting an edge delete. The edge drops lasso deletes immediately and its own on acknowledgement. Lasso removes its tombstones on acknowledgement. A `state.reject` with `key,rev` suppresses replay of that rejected revision. A shell receiving `load:true` fetches the value with `get` and uses it only if the revision matches. The link gets email attribution. Shells get opaque per-share viewer IDs.
+- `state.change` carries `scope,key,rev,source,by` and `value` unless deleted. Reconnect sends all shared entries including tombstones. Both peers advance the page counter to the highest observed revision and increment for local writes. Compare per key by revision, with `throne` winning ties over `edge`. Send locally authored changes on reconnect. Never reissue an incoming change as a new write. Send `state.ack` with `key,rev` after persisting an edge delete. The edge drops throne deletes immediately and its own on acknowledgement. Throne removes its tombstones on acknowledgement. A `state.reject` with `key,rev` suppresses replay of that rejected revision. A shell receiving `load:true` fetches the value with `get` and uses it only if the revision matches. The link gets email attribution. Shells get opaque per-share viewer IDs.
 
 Guests GET the base and `_shell.js`, POST `{email}` to `_auth/request`, and GET `_auth?t=…` to confirm a one-use link. Same-origin POST to that URL exchanges it. The shell opens `_ws` and receives `hello` with a version capability for `_p/<token>/index.html`. Public documents use an extra `d` capability for private storage. A cookie-free public socket gets an ephemeral identity and cannot persist `mine`. A public Page visit renews the same device’s 30-day cookie when fewer than 15 days remain. A 180-day returning-browser cookie reserves sign-in requests for that address on this share and grants no access. HEAD works on shell and asset routes. Malformed and multiple byte ranges return the full response. Unsatisfiable single ranges return 416. Page assets work without cookies, so treat capability URLs as bearer credentials and keep request URLs out of logs.
 
@@ -38,9 +38,9 @@ The limit is 256 open guest sockets per share and eight per viewer. Anonymous vi
 ## Doc protocol
 
 Set `kind` to `doc` on `access`. The object answers a Doc's `access` with JSON
-`{protocol}`, the Doc protocol version (`docShareProtocol` in `@lasso/docs`). Lasso
+`{protocol}`, the Doc protocol version (`docShareProtocol` in `@throne/docs`). Throne
 invites people and reports a Doc share live only after its Worker reports the version built
-into lasso. A slug keeps its kind. Docs use the same invitations,
+into throne. A slug keeps its kind. Docs use the same invitations,
 path-scoped HttpOnly cookies and management requests as Pages. They have no file manifest,
 Page bridge or event channel. The trusted shell opens `doc` relative to the share base.
 The upgrade requires the share origin. A sandboxed Page has an opaque origin. Each editor
@@ -58,26 +58,26 @@ discards its outstanding frames for a fresh replica; the editor keeps that tab's
 copy. Every other tab, including the same guest's other tabs, gets close 1013, which
 preserves pending edits for retry. Close 1013 also follows a revocation, a full queue,
 typing faster than 40 edits a second after a burst of 256 (counted per guest email), and a
-lasso snapshot that lacks something guests were already sent.
+throne snapshot that lacks something guests were already sent.
 
 Guests see another guest's cursor named by email only on a people-only Doc. On a public
 Doc every guest cursor carries `Guest <n>`, a number tied to the socket; the signed link
 still carries the email.
 
 A guest writes only under Yjs client IDs it introduced, each from that ID's current clock.
-The object keeps the client-to-email binding in SQLite, and lasso keeps its own and also
+The object keeps the client-to-email binding in SQLite, and throne keeps its own and also
 protects the IDs of the owner's open editors. An update wholly known already is a replay
 and succeeds as a no-op. Cursor frames are coalesced per socket to the latest one every
 40 ms. When a guest socket that sent a cursor closes, the object forwards a null state for
-its peer so lasso and the other guests drop it.
+its peer so throne and the other guests drop it.
 
-On the signed link, `doc` carries the tagged frame as base64 `data`. Lasso starts with
+On the signed link, `doc` carries the tagged frame as base64 `data`. Throne starts with
 `snapshot:true`. The object stamps `email` and `level` and assigns an `id` to each edit.
 Awareness also carries `peer` and `clock`. The object stores a confirmed checkpoint, the
 confirmed deltas since it (compacted at 127 deltas or 512 KiB) and an ordered SQLite queue. It pauses editing once the queue reaches 256 edits or 4 MiB, including
 the frame that crosses the threshold. One edit at a time awaits `docAck` with `id` and `ok`.
-Reconnect reapplies queued updates over lasso’s snapshot. Yjs makes duplicate delivery safe.
+Reconnect reapplies queued updates over throne’s snapshot. Yjs makes duplicate delivery safe.
 A negative acknowledgement discards the refused edit, replays the queue and resyncs peers.
-A snapshot that lacks an insertion or deletion of the confirmed state (an owner edit lasso
+A snapshot that lacks an insertion or deletion of the confirmed state (an owner edit throne
 relayed and then lost in a crash) makes every guest take a fresh replica, so guests who
 received it and guests who join later never diverge.

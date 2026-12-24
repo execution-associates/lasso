@@ -1,4 +1,4 @@
-// What the app knows of lasso, as one value: each part comes from its own
+// What the app knows of throne, as one value: each part comes from its own
 // endpoint and is kept whole in the root component, so the views stay pure
 // functions of it. Parts the
 // server cannot answer yet are absent here and drawn as "not available yet"
@@ -13,7 +13,7 @@ import {
   Project,
   Provider,
   Terminal,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Schema } from "effect"
 import { Ask } from "./chat.ts"
 import { ChatEvent } from "./transcript.ts"
@@ -32,7 +32,7 @@ export const UsageLimit = Schema.Struct({
     Schema.Struct({
       remainingUsd: Schema.Number,
       grantUsd: Schema.Number,
-      source: Schema.Literals(["organization", "lasso"]),
+      source: Schema.Literals(["organization", "throne"]),
       error: Schema.optionalKey(Schema.String),
     }),
   ),
@@ -103,7 +103,7 @@ export const World = Schema.Struct({
   terminals: Schema.Array(Terminal),
   bots: Schema.Array(Bot),
   botsLoaded: Schema.Boolean,
-  /** Whether lasso has answered for its providers and its projects: until then an empty list means not read yet. */
+  /** Whether throne has answered for its providers and its projects: until then an empty list means not read yet. */
   providersLoaded: Schema.optionalKey(Schema.Boolean),
   projectsLoaded: Schema.optionalKey(Schema.Boolean),
   /** The bots' asks chat holds for the person: open, or dropped a moment ago. */
@@ -120,7 +120,7 @@ export const World = Schema.Struct({
   projects: Schema.Array(Project),
   usage: Schema.Array(UsageProvider),
   usageAvailable: Availability,
-  /** The next meeting on the person's calendar, when lasso is set up with one (`calendar`). */
+  /** The next meeting on the person's calendar, when throne is set up with one (`calendar`). */
   meeting: Schema.NullOr(Meeting),
   calendar: Availability,
   /** What each agent's folder has changed, read for the agent on screen. */

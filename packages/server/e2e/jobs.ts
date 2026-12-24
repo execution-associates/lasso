@@ -20,8 +20,8 @@ interface Run {
 
 // A step a restart cuts off: its first try writes the script's process group
 // and sleeps, so the test can signal that group as systemd's control-group
-// stop does, together with lasso. Its second try (after the restart) answers.
-const cutOff = `import { job } from "lasso/jobs"
+// stop does, together with throne. Its second try (after the restart) answers.
+const cutOff = `import { job } from "throne/jobs"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 
 export default job({
@@ -53,7 +53,7 @@ export default job({
 `
 
 // Fails its first two runs, then succeeds: settings.retries runs it again.
-const flaky = `import { job } from "lasso/jobs"
+const flaky = `import { job } from "throne/jobs"
 import { appendFileSync, readFileSync } from "node:fs"
 
 export default job({
@@ -67,7 +67,7 @@ export default job({
 })
 `
 
-const code = `import { job } from "lasso/jobs"
+const code = `import { job } from "throne/jobs"
 
 export default job({
   async run({ step }) {
@@ -227,7 +227,7 @@ export async function run(s: System) {
   assert.match(kind("TypeError"), /text-ansi-red/)
   assert.match(kind("passed"), /text-ansi-green/)
 
-  const loop = `import { job, type Workflow } from "lasso/jobs"
+  const loop = `import { job, type Workflow } from "throne/jobs"
     export const workflow = [
       {id:"window", description:"Read pending notes", next:{"Ready":"send","Empty":"record"}},
       {id:"send", description:"Deliver a batch", next:{"More":"window","Done":"record"}},
@@ -280,8 +280,8 @@ export async function run(s: System) {
 }
 
 /**
- * A restart never fails a run: a part whose script is signalled with lasso
- * runs again when lasso starts, and a failed run's retry (settings.retries)
+ * A restart never fails a run: a part whose script is signalled with throne
+ * runs again when throne starts, and a failed run's retry (settings.retries)
  * is kept through the restart and started after it.
  */
 async function restartKeepsRuns(s: System) {
@@ -317,7 +317,7 @@ async function restartKeepsRuns(s: System) {
   }, "the flaky job's first run to fail, its retry due")
   assert.equal(failed.attempt, 1)
   assert.ok(failed.retry_at !== null, "a failed run with retries left is due to run again")
-  // systemd's default stop: the script's group and lasso signalled at once.
+  // systemd's default stop: the script's group and throne signalled at once.
   const stopping = Date.now()
   process.kill(-pgid, "SIGTERM")
   await s.restart()
@@ -347,7 +347,7 @@ async function restartKeepsRuns(s: System) {
   assert.equal(third!.forked_from, second!.id)
   assert.equal(firstAgain!.retry_at, null)
   assert.equal(third!.retry_at, null)
-  // Due while lasso was stopping: the retry was kept, and started after it.
+  // Due while throne was stopping: the retry was kept, and started after it.
   assert.ok(second!.started_at > stopping, "the first retry started after the restart")
 
   await page.goto(`${base}/runs/${third!.id}`)
@@ -387,7 +387,7 @@ async function restartKeepsRuns(s: System) {
   await jobUi(s)
 }
 
-const greeter = `import { job } from "lasso/jobs"
+const greeter = `import { job } from "throne/jobs"
 
 export default job({
   async run({ input }) {
@@ -399,7 +399,7 @@ export default job({
 
 // A job's own UI: a json-render spec, made over MCP, drawn in its UI tab, its
 // form's state the run's input and the run's output back in the tab; then an
-// HTML document in its sandboxed frame, running the job through window.lasso.job.
+// HTML document in its sandboxed frame, running the job through window.throne.job.
 async function jobUi(s: System) {
   const { base, page } = s
   const captures = join(import.meta.dir, "../../../.dev/e2e")
@@ -471,8 +471,8 @@ async function jobUi(s: System) {
   const html = `<!doctype html><title>Greeter</title>
 <button id="go">Greet from HTML</button><output id="out"></output>
 <script>
-  lasso.job.on((data) => { document.getElementById("out").textContent = data.output?.greeting ?? "" })
-  document.getElementById("go").onclick = () => lasso.job.run({ name: "HTML" })
+  throne.job.on((data) => { document.getElementById("out").textContent = data.output?.greeting ?? "" })
+  document.getElementById("go").onclick = () => throne.job.run({ name: "HTML" })
 </script>`
   await s.tool("update_job", { job: "greeter", ui: { html } })
   await page.goto(`${base}/jobs/greeter/ui`)
@@ -480,9 +480,9 @@ async function jobUi(s: System) {
     const one = page.frames().find((f) => f.url().includes("/api/jobs/greeter/ui"))
     return one && (await one.$("#go")) ? one : undefined
   }, "the UI's frame")
-  // Sandboxed: an opaque origin, so lasso's API is out of its reach.
+  // Sandboxed: an opaque origin, so throne's API is out of its reach.
   assert.equal(await frame.evaluate(() => window.origin), "null")
-  // An opaque origin carries no session: lasso's API refuses the frame.
+  // An opaque origin carries no session: throne's API refuses the frame.
   assert.equal(
     await frame.evaluate(() =>
       fetch("/api/jobs").then(

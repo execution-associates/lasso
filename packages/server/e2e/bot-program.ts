@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { botChat, isChatLine, logEvent, parseLine, type ChatEvent } from "./chat-line.ts"
 import { history, permissionPrompt, status, turn } from "./session.ts"
 
-// A bot's Claude Code: lasso types each chat event into its terminal as one
-// `[chat …]` line, and it answers with lasso-chat's tools over HTTP, with the
+// A bot's Claude Code: throne types each chat event into its terminal as one
+// `[chat …]` line, and it answers with throne-chat's tools over HTTP, with the
 // entry and token Connect wrote into its .mcp.json.
 const chat = await botChat()
 
@@ -61,8 +61,8 @@ async function respond({ content, meta }: ChatEvent) {
     return
   }
   if (content === "SEND FILE") {
-    mkdirSync(".lasso-chat/outbox", { recursive: true })
-    writeFileSync(".lasso-chat/outbox/report.txt", "the tide report\n")
+    mkdirSync(".throne-chat/outbox", { recursive: true })
+    writeFileSync(".throne-chat/outbox/report.txt", "the tide report\n")
     await reply(reply_token, "Here it is.", { attachments: ["report.txt"] })
     status("idle")
     return
@@ -103,7 +103,7 @@ async function respond({ content, meta }: ChatEvent) {
 process.stdin.setRawMode(true)
 process.stdout.write("\x1b[?2004h")
 status("idle")
-// lasso pastes each line and presses Enter; a PTY read can split a paste.
+// throne pastes each line and presses Enter; a PTY read can split a paste.
 let pending = ""
 process.stdin.setEncoding("utf8")
 for await (const chunk of process.stdin) {

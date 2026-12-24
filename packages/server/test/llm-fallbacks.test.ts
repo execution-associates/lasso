@@ -225,9 +225,9 @@ test("stay keeps a session on the fallback that answered; saving the chains star
 test("a subscription model in a chain is handed to a session that can take it, and skipped otherwise", async () => {
   await reset({ "a/m1": ["claude/opus", "a/m2"] }, { ...defaultPolicy, retries: 0 })
   answers = { m1: status(503), m2: ok("from m2") }
-  const handed = await post(ask(), { "x-lasso-can-hand-off": "1" })
+  const handed = await post(ask(), { "x-throne-can-hand-off": "1" })
   expect(handed.status).toBe(409)
-  expect(handed.headers.get("x-lasso-fallback-to")).toBe("claude-opus-5-5")
+  expect(handed.headers.get("x-throne-fallback-to")).toBe("claude-opus-5-5")
   await db.run("DELETE FROM kv WHERE key = 'fallback_rests'")
   asked.length = 0
   const skipped = await post(ask())
@@ -238,7 +238,7 @@ test("a subscription model in a chain is handed to a session that can take it, a
 test("a session whose subscription model failed starts its chain from there", async () => {
   await reset({ "claude/opus": ["a/m2"] })
   answers = { m2: ok("from m2") }
-  const answered = await post(ask("claude/opus"), { "x-lasso-failed": "usageLimit" })
+  const answered = await post(ask("claude/opus"), { "x-throne-failed": "usageLimit" })
   expect(answered.status).toBe(200)
   expect(asked).toEqual(["m2"])
   const state = new FallbackState(db)

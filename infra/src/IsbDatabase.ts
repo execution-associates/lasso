@@ -1,9 +1,9 @@
-// Lasso.IsbDatabase: lasso's Postgres as an isb database on the host,
+// Lasso.IsbDatabase: throne's Postgres as an isb database on the host,
 // published on loopback, for a host that runs isb (titan). An isb database
 // that exists is adopted as it is, and refused when its settings differ; one
 // that does not is created. Its password goes from isb straight into the
 // deploying user's ~/.pgpass on the host: it never reaches this process, a
-// log or state. A host without isb gives LASSO_DATABASE_URL instead.
+// log or state. A host without isb gives THRONE_DATABASE_URL instead.
 import * as Host from "@execution-associates/alchemy-host"
 import { isResolved } from "alchemy/Diff"
 import * as Provider from "alchemy/Provider"
@@ -121,7 +121,7 @@ export const IsbDatabaseProvider = () =>
           () => ({ url: urlOf(news) }),
         ),
 
-      // Never drops lasso's database: removing the resource leaves it.
+      // Never drops throne's database: removing the resource leaves it.
       delete: () => Effect.void,
       list: () => Effect.succeed([]),
     }),

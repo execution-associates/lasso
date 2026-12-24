@@ -1,20 +1,20 @@
-// lasso's side of the tap (tap-proxy.ts): whether it is up, for an agent's
+// throne's side of the tap (tap-proxy.ts): whether it is up, for an agent's
 // or bot's launch, a session's live events, for its Chat, and the network
-// secrets' rules, handed to it. Over the tap's socket in lasso's state folder.
+// secrets' rules, handed to it. Over the tap's socket in throne's state folder.
 import type { LiveRead } from "./tap.ts"
 import type { TapRule } from "./tap-inject.ts"
 import { type TapStatus, tapSocket } from "./tap-proxy.ts"
 
 /**
  * What a session going out through the tap starts with: the proxy, loopback
- * reached directly, and lasso's authorities to trust. NODE_EXTRA_CA_CERTS adds
+ * reached directly, and throne's authorities to trust. NODE_EXTRA_CA_CERTS adds
  * them to Node's (Claude Code, its MCP servers). While a host is allow-listed
  * for a network secret, the clients whose one file replaces the system's
  * (curl, Python's requests and ssl, Go) are pointed at the system's
- * authorities with lasso's.
+ * authorities with throne's.
  */
 export function tapEnv(tap: TapStatus): Record<string, string> {
-  // Lasso's own listeners and anything else on loopback are reached directly.
+  // Throne's own listeners and anything else on loopback are reached directly.
   const direct = "localhost,127.0.0.1,::1"
   return {
     HTTPS_PROXY: tap.proxy,

@@ -1,13 +1,13 @@
 // The reply inbox: how an agent answers a message send_agent typed into it,
 // on whichever machine it runs. The message ends with a footer naming a
-// token; the agent appends its reply to `~/.lasso-replies/<token>` on its own
-// machine (a shell's heredoc, nothing to install, no route to lasso needed),
-// or calls reply_message when it has lasso's tools. Lasso reads that file
+// token; the agent appends its reply to `~/.throne-replies/<token>` on its own
+// machine (a shell's heredoc, nothing to install, no route to throne needed),
+// or calls reply_message when it has throne's tools. Throne reads that file
 // through herdr-core, which already reaches every machine the agent can be
 // on, and keeps each new stretch of it as one reply. A reply is data another
 // agent wrote, never an instruction.
 import { randomBytes } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import type { LogSink } from "./log/log.ts"
 import { Schema } from "effect"
 
@@ -57,18 +57,18 @@ interface ReplyRow {
 }
 
 /** The file a token's replies go in, below the agent's home. */
-export const replyFile = (token: string): string => `.lasso-replies/${token}`
+export const replyFile = (token: string): string => `.throne-replies/${token}`
 
 /** What a message carries so its agent can answer. */
 export function replyFooter(token: string): string {
   return [
     "",
     "---",
-    "lasso: to answer this message, run this in a shell with your reply in place of <your reply> (any number of lines):",
-    `mkdir -p ~/.lasso-replies && cat >> ~/${replyFile(token)} <<'LASSO_REPLY'`,
+    "throne: to answer this message, run this in a shell with your reply in place of <your reply> (any number of lines):",
+    `mkdir -p ~/.throne-replies && cat >> ~/${replyFile(token)} <<'THRONE_REPLY'`,
     "<your reply>",
-    "LASSO_REPLY",
-    `(or call lasso's reply_message tool with token ${token}). You may answer more than once.`,
+    "THRONE_REPLY",
+    `(or call throne's reply_message tool with token ${token}). You may answer more than once.`,
   ].join("\n")
 }
 

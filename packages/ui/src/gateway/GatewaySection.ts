@@ -172,7 +172,7 @@ const GatewaySettings = Html.component({
                     .on("input", ({ value }) => M.EditedBase({ value })),
                   Hint(
                     h,
-                    "Leave blank to use lasso’s configured origin. Save to update the redirect URI.",
+                    "Leave blank to use throne’s configured origin. Save to update the redirect URI.",
                   ),
                 ),
                 address("Registered redirect URI", d.callbackUrl),

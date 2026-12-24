@@ -11,7 +11,7 @@
 // gateway (hold an answer until it is clearly passing; rests kept on disk,
 // escalating for spent quotas; when everything rests, ask the one whose rest
 // ends soonest).
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import type { Failure } from "./anthropic.ts"
 
 export const Triggers = [

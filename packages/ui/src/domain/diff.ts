@@ -1,4 +1,4 @@
-import { ChangedFile, Changes } from "@lasso/protocol"
+import { ChangedFile, Changes } from "@throne/protocol"
 
 export { ChangedFile, Changes }
 

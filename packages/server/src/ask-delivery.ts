@@ -1,20 +1,20 @@
 // Pushing an Inbox answer into the agent that asked. When an ask an agent
-// filed with ask_user is settled (answered, dismissed, expired), lasso types
+// filed with ask_user is settled (answered, dismissed, expired), throne types
 // one line into the terminal running the session that asked, through
 // herdr-core's `terminal.send`, and records it delivered (agent-asks.ts). The
-// agent needs no Monitor to hear its answer; `lasso-ask-wait` still works and
+// agent needs no Monitor to hear its answer; `throne-ask-wait` still works and
 // whichever hands the line over first is the one delivery.
 //
-// What is still owed lives in lasso's database, so a pass after a restart
+// What is still owed lives in throne's database, so a pass after a restart
 // goes on where the last one stopped. The rules:
 //
 // - Target the asking session, never just its address. If it has gone, a
 //   unique omp import carrying that session's ask can take the line instead.
 //   A shell left behind by an agent would run the line as a command.
-// - Only a session lasso can name: Claude Code's or omp's (transcript.ts reads
+// - Only a session throne can name: Claude Code's or omp's (transcript.ts reads
 //   both). Each takes input typed while it works: Claude Code queues it and
 //   reads it at its next step, omp takes it as a steering message after the
-//   tool it is running. A program lasso reads no session of (Codex, a shell)
+//   tool it is running. A program throne reads no session of (Codex, a shell)
 //   is never typed into.
 // - An ask with no session (an MCP caller such as claude.ai, an older mod) or
 //   whose session runs in no terminal is not pushed: it stays for a pull.
@@ -27,18 +27,19 @@
 // - A hook's mirror of a dialog and a prompt answered in the terminal are
 //   never pushed (agent-asks.ts `pushable`).
 //
-// A settlement starts a pass at once. Only when a pull (`lasso-ask-wait`,
+// A settlement starts a pass at once. Only when a pull (`throne-ask-wait`,
 // get_ask waiting) is waiting for the ask does the push give it a moment to
 // take the line first. Each asking session's asks go out on their own, in the
 // order they settled, so one held up (a person's draft, a slow machine) holds
 // up no other agent's.
 //
-// A send that fails is tried again; one whose outcome lasso cannot know (it
+// A send that fails is tried again; one whose outcome throne cannot know (it
 // died mid-send) is typed again after its hold runs out, so in that one case
 // the agent may read the same line twice. The line names its ask, which is
 // how an agent tells a repeat.
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import { type AgentAsks, type PushableAsk, pushLine } from "./agent-asks.ts"
+import { formerSessionLabel } from "@throne/protocol"
 
 export interface AskSession {
   readonly id: string
@@ -88,13 +89,13 @@ const startingMs = 15_000
 
 /**
  * Whether a terminal may be running an agent's session, so it is worth
- * reading: claude or omp in front, or an agent lasso started on omp (which
- * runs under the shell lasso starts it in).
+ * reading: claude or omp in front, or an agent throne started on omp (which
+ * runs under the shell throne starts it in).
  */
 const runsAgent = (terminal: Terminal): boolean =>
   terminal.program === "claude" ||
   terminal.program === "omp" ||
-  terminal.labels["lasso.harness"] === "omp"
+  terminal.labels["throne.harness"] === "omp"
 
 /** One terminal's life at an address: a later terminal there is another. */
 const place = (terminal: Terminal): string =>
@@ -250,7 +251,7 @@ export class AskDelivery {
     // From here the ask is this push's alone: a pull does not hand it out too.
     if (!(await this.deps.asks.hold(ask.ask_id, this.sendMs))) return "held"
     try {
-      await this.deps.send(target.address, pushLine(ask.status))
+      await this.deps.send(target.address, pushLine(ask.status, target.labels[formerSessionLabel] === "1"))
     } catch (error) {
       await this.deps.asks.release(ask.ask_id)
       if ((error as { kind?: unknown })?.kind === "blocked") return "blocked"

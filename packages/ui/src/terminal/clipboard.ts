@@ -1,4 +1,4 @@
-// The clipboard, both ways, as today's lasso has it in its terminal
+// The clipboard, both ways, as today's throne has it in its terminal
 // (src/web/src/lib/terminal.ts): what is selected is copied, a program's OSC 52
 // write is copied, and a file pasted or dropped goes to the agent's machine,
 // leaving its path where it landed.
@@ -150,7 +150,7 @@ const browserWire: UploadWire = {
 /** Why a request failed, in words: the server's own, or what its status means. */
 const refusal = (answer: PartAnswer): string => {
   if (typeof answer.body.error === "string") return answer.body.error
-  if (answer.status === 413) return "a part was refused as too large on the way to lasso (413)"
+  if (answer.status === 413) return "a part was refused as too large on the way to throne (413)"
   if (answer.status === 401 || answer.status === 403) {
     return `the sign-in lapsed (${answer.status}): reload to sign in again`
   }
@@ -163,7 +163,7 @@ const backoff = (attempt: number) => Math.min(1000 * 2 ** attempt, 15_000)
 
 /**
  * Sends a file to `machine` (this one when "") in parts, so no single request
- * is bigger than any proxy in front of lasso allows (Cloudflare takes 100 MB,
+ * is bigger than any proxy in front of throne allows (Cloudflare takes 100 MB,
  * Bun 128 MiB), answering the absolute path it was written to there.
  * `progress(sent, total)` tells how far it has got. A part that fails on the
  * way is sent again; the server says how much it has, so nothing is sent twice
@@ -235,7 +235,7 @@ export const uploadPasteWithProgress = async (
   }
 }
 
-/** The file a paste carries, unless it carries text too (text wins, as in today's lasso). */
+/** The file a paste carries, unless it carries text too (text wins, as in today's throne). */
 export const pastedFile = (data: DataTransfer | null): File | undefined => {
   if (!data || data.getData("text/plain")) return undefined
   return (

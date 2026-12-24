@@ -1,6 +1,6 @@
 /**
  * The Admin API: what the `chat` CLI does, for another program on the same
- * host. It has a listener of its own (`LASSO_CHAT_ADMIN_PORT`), never the one
+ * host. It has a listener of its own (`THRONE_CHAT_ADMIN_PORT`), never the one
  * people and bots use, and one credential: the admin token (`pa_…`), made by
  * `chat admin-token` and kept as its hash.
  *
@@ -11,7 +11,7 @@
  * token. A token is in the response that makes it and nowhere afterwards.
  * The routes are `adminActions`, served here and nowhere else over HTTP.
  */
-import { decode } from "@lasso/chat-protocol"
+import { decode } from "@throne/chat-protocol"
 import type { Schema } from "effect"
 import { adminActions, match, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"

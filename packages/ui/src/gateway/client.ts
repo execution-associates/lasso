@@ -8,7 +8,7 @@ import {
   GatewaySettingsInput,
   GatewayPrincipal,
   GatewayGrants,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 export { Grant, Skills, Catalog }
 import { Schema as S } from "effect"
 import { send } from "../settings/client.ts"

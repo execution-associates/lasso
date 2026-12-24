@@ -2,7 +2,7 @@
 // machine-specific catalog. Claude Code uses the same pool as Settings › Models.
 import { Command, Component, UiSchema } from "@effect/ui"
 import { Html, HtmlCommand } from "@effect/ui/html"
-import { Provider } from "@lasso/protocol"
+import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import * as client from "../client.ts"
 import { modelAliases } from "../domain/session.ts"

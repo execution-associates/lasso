@@ -1,6 +1,6 @@
 // Plan's sample business, the one the design draws (docs/design/plan.md):
 // today is Wed Dec 16. The scenes and tests use it, and a dev server whose
-// lasso has no /api/plan yet shows it, so the screens can be looked at
+// throne has no /api/plan yet shows it, so the screens can be looked at
 // before the server answers. Every derived field is worked out here the way
 // the server does, so the cuts read it as they would a real snapshot.
 import type {
@@ -19,7 +19,7 @@ import type {
   RhythmView,
   TaskStatus,
   TaskView,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { addDays } from "./days.ts"
 import { isOpen, onlyYouOf, projectName } from "./lens.ts"
 import { byMisses, cadenceDayOf, cadenceWord, rhythmsTodayOf } from "./rhythms.ts"
@@ -89,10 +89,10 @@ const areaSeeds: ReadonlyArray<AreaSeed> = [
     closedWeeks: [2, 3, 2, 3, 3, 2, 3, 3],
   },
   {
-    id: "lasso",
-    name: "lasso",
+    id: "throne",
+    name: "throne",
     lead: "you",
-    repos: ["lasso"],
+    repos: ["throne"],
     health: health("on_track", "v11 is on pace for Dec 30"),
     closedWeeks: [5, 6, 5, 7, 6, 5, 6, 7],
   },
@@ -183,10 +183,10 @@ const projectSeeds: ReadonlyArray<ProjectSeed> = [
   },
   {
     id: "v11",
-    areaId: "lasso",
+    areaId: "throne",
     name: "v11",
     target: "2026-12-30",
-    repos: ["lasso"],
+    repos: ["throne"],
     health: health("on_track", "on pace for Dec 30"),
     perWeek: 6,
     onPaceFor: "2026-12-30",
@@ -637,11 +637,11 @@ const seeds: ReadonlyArray<TaskSeed> = [
   },
   { id: "t-deck", title: "Kaiser deck outline", area: "ocai", status: "in_progress", agent: "t14" },
   { id: "t-newsletter", title: "December newsletter", area: "ocai", due: "2026-12-20" },
-  // lasso
+  // throne
   {
     id: "t-swipe",
     title: "Fix inbox swipe",
-    area: "lasso",
+    area: "throne",
     project: "v11",
     status: "in_progress",
     agent: "t7",
@@ -655,20 +655,20 @@ const seeds: ReadonlyArray<TaskSeed> = [
   {
     id: "t-notes",
     title: "v11 release notes",
-    area: "lasso",
+    area: "throne",
     project: "v11",
     due: "2026-12-29",
   },
   {
     id: "t-plan-ui",
     title: "Plan design",
-    area: "lasso",
+    area: "throne",
     project: "v11",
     status: "in_progress",
     due: "2026-12-22",
     starred: true,
   },
-  { id: "t-themes", title: "Theme gallery", area: "lasso", project: "v11", due: "2026-12-28" },
+  { id: "t-themes", title: "Theme gallery", area: "throne", project: "v11", due: "2026-12-28" },
   // 52 Labs
   { id: "t-q4-report", title: "Q4 report", area: "labs", due: "2026-12-29" },
   // norm.game: no bot covers it

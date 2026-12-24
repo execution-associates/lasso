@@ -67,7 +67,7 @@ const send = (m: { type: string; id?: unknown; [key: string]: unknown }) => {
   if (pending.length >= 200 || queuedBytes + size > 1024 * 1024) {
     if (m.type === "state")
       postToPage(frame, {
-        lasso: 1,
+        throne: 1,
         type: "state.result",
         id: m.id,
         ok: false,
@@ -101,14 +101,14 @@ function connect() {
     if (m.type === "state.change" && m.load) {
       const id = "load:" + crypto.randomUUID()
       loads.set(id, m)
-      send({ lasso: 1, type: "state", op: "get", scope: m.scope, key: m.key, id })
+      send({ throne: 1, type: "state", op: "get", scope: m.scope, key: m.key, id })
       return
     }
     if (m.type === "state.result" && typeof m.id === "string" && m.id.startsWith("load:")) {
       const change = loads.get(m.id)
       loads.delete(m.id)
       if (change && m.ok && change.rev === m.rev)
-        postToPage(frame, { ...change, load: false, value: m.value, lasso: 1 })
+        postToPage(frame, { ...change, load: false, value: m.value, throne: 1 })
       return
     }
     if (m.type === "hello") {
@@ -124,7 +124,7 @@ function connect() {
         pending.length = 0
         queuedBytes = 0
         if (reconnect)
-          postToPage(frame, { lasso: 1, type: "state.change", scope: "shared", load: true })
+          postToPage(frame, { throne: 1, type: "state.change", scope: "shared", load: true })
         return
       }
       clear()
@@ -140,10 +140,10 @@ function connect() {
       detach = listenToPage(
         next,
         { secret: m.secret, page: m.page.id, id: m.page.id, title: m.page.title, url: "/" + src },
-        (body, id) => send({ type: "event", id, lasso: 1, ...JSON.parse(body) }),
+        (body, id) => send({ type: "event", id, throne: 1, ...JSON.parse(body) }),
         (request) => {
           void queuePageState(request.frame, async () =>
-            send({ ...JSON.parse(request.body), id: request.requestId, type: "state", lasso: 1 }),
+            send({ ...JSON.parse(request.body), id: request.requestId, type: "state", throne: 1 }),
           )
         },
         m.viewer,
@@ -151,7 +151,7 @@ function connect() {
       next.src = src
       document.body.append(next)
     } else if (["state.result", "state.change", "message"].includes(m.type))
-      postToPage(frame, { ...m, lasso: 1 })
+      postToPage(frame, { ...m, throne: 1 })
   })
   ws.addEventListener("close", (e) => {
     ready = false

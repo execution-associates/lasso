@@ -125,9 +125,9 @@ describe("DocsIndex", () => {
       s.click(button("New doc"))
       s.expectExact(CreateIndexDoc.make()).resolve(
         CreateIndexDoc,
-        DocsIndexMessage.FailedCreateDoc({ reason: "lasso is away" }),
+        DocsIndexMessage.FailedCreateDoc({ reason: "throne is away" }),
       )
-      s.expect(Locator.text("lasso is away")).toExist()
+      s.expect(Locator.text("throne is away")).toExist()
     }),
   )
 
@@ -162,9 +162,9 @@ describe("DocsIndex", () => {
       s.fire(docLink(/^Trip plan/), "contextmenu", { clientX: 40, clientY: 80 })
       s.expect(HtmlLocator.role("menuitem", { name: "Archive" })).toBeAbsent()
       s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "unarchive" }))
-      s.resolve(ChangeIndexDoc, DocsIndexMessage.FailedChangeDoc({ reason: "lasso is away" }))
+      s.resolve(ChangeIndexDoc, DocsIndexMessage.FailedChangeDoc({ reason: "throne is away" }))
       s.expect(docLink(/^Trip plan/)).toExist()
-      s.expect(Locator.text("lasso is away")).toExist()
+      s.expect(Locator.text("throne is away")).toExist()
     }),
   )
 

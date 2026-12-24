@@ -6,6 +6,7 @@ import { mcpAdmitted } from "../mcp.ts"
 import type { Gateway } from "./catalog.ts"
 import { serveGateway } from "./dispatch.ts"
 import { type Caller, owner } from "./registry.ts"
+import { headerOf } from "@throne/protocol"
 
 // Both action adapters use the same static action table. Identity comes from the
 // listener at invocation time, never a tool argument or query parameter.
@@ -34,7 +35,7 @@ export function gatewayCaller(
   // A client label attributes edits only after owner authentication. A bot or
   // terminal cannot choose its principal by supplying a client name.
   const person =
-    request.headers.get("x-lasso-client")?.toLowerCase() === "duet"
+    headerOf(request.headers, "x-throne-client")?.toLowerCase() === "duet"
       ? { ...owner, client: "Duet" as const }
       : owner
   const auth = request.headers.get("authorization")
@@ -48,7 +49,7 @@ export function gatewayCaller(
     return bot && token ? botCaller(bot, token) : undefined
   }
   if (role === "bots") return undefined
-  const address = request.headers.get("x-lasso-terminal")
+  const address = headerOf(request.headers, "x-throne-terminal")
   return address === null
     ? person
     : address.trim()

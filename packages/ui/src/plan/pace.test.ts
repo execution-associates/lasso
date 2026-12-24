@@ -1,4 +1,4 @@
-import type { ProjectView } from "@lasso/protocol"
+import type { ProjectView } from "@throne/protocol"
 import { describe, expect, it } from "vitest"
 import { repoFor } from "./CaptureBox.ts"
 import { saidOf } from "./client.ts"
@@ -89,7 +89,7 @@ describe("review", () => {
 })
 
 describe("⌘↵", () => {
-  it("starts the agent in the first repo of the place lasso knows", () => {
+  it("starts the agent in the first repo of the place throne knows", () => {
     const area = plan.areas.find((one) => one.repos.length > 0)!
     const projects = [{ name: area.repos[0]!, path: `/src/${area.repos[0]}` }]
     expect(repoFor(plan, "Fix it", { areaId: area.id, projectId: null }, projects)?.path).toBe(

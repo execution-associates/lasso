@@ -19,7 +19,7 @@ const eba = {
   machine: null,
   model: null,
   profile: null,
-  channel: "lasso-chat",
+  channel: "throne-chat",
   channels: [],
   args: ["--effort", "high", "--verbose"],
   ownMcpOnly: true,

@@ -41,7 +41,7 @@ await saveProviders(db, [
     baseUrl: `http://127.0.0.1:${fake.port}/v1`,
     api: "openai-chat",
     key: "env:LLM_TEST_KEY",
-    headers: { "X-Title": "lasso" },
+    headers: { "X-Title": "throne" },
     models: [
       { id: "chat-1", reasoning: true, reasoningEfforts: ["off", "low", "high", "max"] },
       { id: "vendor/chat-2", contextWindow: 1_048_576, maxOutputTokens: 262_144 },
@@ -76,7 +76,7 @@ const base: ServeOptions = { db, retryMs: 5, log: (line) => lines.push(line) }
 beforeEach(() => {
   seen.length = 0
   lines.length = 0
-  delete process.env.LASSO_LLM_LOG
+  delete process.env.THRONE_LLM_LOG
   forgetKeys()
 })
 
@@ -155,7 +155,7 @@ const joined = (all: ReadonlyArray<Event>, index: number, field: string) =>
     .map((one) => (one.data.delta as Json)[field] ?? "")
     .join("")
 
-test("a plain message: lasso's key goes out, the caller's credentials do not", async () => {
+test("a plain message: throne's key goes out, the caller's credentials do not", async () => {
   answer = () =>
     Response.json({
       id: "chatcmpl-1",
@@ -180,7 +180,7 @@ test("a plain message: lasso's key goes out, the caller's credentials do not", a
   const sent = seen[0] as Seen
   expect(sent.path).toBe("/v1/chat/completions")
   expect(sent.headers.authorization).toBe(`Bearer ${KEY}`)
-  expect(sent.headers["x-title"]).toBe("lasso")
+  expect(sent.headers["x-title"]).toBe("throne")
   expect(sent.headers["x-api-key"]).toBeUndefined()
   expect(sent.headers.cookie).toBeUndefined()
   expect(sent.headers["anthropic-beta"]).toBeUndefined()
@@ -273,7 +273,7 @@ test("streaming: reasoning, then text", async () => {
   ])
   expect(all[1]?.data.content_block).toEqual({ type: "thinking", thinking: "", signature: "" })
   expect(joined(all, 0, "thinking")).toBe("Let me think.")
-  expect(joined(all, 0, "signature")).toBe("lasso-llm:fake/chat-1")
+  expect(joined(all, 0, "signature")).toBe("throne-llm:fake/chat-1")
 })
 
 const toolChunk = (index: number, more: Json) => chunk({ tool_calls: [{ index, ...more }] })
@@ -476,7 +476,7 @@ test("the error table", async () => {
       {},
       502,
       "authentication_error",
-      /^fake refused lasso's key for it$/,
+      /^fake refused throne's key for it$/,
     ],
     [403, "forbidden", {}, 502, "authentication_error", /fake/],
     [
@@ -557,7 +557,7 @@ test("the error table", async () => {
   expect(unknownProvider.status).toBe(404)
   expect(await unknownProvider.json()).toMatchObject({
     type: "error",
-    error: { type: "not_found_error", message: "lasso's model gateway has no model missing/model" },
+    error: { type: "not_found_error", message: "throne's model gateway has no model missing/model" },
   })
   expect((await post(ask({}, "fake/other"))).status).toBe(404)
   expect((await post(ask({}, "claude-fable-5-2"))).status).toBe(404)
@@ -565,12 +565,12 @@ test("the error table", async () => {
   expect((await post(ask(), base, "/v1/complete")).status).toBe(404)
   expect(seen).toHaveLength(table.length * 2)
 
-  // A key that cannot be read is lasso's failure, and says nothing of where the key is.
+  // A key that cannot be read is throne's failure, and says nothing of where the key is.
   const keyless = await post(ask({}, "keyless/m"))
   expect(keyless.status).toBe(502)
   const said = await keyless.text()
   expect(JSON.parse(said)).toMatchObject({
-    error: { type: "authentication_error", message: "lasso could not read its key for keyless" },
+    error: { type: "authentication_error", message: "throne could not read its key for keyless" },
   })
   expect(said).not.toContain("LLM_TEST_KEY")
 
@@ -638,7 +638,7 @@ test("no answer at all: one retry before the first byte, then overloaded", async
 })
 
 test("the key is in no response, no header and no log line", async () => {
-  process.env.LASSO_LLM_LOG = "1"
+  process.env.THRONE_LLM_LOG = "1"
   const check = async (response: Response) => {
     const text = await response.text()
     expect(text).not.toContain(KEY)
@@ -693,7 +693,7 @@ test("the key is in no response, no header and no log line", async () => {
     expect(line).not.toContain("the-callers-own")
   }
   // Off unless asked for.
-  delete process.env.LASSO_LLM_LOG
+  delete process.env.THRONE_LLM_LOG
   lines.length = 0
   answer = () => sse([chunk({ content: "quiet" }, "stop")])
   await (await post(ask({ stream: true }))).text()
@@ -731,7 +731,7 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
     new Response(frames, {
       headers: { "content-type": "text/event-stream", "request-id": "req_1", "x-secret": "leak" },
     })
-  process.env.LASSO_LLM_LOG = "1"
+  process.env.THRONE_LLM_LOG = "1"
   const response = await post(
     ask(
       {
@@ -741,7 +741,7 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
           {
             role: "assistant",
             content: [
-              { type: "thinking", thinking: "not claude's", signature: "lasso-llm:fake/chat-1" },
+              { type: "thinking", thinking: "not claude's", signature: "throne-llm:fake/chat-1" },
               { type: "text", text: "hi" },
             ],
           },
@@ -771,7 +771,7 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
     /^llm provider=claudish model=claude-like status=200 ms=\d+ stream=1 in=3 out=4 cached=0$/,
   )
 
-  // Its errors are already Anthropic's; a refused key is still lasso's own failure.
+  // Its errors are already Anthropic's; a refused key is still throne's own failure.
   answer = () =>
     Response.json(
       { type: "error", error: { type: "overloaded_error", message: "Overloaded" } },
@@ -789,7 +789,7 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
   const denied = await post(ask({}, "claudish/claude-like"))
   expect(denied.status).toBe(502)
   expect(await denied.json()).toMatchObject({
-    error: { type: "authentication_error", message: "claudish refused lasso's key for it" },
+    error: { type: "authentication_error", message: "claudish refused throne's key for it" },
   })
 })
 
@@ -806,7 +806,7 @@ test("an Anthropic-format provider gets auto mode's server-side check and its re
     'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"safeguard_results":[{"tool_use_id":"toolu_01Upstream","verdict":"allow"}],"usage":{"output_tokens":4}}\n\n' +
     'event: message_stop\ndata: {"type":"message_stop"}\n\n'
   for (const logged of ["1", "0"]) {
-    process.env.LASSO_LLM_LOG = logged
+    process.env.THRONE_LLM_LOG = logged
     seen.length = 0
     answer = () => new Response(frames, { headers: { "content-type": "text/event-stream" } })
     const streamed = await post(
@@ -851,7 +851,7 @@ test("who may call, counting tokens, and the model list", async () => {
   const body = ask({ system: "x".repeat(700) })
   const counted = await post(body, base, "/v1/messages/count_tokens")
   expect(counted.status).toBe(200)
-  expect(counted.headers.get("x-lasso-token-count")).toBe("estimate")
+  expect(counted.headers.get("x-throne-token-count")).toBe("estimate")
   const expected = Math.ceil(
     JSON.stringify({ system: body.system, messages: body.messages, tools: body.tools }).length /
       3.5,
@@ -912,7 +912,7 @@ test("who may call, counting tokens, and the model list", async () => {
     "/v1/models/fake/vendor/chat-2",
     base,
   )
-  // The limits lasso knows ride beside Anthropic's shape, for the mod.
+  // The limits throne knows ride beside Anthropic's shape, for the mod.
   expect(await one.json()).toEqual({
     type: "model",
     id: "fake/vendor/chat-2",
@@ -953,7 +953,7 @@ const environment = { role: "system", content: "# Environment\nYou are in /work.
 const wrote = {
   role: "assistant",
   content: [
-    { type: "thinking", thinking: "Write, then cat.", signature: "lasso-llm:fake/chat-1" },
+    { type: "thinking", thinking: "Write, then cat.", signature: "throne-llm:fake/chat-1" },
     { type: "tool_use", id: "call_w", name: "Write", input: { file_path: "proof.txt" } },
   ],
 }
@@ -1070,7 +1070,7 @@ test("a capture, when asked for, holds both bodies and never the key", async () 
       Response.json({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] })
     await post(ask())
     expect(await readdir(dir)).toEqual([])
-    process.env.LASSO_LLM_CAPTURE = join(dir, "kept")
+    process.env.THRONE_LLM_CAPTURE = join(dir, "kept")
     await post(ask({ system: `do not store ${KEY}` }))
     const files = (await readdir(join(dir, "kept"))).toSorted()
     expect(files.map((file) => file.replace(/^.*\d{4}\./, ""))).toEqual([
@@ -1087,7 +1087,7 @@ test("a capture, when asked for, holds both bodies and never the key", async () 
     }
     expect((await stat(join(dir, "kept"))).mode & 0o777).toBe(0o700)
   } finally {
-    delete process.env.LASSO_LLM_CAPTURE
+    delete process.env.THRONE_LLM_CAPTURE
     await rm(dir, { recursive: true, force: true })
   }
 })

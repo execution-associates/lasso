@@ -7,7 +7,7 @@ import { ompBashrc, ompShim } from "../src/omp-theme.ts"
 
 test("a program starts from the login shell with its arguments untouched", async () => {
   const argv = fromLoginShell(["printf", "%s|", "a b", "$HOME", "it's", '"q"'])
-  expect(argv.slice(0, 4)).toEqual(["bash", "-lic", 'exec "$@"', "lasso"])
+  expect(argv.slice(0, 4)).toEqual(["bash", "-lic", 'exec "$@"', "throne"])
   const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "ignore", stdin: "ignore" })
   expect(await new Response(child.stdout).text()).toBe('a b|$HOME|it\'s|"q"|')
 })
@@ -17,8 +17,8 @@ test("with stay, a shell takes the program's place when it exits", async () => {
   expect(argv.slice(0, 4)).toEqual([
     "bash",
     "-lic",
-    '"$@"; if [ -n "$LASSO_OMP_CONFIG" ] && [ -f "$HOME/.lasso/omp/bashrc" ]; then exec bash --rcfile "$HOME/.lasso/omp/bashrc" -i; fi; exec bash -li',
-    "lasso",
+    '"$@"; if [ -n "$THRONE_OMP_CONFIG" ] && [ -f "$HOME/.throne/omp/bashrc" ]; then exec bash --rcfile "$HOME/.throne/omp/bashrc" -i; fi; exec bash -li',
+    "throne",
   ])
   // The shell after it reads its commands from stdin: here one echo, then EOF.
   const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "ignore", stdin: "pipe" })
@@ -28,15 +28,15 @@ test("with stay, a shell takes the program's place when it exits", async () => {
   expect(await child.exited).toBe(0)
 })
 
-test("a claude typed in the shell that stays gets lasso's mod and servers again", async () => {
-  const home = mkdtempSync(join(tmpdir(), "lasso-claude-again-"))
+test("a claude typed in the shell that stays gets throne's mod and servers again", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-claude-again-"))
   const bin = join(home, "bin")
   const mod = join(home, "it's a mod")
   const servers = join(home, "servers.json")
   mkdirSync(bin)
   mkdirSync(mod)
   writeFileSync(servers, "{}")
-  // Each run prints its arguments, then whether a claude of its own would get lasso's flags.
+  // Each run prints its arguments, then whether a claude of its own would get throne's flags.
   writeFileSync(
     join(bin, "claude"),
     `#!/bin/sh\nprintf '<%s>' "$@"\nenv | grep -q BASH_FUNC_claude && printf leaked\necho\n`,
@@ -92,7 +92,7 @@ test("a claude typed in the shell that stays gets lasso's mod and servers again"
   expect(update).toStartWith("<update>")
   expect(slash).toBe(`${plugin}${settings}${config}${note}</wrap>`)
   expect(strict).toBe(`${plugin}${settings}${note}<--strict-mcp-config>`)
-  // Lasso deletes an old MCP config: the session still starts, without it.
+  // Throne deletes an old MCP config: the session still starts, without it.
   expect(bare).toBe(`${plugin}${settings}${note}`)
 })
 
@@ -102,8 +102,8 @@ test("programs are told to draw pictures without kitty's Unicode placeholders", 
   expect(programEnv({ PI_NO_KITTY_PLACEHOLDERS: "0" }).PI_NO_KITTY_PLACEHOLDERS).toBe("0")
 })
 
-test("lasso's omp shim adds the terminal's theme overlay and runs the real omp", async () => {
-  const root = mkdtempSync(join(tmpdir(), "lasso-omp-shim-"))
+test("throne's omp shim adds the terminal's theme overlay and runs the real omp", async () => {
+  const root = mkdtempSync(join(tmpdir(), "throne-omp-shim-"))
   const bin = join(root, "bin")
   const real = join(root, "real")
   mkdirSync(bin)
@@ -122,13 +122,13 @@ test("lasso's omp shim adds the terminal's theme overlay and runs the real omp",
     })
     return new Response(child.stdout).text()
   }
-  expect(await run({ LASSO_OMP_CONFIG: overlay })).toBe(`--config\n${overlay}\n-c\nhello\n`)
+  expect(await run({ THRONE_OMP_CONFIG: overlay })).toBe(`--config\n${overlay}\n-c\nhello\n`)
   expect(await run({})).toBe(`-c\nhello\n`)
   expect(readFileSync(join(bin, "omp"), "utf8")).toBe(ompShim)
   // A PATH entry naming the same directory with a trailing slash must not
   // re-exec the shim forever.
   const child = Bun.spawn([join(bin, "omp"), "-c", "hello"], {
-    env: { PATH: `${bin}/:${real}:/usr/bin:/bin`, LASSO_OMP_CONFIG: overlay },
+    env: { PATH: `${bin}/:${real}:/usr/bin:/bin`, THRONE_OMP_CONFIG: overlay },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -136,14 +136,14 @@ test("lasso's omp shim adds the terminal's theme overlay and runs the real omp",
   expect(await child.exited).toBe(0)
 })
 
-test("lasso's rcfile keeps the login profile and puts the omp shim first on PATH", async () => {
-  const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
-  mkdirSync(join(home, ".lasso", "omp", "bin"), { recursive: true })
+test("throne's rcfile keeps the login profile and puts the omp shim first on PATH", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-omp-home-"))
+  mkdirSync(join(home, ".throne", "omp", "bin"), { recursive: true })
   writeFileSync(join(home, ".bash_profile"), "MARK=yes\nPATH=/usr/bin:/bin\n")
-  writeFileSync(join(home, ".lasso", "omp", "bin", "omp"), "#!/bin/sh\nexit 0\n")
-  chmodSync(join(home, ".lasso", "omp", "bin", "omp"), 0o755)
-  writeFileSync(join(home, ".lasso", "omp", "bashrc"), ompBashrc)
-  const child = Bun.spawn(["bash", "--rcfile", join(home, ".lasso", "omp", "bashrc"), "-i"], {
+  writeFileSync(join(home, ".throne", "omp", "bin", "omp"), "#!/bin/sh\nexit 0\n")
+  chmodSync(join(home, ".throne", "omp", "bin", "omp"), 0o755)
+  writeFileSync(join(home, ".throne", "omp", "bashrc"), ompBashrc)
+  const child = Bun.spawn(["bash", "--rcfile", join(home, ".throne", "omp", "bashrc"), "-i"], {
     env: { HOME: home, PATH: "/usr/bin:/bin" },
     stdin: "pipe",
     stdout: "pipe",
@@ -152,7 +152,7 @@ test("lasso's rcfile keeps the login profile and puts the omp shim first on PATH
   child.stdin.write('echo "$MARK|$PATH"\n')
   child.stdin.end()
   expect(await new Response(child.stdout).text()).toContain(
-    `yes|${join(home, ".lasso", "omp", "bin")}:/`,
+    `yes|${join(home, ".throne", "omp", "bin")}:/`,
   )
   await child.exited
 })

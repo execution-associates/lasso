@@ -3,19 +3,19 @@
 // can be read while it is parked. Resume with Claude Code's id or omp's file
 // (`--continue` for one parked without a session). Seen marks live
 // here too: which turn of each terminal the person has looked at.
-import type { Db } from "@lasso/chat-server/pg"
-import type { Parked, Terminal } from "@lasso/protocol"
-import { trustedLabel } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Parked, Terminal } from "@throne/protocol"
+import { bothLabels, presentLabels, trustedLabel } from "@throne/protocol"
 import type { Session } from "./transcript.ts"
 
 /** On an agent started with "Archive when finished": it archives itself when its task is done. */
-export const archiveLabel = "lasso.archive-when-finished"
+export const archiveLabel = "throne.archive-when-finished"
 
 /** The label keeping the extra CLI flags an agent was started with, so it starts with them again. */
-export const argsLabel = "lasso.args"
+export const argsLabel = "throne.args"
 
 /** The label keeping which MCP servers are off for it (a fork in its bot's folder). */
-export const mcpOffLabel = "lasso.mcp-off"
+export const mcpOffLabel = "throne.mcp-off"
 
 /**
  * Extra flags without those that name a session: each launch names its own,
@@ -47,7 +47,7 @@ export const argsFromLabels = (labels: Record<string, string>): ReadonlyArray<st
 /** What such an agent is told (--append-system-prompt), at its start and on every resume. */
 export const archiveNote = [
   "# Archiving yourself when finished",
-  "The person asked for you to archive yourself when your task is done. When it is complete, write your last reply (what you did, and anything the person must know), then call archive_self: you go to Done in lasso, where the person can resume you.",
+  "The person asked for you to archive yourself when your task is done. When it is complete, write your last reply (what you did, and anything the person must know), then call archive_self: you go to Done in throne, where the person can resume you.",
   "Do not archive yourself while anything waits on the person: an open ask, a question in your last reply, a decision left to them, or work you stopped short of. Stay open then. When the person resumes you with more to do, the same holds once that is done.",
 ].join("\n")
 
@@ -79,7 +79,7 @@ const view = (row: Row): Parked => ({
   title: row.title,
   cwd: row.cwd,
   machine: row.machine,
-  labels: JSON.parse(row.labels) as Record<string, string>,
+  labels: presentLabels(JSON.parse(row.labels) as Record<string, string>),
   summary: row.summary,
   parkedMs: row.parked_ms,
   session: row.session,
@@ -97,13 +97,13 @@ export class ParkedAgents {
     return (await this.db.all<Row>("SELECT * FROM parked ORDER BY parked_ms DESC")).map(view)
   }
 
-  /** Records a terminal so it can be brought back. Only lasso's own agents park. */
+  /** Records a terminal so it can be brought back. Only throne's own agents park. */
   async park(
     terminal: Terminal,
     session?: Session,
     gateway: string | null = null,
   ): Promise<Parked | undefined> {
-    if (terminal.labels["lasso.kind"] !== "agent" || !terminal.cwd) return undefined
+    if (terminal.labels["throne.kind"] !== "agent" || !terminal.cwd) return undefined
     const slash = terminal.address.indexOf("/")
     const identity = ownerIdentity(terminal)
     const sharing = await this.db.get(
@@ -119,7 +119,9 @@ export class ParkedAgents {
       terminal.cwd,
       slash >= 0 ? terminal.address.slice(0, slash) : null,
       JSON.stringify(
-        sharing ? { ...terminal.labels, "lasso.shareOwner": identity } : terminal.labels,
+        bothLabels(
+          sharing ? { ...terminal.labels, "throne.shareOwner": identity } : terminal.labels,
+        ),
       ),
       terminal.status?.msg ?? null,
       this.now(),
@@ -175,7 +177,7 @@ export class ParkedAgents {
       id: row.session,
       path: row.transcript,
       machine: row.machine,
-      ...(view(row).labels["lasso.harness"] === "omp" ? { kind: "omp" } : {}),
+      ...(view(row).labels["throne.harness"] === "omp" ? { kind: "omp" } : {}),
     }
   }
 
@@ -198,7 +200,7 @@ export class ParkedAgents {
     if (!row) return undefined
     const parked = view(row)
     // Its own session when kept; a message given goes in as the first turn.
-    const omp = parked.labels["lasso.harness"] === "omp"
+    const omp = parked.labels["throne.harness"] === "omp"
     const resume = omp ? row.transcript : row.session
     const argv = [omp ? "omp" : "claude", ...(resume ? ["--resume", resume] : ["--continue"])]
     if (parked.labels[archiveLabel] === "1") withArchiveNote(argv)
@@ -208,7 +210,7 @@ export class ParkedAgents {
     const params: Record<string, unknown> = {
       argv,
       cwd: parked.cwd,
-      // The folder it ran in before: lasso answers the trust dialog there.
+      // The folder it ran in before: throne answers the trust dialog there.
       labels: parked.cwd ? { ...parked.labels, [trustedLabel]: parked.cwd } : parked.labels,
     }
     if (parked.machine) params.on = parked.machine

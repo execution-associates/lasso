@@ -1,6 +1,6 @@
-// Every enabled upstream gets its own native MCP entry. Lasso alone knows
-// the upstream credential. The harness authenticates to lasso as itself.
-import type { GatewayGrant } from "@lasso/protocol"
+// Every enabled upstream gets its own native MCP entry. Throne alone knows
+// the upstream credential. The harness authenticates to throne as itself.
+import type { GatewayGrant } from "@throne/protocol"
 import { ActionError } from "./actions.ts"
 import type { Gateway } from "./gateway/catalog.ts"
 import { owner } from "./gateway/registry.ts"
@@ -83,12 +83,12 @@ export function entries(
 ) {
   const headers: Record<string, string> = authorization
     ? { Authorization: authorization }
-    : { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" }
+    : { "X-Throne-Terminal": "${HC_TERMINAL_ID}" }
   const entry = (path: string) => ({ type: "http", url: base + path, headers })
   const servers = Object.fromEntries(granted.servers.map((id) => [id, entry(gatewayPath(id))]))
   if (granted.hasSkills) {
     let name = "skills"
-    while (Object.hasOwn(servers, name)) name = `lasso-${name}`
+    while (Object.hasOwn(servers, name)) name = `throne-${name}`
     servers[name] = entry(skillsPath)
   }
   return servers

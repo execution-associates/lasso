@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Provider } from "@lasso/protocol"
+import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { Failed as FailedRead, Skeleton } from "../ui/Loading.ts"
 import { SettingsPart, SettingsSectionEvents } from "./events.ts"
@@ -44,7 +44,7 @@ export const ModelsSection = Html.component({
   props: Schema.Struct({
     open: OpenRow,
     providers: Schema.Array(Provider),
-    /** Whether lasso has answered for the providers yet (absent: it has). */
+    /** Whether throne has answered for the providers yet (absent: it has). */
     providersLoaded: Schema.optionalKey(Schema.Boolean),
     now: Schema.Number,
   }),

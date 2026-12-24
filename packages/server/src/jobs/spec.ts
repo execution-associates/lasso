@@ -1,9 +1,9 @@
-// What a job is: a Bun script (main.ts) on lasso's SDK (`lasso/jobs`, sdk/),
+// What a job is: a Bun script (main.ts) on throne's SDK (`throne/jobs`, sdk/),
 // the packages it imports, and its settings. Each save is a revision, and a
 // run runs the revision it started on, its packages pinned by that
 // revision's bun.lock (build.ts), so editing a job never changes a run that
 // is going.
-import { checkJobUi, type JobUi } from "@lasso/protocol"
+import { checkJobUi, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
 import { envNameRule } from "../fnox.ts"
 import { shapeOf } from "./shape.ts"
@@ -72,22 +72,23 @@ export const BotTarget = S.Struct({
 })
 export type BotTarget = typeof BotTarget.Type
 
-/** The script shown for a job that fires a bot. Lasso does what it says itself (runner.ts's firePart). */
+/** The script shown for a job that fires a bot. Throne does what it says itself (runner.ts's firePart). */
 export const botTargetCode = `// Fires the bot its spec's bot names: its prompt, or its watch's command's output.
-import { job } from "lasso/jobs"
+import { job } from "throne/jobs"
+import { sdkPackages } from "./former-name.ts"
 
 export default job({ run: (ctx) => ctx.botJob() })
 `
 
 export const JobSpec = S.Struct({
-  /** main.ts: `export default job({ run })`, from "lasso/jobs". */
+  /** main.ts: `export default job({ run })`, from "throne/jobs". */
   code: S.String,
   /** A job that fires a bot: its code is then botTargetCode. */
   bot: optional(BotTarget),
   /** npm packages it imports, by name: a version or range ("^3.23"), pinned at save. */
   dependencies: optional(S.Record(S.String, S.String)),
   settings: optional(JobSettings),
-  /** Its own UI tab: a json-render spec or an HTML document (@lasso/protocol's jobui.ts). */
+  /** Its own UI tab: a json-render spec or an HTML document (@throne/protocol's jobui.ts). */
   ui: optional(S.Unknown),
 })
 export type JobSpec = Omit<typeof JobSpec.Type, "ui"> & { readonly ui?: JobUi }
@@ -99,7 +100,7 @@ export const ScheduleConfig = S.Union([
 ])
 export type ScheduleConfig = typeof ScheduleConfig.Type
 
-/** Which of lasso's events fires a job, and on what of it. */
+/** Which of throne's events fires a job, and on what of it. */
 export const EventConfig = S.Struct({
   event: S.Literals(["agent_idle", "run_ended", "ask_changed"]),
   /**
@@ -160,8 +161,8 @@ export function checkSpec(spec: JobSpec): JobSpec {
       bundled,
     )
   for (const [name, version] of Object.entries(spec.dependencies ?? {})) {
-    if (!packageName.test(name) || name === "lasso") {
-      throw new SpecError(`${JSON.stringify(name)} is no package lasso installs`)
+    if (!packageName.test(name) || sdkPackages.includes(name)) {
+      throw new SpecError(`${JSON.stringify(name)} is no package throne installs`)
     }
     if (!packageVersion.test(version)) {
       throw new SpecError(`${name}: ${JSON.stringify(version)} is no version`)
@@ -225,13 +226,13 @@ export function importsOf(code: string): ReadonlyArray<string> {
     if (/^(\.|\/|node:|bun(:|$))/.test(spec)) continue
     const parts = spec.split("/")
     const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
-    if (name !== "lasso") names.add(name)
+    if (!sdkPackages.includes(name)) names.add(name)
   }
   return [...names]
 }
 
 /** A new job's script, when create_job is given none. */
-export const starterScript = `import { job } from "lasso/jobs"
+export const starterScript = `import { job } from "throne/jobs"
 
 export default job({
   async run({ input, step, log }) {

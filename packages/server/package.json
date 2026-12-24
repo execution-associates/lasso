@@ -1,5 +1,5 @@
 {
-  "name": "@lasso/server",
+  "name": "@throne/server",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,9 +11,9 @@
     "@babel/types": "8.1.8",
     "@dbos-inc/dbos-sdk": "5.3.0",
     "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
-    "@lasso/chat-server": "workspace:*",
-    "@lasso/docs": "workspace:*",
-    "@lasso/protocol": "workspace:*",
+    "@throne/chat-server": "workspace:*",
+    "@throne/docs": "workspace:*",
+    "@throne/protocol": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",

@@ -7,12 +7,12 @@ import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
 import { shownDir, ThemeStore } from "./themes.ts"
-import { themeJsonSchema } from "@lasso/protocol"
-import type { Db } from "@lasso/chat-server/pg"
+import { themeJsonSchema } from "@throne/protocol"
+import type { Db } from "@throne/chat-server/pg"
 import { Schema } from "effect"
 import { revokePageToken } from "./page-assets.ts"
 import type { PageEventsConfig } from "./page-event-types.ts"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { type Access, AccessError } from "./cloudflare.ts"
 import { ProjectError, type Projects } from "./projects.ts"
 import { type AdminPush, PushError } from "./push.ts"
@@ -30,7 +30,7 @@ export interface SettingsDeps {
   /** Undefined while chat is not there, which holds the push system. */
   readonly push?: AdminPush | undefined
   readonly access: Access
-  /** The person's own themes, as files; ~/.config/lasso/themes unless given. */
+  /** The person's own themes, as files; ~/.config/throne/themes unless given. */
   readonly themes?: ThemeStore
   /** Claude Code's theme, kept in line with the appearance (claude-theme.ts). */
   readonly claudeTheme?: ClaudeTheme | undefined
@@ -39,7 +39,7 @@ export interface SettingsDeps {
 const S = Schema
 const optional = Schema.optionalKey
 
-/** The appearance a lasso that was never told one starts with: the UI's own default. */
+/** The appearance a throne that was never told one starts with: the UI's own default. */
 export const defaultAppearance = {
   mode: "system",
   light: "ocai",
@@ -69,7 +69,7 @@ const Appearance = S.Struct({
   text: S.optional(S.Unknown),
   /**
    * Claude Code's theme (claude-theme.ts): follow (absent) keeps every session
-   * on lasso's scheme as it changes; launch sets it as each session starts.
+   * on throne's scheme as it changes; launch sets it as each session starts.
    */
   claude: S.optional(S.Literals(["follow", "launch"])),
   /** How a chat's reply box sends: Enter (absent; Shift+Enter is a new line) or ⌘/Ctrl+Enter. */
@@ -182,7 +182,7 @@ export type PaneKeptPage = {
   | { readonly url: string; readonly title: string }
 )
 
-/** An address a page may show: https only, as lasso's own page is. */
+/** An address a page may show: https only, as throne's own page is. */
 export const pageUrlOk = (url: string): boolean => {
   if (url.length > 2048) return false
   try {
@@ -199,7 +199,7 @@ const isTab = (tab: unknown): tab is string =>
   tab === "files" ||
   tab === "asks" ||
   (typeof tab === "string" && (/^t:.{1,256}$/.test(tab) || /^p:[a-z0-9]{1,32}$/.test(tab)))
-/** An older lasso's Changes tab is the Files tab, showing what changed. */
+/** An older throne's Changes tab is the Files tab, showing what changed. */
 const tabOf = (tab: unknown): unknown => (tab === "changes" ? "files" : tab)
 
 /** A pane's pages as kept: only those its tabs still hold, each with a path and a title. */
@@ -293,7 +293,7 @@ const keptPane = (raw: unknown): PaneKept | undefined => {
 }
 
 /**
- * A page's right sidebar as an older lasso kept it, as its pane: an open
+ * A page's right sidebar as an older throne kept it, as its pane: an open
  * sidebar is its tab in the side area, with the file its Files showed.
  */
 const paneOfSidebar = (raw: unknown): PaneKept | undefined => {
@@ -343,7 +343,7 @@ export const readUiState = async (store: Db): Promise<UiState> => {
   if (!row) return { folded: {} }
   try {
     const parsed = JSON.parse(row.value) as Partial<UiState> & { readonly sidebars?: unknown }
-    // Kept by an older lasso as right sidebars: read as panes until the next change writes them.
+    // Kept by an older throne as right sidebars: read as panes until the next change writes them.
     const panes =
       parsed.panes === undefined
         ? keptPanes(parsed.sidebars, paneOfSidebar)
@@ -532,7 +532,7 @@ const refusing = async <A>(run: () => A | Promise<A>): Promise<A> => {
   }
 }
 
-export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> {
+export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction> {
   const themeStore = deps.themes ?? new ThemeStore()
   const { store, access } = deps
   /** The credits, when the Claude API is set up at all; read at most every five minutes. */
@@ -554,7 +554,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_theme_schema",
       description:
-        "The JSON Schema (draft 2020-12) a lasso theme conforms to, with an example: the interface's colour roles, the terminals' 16 ANSI colours, and optional faces and grain, each field described. Write a theme to it, then import it in Settings › Appearance or save it with set_appearance.",
+        "The JSON Schema (draft 2020-12) a throne theme conforms to, with an example: the interface's colour roles, the terminals' 16 ANSI colours, and optional faces and grain, each field described. Write a theme to it, then import it in Settings › Appearance or save it with set_appearance.",
       method: "GET",
       path: "theme/schema.json",
       run: () => themeJsonSchema(),
@@ -562,7 +562,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_appearance",
       description:
-        "The UI's appearance, kept by lasso for every browser: the mode (system, light, dark), the theme for each scheme, each theme's texture, backdrop and dim; and the person's own themes, read from their files in ~/.config/lasso/themes (themesDir), with what is wrong with any file that is not a theme (themeProblems).",
+        "The UI's appearance, kept by throne for every browser: the mode (system, light, dark), the theme for each scheme, each theme's texture, backdrop and dim; and the person's own themes, read from their files in ~/.config/throne/themes (themesDir), with what is wrong with any file that is not a theme (themeProblems).",
       method: "GET",
       path: "appearance",
       run: async () => {
@@ -579,7 +579,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "update_appearance",
       description:
-        "Replace the UI's appearance whole: the mode, the light and dark themes, each theme's preferences. The person's own themes it carries are written to their files in ~/.config/lasso/themes when they differ from what lasso served; none is deleted here (delete_theme does that).",
+        "Replace the UI's appearance whole: the mode, the light and dark themes, each theme's preferences. The person's own themes it carries are written to their files in ~/.config/throne/themes when they differ from what throne served; none is deleted here (delete_theme does that).",
       method: "PUT",
       path: "appearance",
       input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
@@ -602,7 +602,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
         }
         const value = JSON.stringify({ appearance })
         if (value.length > storedLimit) throw new ActionError("the appearance is too large to keep")
-        // Themes still in the row (a lasso before files) move first, so this write keeps none.
+        // Themes still in the row (a throne before files) move first, so this write keeps none.
         await readStoredAppearance(store, themeStore)
         await store.run(
           "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -618,7 +618,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "report_scheme",
       description:
-        "Tell lasso which scheme (light or dark) a screen shows now. In Settings › Appearance's follow mode, Claude Code's theme (~/.claude/themes/lasso.json) follows the last one reported, repainting every running session; with screen, the omp agents that screen launched follow it too.",
+        "Tell throne which scheme (light or dark) a screen shows now. In Settings › Appearance's follow mode, Claude Code's theme (~/.claude/themes/throne.json) follows the last one reported, repainting every running session; with screen, the omp agents that screen launched follow it too.",
       method: "POST",
       path: "appearance/scheme",
       input: S.Struct({ scheme: S.Literals(["light", "dark"]), screen: optional(S.String) }),
@@ -631,7 +631,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "list_themes",
       description:
-        "The person's own themes: every theme file in ~/.config/lasso/themes (each a lasso theme, see get_theme_schema), and what is wrong with any file there that is not one. Lasso's own two (execution-associates, ocai) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; lasso reads the folder as it changes.",
+        "The person's own themes: every theme file in ~/.config/throne/themes (each a throne theme, see get_theme_schema), and what is wrong with any file there that is not one. Throne's own two (execution-associates, ocai) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; throne reads the folder as it changes.",
       method: "GET",
       path: "themes",
       run: () => {
@@ -658,7 +658,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_theme_brief",
       description:
-        "The brief for an agent designing one of the person's own themes beside lasso's theme editor: the file it edits, the schema, the contrast it keeps and how to work with the person. The theme editor's agent reads it first.",
+        "The brief for an agent designing one of the person's own themes beside throne's theme editor: the file it edits, the schema, the contrast it keeps and how to work with the person. The theme editor's agent reads it first.",
       method: "GET",
       path: "themes/:id/brief",
       input: S.Struct({ id: S.String }),
@@ -672,7 +672,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "save_theme",
       description:
-        "Create or replace one of the person's own themes: a lasso theme (get_theme_schema), written to ~/.config/lasso/themes/<id>.json. Refused with every problem at once when it does not match the schema. Writing that file directly does the same.",
+        "Create or replace one of the person's own themes: a throne theme (get_theme_schema), written to ~/.config/throne/themes/<id>.json. Refused with every problem at once when it does not match the schema. Writing that file directly does the same.",
       method: "PUT",
       path: "themes/:id",
       input: S.Struct({ id: S.String, theme: S.Unknown }),
@@ -689,7 +689,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "delete_theme",
       description:
-        "Delete one of the person's own themes: its file in ~/.config/lasso/themes goes. A scheme that used it falls back to lasso's own.",
+        "Delete one of the person's own themes: its file in ~/.config/throne/themes goes. A scheme that used it falls back to throne's own.",
       method: "DELETE",
       path: "themes/:id",
       input: S.Struct({ id: S.String }),
@@ -730,7 +730,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_project_roots",
       description:
-        "The folders lasso looks in for git repositories, which the new-agent dialog offers (each repository one or two levels down).",
+        "The folders throne looks in for git repositories, which the new-agent dialog offers (each repository one or two levels down).",
       method: "GET",
       path: "projects/roots",
       run: async () => ({ roots: await deps.projectList.roots() }),
@@ -738,7 +738,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "set_project_roots",
       description:
-        "Replace the folders lasso looks in for git repositories, one each: ~ is the home folder, and each must then be absolute. The folders themselves are not touched. Returns the folders.",
+        "Replace the folders throne looks in for git repositories, one each: ~ is the home folder, and each must then be absolute. The folders themselves are not touched. Returns the folders.",
       method: "PUT",
       path: "projects/roots",
       input: S.Struct({ roots: S.Array(S.String) }),
@@ -795,7 +795,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_credits",
       description:
-        "The plan's monthly API credits this cycle: the grant, what was spent, what remains (computed: no Anthropic API gives the balance), when it renews, and whose spend it is (the organization's through the Admin API, or lasso's own agents only).",
+        "The plan's monthly API credits this cycle: the grant, what was spent, what remains (computed: no Anthropic API gives the balance), when it renews, and whose spend it is (the organization's through the Admin API, or throne's own agents only).",
       method: "GET",
       path: "credits",
       run: async () => ({ credits: (await creditsNow()) ?? null }),
@@ -896,7 +896,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_push",
       description:
-        "The admin's Web Push: this lasso's public key, and each device that takes notifications with the kinds it chose (agent_question, agent_permission, bot_ask, bot_down, bot_recovered, agent_notify). Only what is in the Inbox is pushed, and it is closed on the device when it leaves.",
+        "The admin's Web Push: this throne's public key, and each device that takes notifications with the kinds it chose (agent_question, agent_permission, bot_ask, bot_down, bot_recovered, agent_notify). Only what is in the Inbox is pushed, and it is closed on the device when it leaves.",
       method: "GET",
       path: "push",
       run: async () => {
@@ -921,7 +921,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "add_push_iphone",
       description:
-        "Add lasso's iPhone app on a phone as a device that takes the admin's notifications, from its APNs device token. The app calls this itself each time it opens a lasso; origin is that lasso's address, which a tap on a notification opens.",
+        "Add throne's iPhone app on a phone as a device that takes the admin's notifications, from its APNs device token. The app calls this itself each time it opens a throne; origin is that throne's address, which a tap on a notification opens.",
       method: "POST",
       path: "push/apns",
       input: S.Struct({
@@ -966,14 +966,14 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "get_access",
       description:
-        "Lasso's front door in Cloudflare Access: whether its API token works, the team, the public hostname, the admins, how long a bot's client stays signed in, and each bot's application with whether it drifted from what lasso would set.",
+        "Throne's front door in Cloudflare Access: whether its API token works, the team, the public hostname, the admins, how long a bot's client stays signed in, and each bot's application with whether it drifted from what throne would set.",
       method: "GET",
       path: "access",
       run: () => refusing(() => access.state()),
     }),
     action({
       name: "reconnect_access",
-      description: "Check lasso's Cloudflare API token again.",
+      description: "Check throne's Cloudflare API token again.",
       method: "POST",
       path: "access/reconnect",
       run: () => refusing(() => access.reconnect()),
@@ -1016,7 +1016,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<LassoAction> 
     action({
       name: "invite_bot_person",
       description:
-        "Invite someone to a bot by email: lasso adds them to the bot's Access application, so they can sign in at its page.",
+        "Invite someone to a bot by email: throne adds them to the bot's Access application, so they can sign in at its page.",
       method: "POST",
       path: "bots/:name/people",
       input: S.Struct({ name: S.String, email: S.String }),
@@ -1054,13 +1054,13 @@ export const themeAgentBrief = (
   file: string,
 ): string =>
   [
-    `You are designing a lasso theme, "${theme.name}" (id ${theme.id}, a ${theme.scheme} theme), together with the person, who has it open in lasso's theme editor with this chat beside it.`,
+    `You are designing a throne theme, "${theme.name}" (id ${theme.id}, a ${theme.scheme} theme), together with the person, who has it open in throne's theme editor with this chat beside it.`,
     "",
-    `The theme is one JSON file: ${file}. Lasso watches its folder: every time you write the file, the person's editor and its preview of lasso, a terminal and Claude Code repaint with it at once, and their History gets a step they can undo. The person edits the same file from the editor, so read it again before every change, and change only what you were asked to.`,
+    `The theme is one JSON file: ${file}. Throne watches its folder: every time you write the file, the person's editor and its preview of throne, a terminal and Claude Code repaint with it at once, and their History gets a step they can undo. The person edits the same file from the editor, so read it again before every change, and change only what you were asked to.`,
     "",
     "Rules:",
-    "- Talk with the person here, in this chat: they read it in the editor. Ask your questions as plain text in your reply. Do not use ask_user, the lasso Inbox or AskUserQuestion for this work.",
-    "- Write the whole file each time, valid JSON that meets the schema at $LASSO_URL/api/theme/schema.json (fetch it once; every field is described there). Keep the id, and keep the scheme unless asked.",
+    "- Talk with the person here, in this chat: they read it in the editor. Ask your questions as plain text in your reply. Do not use ask_user, the throne Inbox or AskUserQuestion for this work.",
+    "- Write the whole file each time, valid JSON that meets the schema at $THRONE_URL/api/theme/schema.json (fetch it once; every field is described there). Keep the id, and keep the scheme unless asked.",
     "- Write it in one step: to a temporary file in the same folder whose name starts with a dot, then mv it over the theme, so the editor never reads half a file.",
     "- Keep it readable: ui.text at 7:1 or more on ui.panelBg, ui.subtext0 at 4.5:1 or more, ui.accent, ui.red, ui.yellow and ui.teal at 4.5:1 or more. Check with a few lines of code before you write.",
     "- Besides colours you can set shape (corners, lines, shadow, focusRing, density), fonts, terminal (cursor, selection, text) and claude (Claude Code's own colours): see the schema.",

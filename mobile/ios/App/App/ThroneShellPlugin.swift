@@ -6,13 +6,13 @@ import Capacitor
 /// The app's own commands for its bundled connect page (mobile/connect),
 /// the same three the desktop app has: servers, connect, forget. Only that
 /// page may call them; a server's page gets nothing from the app. It also
-/// decides where a navigation goes: the chosen lasso and its sign-in stay in
+/// decides where a navigation goes: the chosen throne and its sign-in stay in
 /// the window, anything else opens in Safari. And it registers this phone for
-/// notifications with each lasso it opens, and opens a tapped one.
-@objc(LassoShellPlugin)
-public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
-    public let identifier = "LassoShellPlugin"
-    public let jsName = "LassoShell"
+/// notifications with each throne it opens, and opens a tapped one.
+@objc(ThroneShellPlugin)
+public class ThroneShellPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "ThroneShellPlugin"
+    public let jsName = "ThroneShell"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "servers", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
@@ -118,7 +118,7 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         return false
     }
 
-    // MARK: - Requests from outside (quick action, lasso:// links)
+    // MARK: - Requests from outside (quick action, throne:// links)
 
     func request(_ request: Request) {
         guard started else {
@@ -137,8 +137,8 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    /// A tapped notification: its page on the lasso that sent it, when that is
-    /// one of the saved ones; else on the current lasso.
+    /// A tapped notification: its page on the throne that sent it, when that is
+    /// one of the saved ones; else on the current throne.
     func open(notification origin: String?, path: String) {
         if let origin, let sent = Self.saved(origin, among: [current].compactMap { $0 } + recent) {
             current = sent
@@ -154,11 +154,11 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - Notifications
 
-    /// Lassos this phone's token went to since the app opened: each again on
+    /// Thrones this phone's token went to since the app opened: each again on
     /// the next launch, which also brings a new token to them.
     private var registered: Set<String> = []
 
-    /// A page finished loading. On the current lasso: ask for notifications
+    /// A page finished loading. On the current throne: ask for notifications
     /// and register with it.
     func loaded(_ url: URL?) {
         guard let url, let origin = current, let server = URL(string: origin), Self.sameOrigin(url, server) else { return }
@@ -170,7 +170,7 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         register()
     }
 
-    /// Gives the lasso on screen this phone's token, from its own page, so the
+    /// Gives the throne on screen this phone's token, from its own page, so the
     /// request carries the page's sign-in (Cloudflare Access) as any of its
     /// own requests does. Tried again on the next load until it answers.
     private func register() {
@@ -258,10 +258,10 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         // Frames inside the page load as they would in a browser.
         if !frame.isMainFrame { return false }
-        // A link tapped on lasso's page that leaves the server goes to Safari,
+        // A link tapped on throne's page that leaves the server goes to Safari,
         // since the window has no address bar to come back from it. Links on
         // other pages (Cloudflare Access, its identity provider) and redirects
-        // stay, so sign-in completes and returns to lasso.
+        // stay, so sign-in completes and returns to throne.
         if action.navigationType == .linkActivated, !onCurrentServer(url),
            let showing = bridge?.webView?.url, onCurrentServer(showing) {
             openOutside(url)
@@ -287,12 +287,12 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         let message: String
     }
 
-    /// A server's origin from what the person typed: `lasso.example.com`,
+    /// A server's origin from what the person typed: `throne.example.com`,
     /// `http://100.86.22.100:8390/agent/t1`. Plain http only for a loopback,
     /// .local or tailnet address; anything else must be https.
     static func origin(of input: String) -> Result<URL, AddressError> {
         let input = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        if input.isEmpty { return .failure(AddressError(message: "Type the address of a lasso.")) }
+        if input.isEmpty { return .failure(AddressError(message: "Type the address of a throne.")) }
         let withScheme = input.contains("://") ? input : "https://\(input)"
         guard let parts = URLComponents(string: withScheme), let scheme = parts.scheme?.lowercased() else {
             return .failure(AddressError(message: "\(input) is not an address."))
@@ -303,7 +303,7 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         switch scheme {
         case "https": break
         case "http" where plainHTTPAllowed(host): break
-        case "http": return .failure(AddressError(message: "Use https:// for a lasso that is not on your tailnet."))
+        case "http": return .failure(AddressError(message: "Use https:// for a throne that is not on your tailnet."))
         default: return .failure(AddressError(message: "\(scheme):// is not a web address."))
         }
         var origin = URLComponents()
@@ -326,8 +326,8 @@ public class LassoShellPlugin: CAPPlugin, CAPBridgedPlugin {
         return octets[0] == 127 || (octets[0] == 100 && (octets[1] & 0xC0) == 64)
     }
 
-    /// `path` on `origin`, never anywhere else: a link (`lasso:https://…`,
-    /// `lasso:/\\host`, `lasso:javascript:…`) must not take the window to
+    /// `path` on `origin`, never anywhere else: a link (`throne:https://…`,
+    /// `throne:/\\host`, `throne:javascript:…`) must not take the window to
     /// another site. Anything that is not a plain path opens the server's root.
     static func onServer(_ origin: URL, path: String) -> URL {
         let path = String(path.drop(while: { $0 == "/" }))

@@ -115,23 +115,23 @@ test("a password comes from ~/.pgpass, matched as libpq matches it, and is never
       file,
       [
         "# comment",
-        "127.0.0.1:5432:other:lasso:wrong",
-        "127.0.0.1:5432:lasso:lasso:a\\:b\\\\c:d",
+        "127.0.0.1:5432:other:throne:wrong",
+        "127.0.0.1:5432:throne:throne:a\\:b\\\\c:d",
         "*:*:*:anyone:star",
       ].join("\n"),
     )
     chmodSync(file, 0o600)
-    expect(pgpassFor("postgresql://lasso@127.0.0.1:5432/lasso")).toBe("a:b\\c:d")
+    expect(pgpassFor("postgresql://throne@127.0.0.1:5432/throne")).toBe("a:b\\c:d")
     expect(pgpassFor("postgresql://anyone@db.example:6000/x")).toBe("star")
-    expect(pgpassFor("postgresql://nobody@127.0.0.1/lasso")).toBeUndefined()
-    const url = withPassword("postgresql://lasso@127.0.0.1:5432/lasso")
+    expect(pgpassFor("postgresql://nobody@127.0.0.1/throne")).toBeUndefined()
+    const url = withPassword("postgresql://throne@127.0.0.1:5432/throne")
     expect(decodeURIComponent(new URL(url).password)).toBe("a:b\\c:d")
-    expect(shownUrl(url)).toBe("postgresql://lasso@127.0.0.1:5432/lasso")
+    expect(shownUrl(url)).toBe("postgresql://throne@127.0.0.1:5432/throne")
     // One in the URL is kept.
-    expect(withPassword("postgresql://lasso:given@127.0.0.1:5432/lasso")).toContain(":given@")
+    expect(withPassword("postgresql://throne:given@127.0.0.1:5432/throne")).toContain(":given@")
     // A file others may read is not one to trust, as libpq does not.
     chmodSync(file, 0o644)
-    expect(pgpassFor("postgresql://lasso@127.0.0.1:5432/lasso")).toBeUndefined()
+    expect(pgpassFor("postgresql://throne@127.0.0.1:5432/throne")).toBeUndefined()
   } finally {
     if (before === undefined) delete process.env.PGPASSFILE
     else process.env.PGPASSFILE = before
@@ -139,11 +139,11 @@ test("a password comes from ~/.pgpass, matched as libpq matches it, and is never
   }
 })
 
-test("one lasso at a time owns the database", async () => {
-  const url = process.env.LASSO_TEST_DATABASE_URL as string
+test("one throne at a time owns the database", async () => {
+  const url = process.env.THRONE_TEST_DATABASE_URL as string
   const first = await ownUrlDb(url, () => {})
   try {
-    await expect(ownUrlDb(url, () => {}, 0)).rejects.toThrow("another lasso runs the loops")
+    await expect(ownUrlDb(url, () => {}, 0)).rejects.toThrow("another throne runs the loops")
   } finally {
     await first.close()
   }

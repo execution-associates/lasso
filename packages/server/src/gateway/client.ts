@@ -1,4 +1,4 @@
-import type { GatewayServer } from "@lasso/protocol"
+import type { GatewayServer } from "@throne/protocol"
 import { RetryError, type Credentials } from "./credentials.ts"
 import { NeedsAuth } from "./registry.ts"
 import {

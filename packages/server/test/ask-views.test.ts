@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { AskViews } from "../src/ask-views.ts"
 
-describe("which asks lasso has on screen", () => {
+describe("which asks throne has on screen", () => {
   test("a page's word counts until it says none, and per terminal", () => {
     const views = new AskViews()
     views.mark("page1", "t7")

@@ -1,5 +1,5 @@
 import { Schema as S } from "effect"
-import { action, ActionError, type LassoAction } from "../../actions.ts"
+import { action, ActionError, type ThroneAction } from "../../actions.ts"
 import { BotToolTokens } from "../../bot-tools.ts"
 import { writeSecret } from "../../secrets.ts"
 import { gatewayContext } from "../http.ts"
@@ -120,7 +120,7 @@ async function summaries(rt: Runtime, who: Scope, id: string | null = null) {
     return {
       id: row.id,
       name: aggregate(row.server, row.name),
-      source: row.server ?? "lasso",
+      source: row.server ?? "throne",
       target: row.target.kind === "bot" ? { bot: row.target.name } : { agent: row.target.address },
       mode: row.mode,
       state: row.state,
@@ -283,7 +283,7 @@ async function read(rt: Runtime, who: Scope, seq: number) {
   })
 }
 
-export function managedActions(rt: Runtime): LassoAction[] {
+export function managedActions(rt: Runtime): ThroneAction[] {
   const path = "mcp-events/subscriptions"
   return [
     action({

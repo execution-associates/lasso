@@ -15,7 +15,7 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9575E845302683A8004C1ED7 /* Shell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* Shell.swift */; };
-		9575E847302683C1004C1ED7 /* LassoShellPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* LassoShellPlugin.swift */; };
+		9575E847302683C1004C1ED7 /* ThroneShellPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* ThroneShellPlugin.swift */; };
 		9575E849302683D1004C1ED7 /* Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D0004C1ED7 /* Notifications.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 /* End PBXBuildFile section */
@@ -30,7 +30,7 @@
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9575E844302683A6004C1ED7 /* Shell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell.swift; sourceTree = "<group>"; };
-		9575E846302683BC004C1ED7 /* LassoShellPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LassoShellPlugin.swift; sourceTree = "<group>"; };
+		9575E846302683BC004C1ED7 /* ThroneShellPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThroneShellPlugin.swift; sourceTree = "<group>"; };
 		9575E848302683D0004C1ED7 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		9575E84A302683E0004C1ED7 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
@@ -67,7 +67,7 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
-				9575E846302683BC004C1ED7 /* LassoShellPlugin.swift */,
+				9575E846302683BC004C1ED7 /* ThroneShellPlugin.swift */,
 				9575E848302683D0004C1ED7 /* Notifications.swift */,
 				9575E84A302683E0004C1ED7 /* App.entitlements */,
 				9575E844302683A6004C1ED7 /* Shell.swift */,
@@ -165,7 +165,7 @@
 			files = (
 				9575E845302683A8004C1ED7 /* Shell.swift in Sources */,
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
-				9575E847302683C1004C1ED7 /* LassoShellPlugin.swift in Sources */,
+				9575E847302683C1004C1ED7 /* ThroneShellPlugin.swift in Sources */,
 				9575E849302683D1004C1ED7 /* Notifications.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 			);

@@ -18,11 +18,11 @@ const unexpectedRefresh = () => {
 }
 const account = "a".repeat(32)
 const expression =
-  '(http.host eq "lasso.example.test" and starts_with(http.request.uri.path, "/share/") and len(http.request.uri.path) ge 43)'
+  '(http.host eq "throne.example.test" and starts_with(http.request.uri.path, "/share/") and len(http.request.uri.path) ge 43)'
 for (const mode of ["create", "append", "adopt"]) {
   test(`short links ${mode} one rule and remove only that rule`, async () => {
     const { db, accounts, fake, calls, route } = await fixture()
-    await setSettings(db, {}, { LASSO_HOSTNAMES: "lasso.example.test,other.example.test" })
+    await setSettings(db, {}, { THRONE_HOSTNAMES: "throne.example.test,other.example.test" })
     const other = { id: "other", expression: "unrelated" }
     if (mode !== "create") {
       fake.entry = true
@@ -56,10 +56,10 @@ for (const mode of ["create", "append", "adopt"]) {
     const slug = crypto.randomUUID()
     const links = await shortLinks(db, accounts, unexpectedRefresh)
     expect(links({ host, account, slug })).toEqual({
-      shortUrl: `https://lasso.example.test/share/${slug}`,
+      shortUrl: `https://throne.example.test/share/${slug}`,
     })
     expect(links({ host: "site.example.test", account, slug })).toEqual({})
-    await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "outside.test" })
+    await setSettings(db, {}, { THRONE_PUBLIC_HOSTNAME: "outside.test" })
     expect((await shortLinks(db, accounts, unexpectedRefresh))({ host, account, slug })).toEqual({})
     expect((await route({ action: "remove", id: account })).ok).toBeTrue()
     expect(fake.rules).toEqual(mode === "create" ? [] : [other])
@@ -68,7 +68,7 @@ for (const mode of ["create", "append", "adopt"]) {
 
 test("teardown leaves edited rules and replacement ids alone", async () => {
   const { db, accounts, fake, route } = await fixture()
-  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await setSettings(db, {}, { THRONE_PUBLIC_HOSTNAME: "throne.example.test" })
   await setup(db, accounts, account, host, null)
   const rule = fake.rules[0]!
   fake.rules.push({ ...rule, id: "replacement" })
@@ -82,7 +82,7 @@ test("account removal succeeds and names the remaining rule after permission los
   await setSettings(
     db,
     {},
-    { LASSO_PUBLIC_HOSTNAME: "lasso.example.test", LASSO_CLOUDFLARE_ACCOUNT_ID: "" },
+    { THRONE_PUBLIC_HOSTNAME: "throne.example.test", THRONE_CLOUDFLARE_ACCOUNT_ID: "" },
   )
   expect((await route({ id: account, token: "test-only", label: "Example" })).ok).toBeTrue()
   await setup(db, accounts, account, host, null)
@@ -92,7 +92,7 @@ test("account removal succeeds and names the remaining rule after permission los
   const body = (await response.json()) as { ok: boolean; warnings: string[] }
   expect(body.ok).toBeTrue()
   expect(body.warnings[0]).toContain(fake.rules[0]!.id)
-  expect(body.warnings[0]).toContain("lasso.example.test/share/")
+  expect(body.warnings[0]).toContain("throne.example.test/share/")
   expect(await accounts.list()).toEqual([])
   expect(await db.all("SELECT host FROM share_hosts")).toEqual([])
   expect(await db.all("SELECT origin FROM share_redirects")).toEqual([])
@@ -101,7 +101,7 @@ test("account removal succeeds and names the remaining rule after permission los
 test("list and save revalidate redirects in the background once per interval", async () => {
   let time = 1000
   const { db, shares, page, id, fake, calls } = await harness(undefined, () => time)
-  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await setSettings(db, {}, { THRONE_PUBLIC_HOSTNAME: "throne.example.test" })
   await shares.prepare(account, host)
   await shares.save(page, id, { visibility: "public" })
   const url = async () => (await shares.list(page))[0]!.shortUrl
@@ -162,7 +162,7 @@ test("list and save revalidate redirects in the background once per interval", a
 
 test("Single Redirect permission is optional, including when token policies are unreadable", async () => {
   const { db, accounts, fake, calls } = await fixture()
-  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await setSettings(db, {}, { THRONE_PUBLIC_HOSTNAME: "throne.example.test" })
   fake.redirects = false
   const report = await (await accounts.api(account)).inspect(account)
   expect(report.warnings.join(" ")).toContain(
@@ -224,13 +224,13 @@ test("Access stays first, tokens stay local, and setup checks permissions, host 
   expect(upload.metadata).not.toContain("migrations")
   expect(calls.some((c) => c === "GET /accounts/" + "a".repeat(32) + "/r2/buckets")).toBeFalse()
   expect(
-    calls.filter((c) => c.includes("GET ") && c.includes("/r2/buckets/lasso-share-")),
+    calls.filter((c) => c.includes("GET ") && c.includes("/r2/buckets/throne-share-")),
   ).toHaveLength(3)
 }, 60000)
 test("Inbox approval gates publishing, and local workerd carries guest events, state and revocation", async () => {
   const { db, origin, mail, shares, asks, page, id, events, state, messages, at, drop } =
     await harness()
-  await setSettings(db, {}, { LASSO_PUBLIC_HOSTNAME: "lasso.example.test" })
+  await setSettings(db, {}, { THRONE_PUBLIC_HOSTNAME: "throne.example.test" })
   await shares.prepare(account, host)
   const ask = async () =>
     (await shares.save(
@@ -254,7 +254,7 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
   expect(row.error).toBeNull()
   expect(row.status).toBe("live")
   expect(row.shortUrl).toBe(
-    "https://lasso.example.test/share/" + new URL(row.url).pathname.split("/")[1],
+    "https://throne.example.test/share/" + new URL(row.url).pathname.split("/")[1],
   )
   expect((await shares.all())[0]!.shortUrl).toBe(row.shortUrl)
   const base = origin + new URL(row.url).pathname
@@ -273,7 +273,7 @@ test("Inbox approval gates publishing, and local workerd carries guest events, s
     const inbox: string[] = []
     ws.onmessage = (e) => inbox.push(String(e.data))
     await wait(() => inbox.some((m) => m.includes("hello")))
-    return { ws, inbox, send: (m: object) => ws.send(JSON.stringify({ lasso: 1, ...m })) }
+    return { ws, inbox, send: (m: object) => ws.send(JSON.stringify({ throne: 1, ...m })) }
   }
   const alice = await guest(login.headers.get("set-cookie")!.split(";")[0]!),
     anon = await guest("")
@@ -785,7 +785,7 @@ test("the person shares a page whose agent has ended, and the agent takes it bac
       )
     ).json()
   expect(await query()).toMatchObject({ canShare: true })
-  // An agent's own share tool never gets it: only lasso's pages pass the person.
+  // An agent's own share tool never gets it: only throne's pages pass the person.
   await expect(shares.save(page, id, { visibility: "public" })).rejects.toThrow()
   expect(
     await (await post({ page, id, action: "save", config: { visibility: "public" } })).json(),

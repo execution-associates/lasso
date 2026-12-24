@@ -1,4 +1,4 @@
-// The layout check, against a running lasso, in the sandbox's headless
+// The layout check, against a running throne, in the sandbox's headless
 // Chrome over CDP: on every view at each width, header controls are one
 // family (28px, 40px on a phone, none taller than their header), controls in
 // a row keep 8px apart, a row's ⋯ keeps 8px from its time or badge, no text

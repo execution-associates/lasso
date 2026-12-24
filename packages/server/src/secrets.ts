@@ -1,15 +1,15 @@
-// Lasso's own secrets. One typed into Settings (the calendar's password, a
+// Throne's own secrets. One typed into Settings (the calendar's password, a
 // model profile's auth token) is kept in the database's `secrets` table, read only
 // where it is used and never returned by an API, written to a log or put in
 // any other table. A secret can also be a reference, resolved when it is used:
 // `op://vault/item/field` is read from 1Password with the `op` CLI and
-// `env:NAME` from lasso's own environment. A resolved value goes to the one
+// `env:NAME` from throne's own environment. A resolved value goes to the one
 // place that needs it.
 //
 // A bot's environment is not one of these: it is the bot's own fnox store
 // (`fnox.ts`). References a bot had from before are read here once, when they
 // are moved into its store.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 export class SecretError extends Error {}
 
@@ -51,7 +51,7 @@ export interface OnePasswordItem {
 }
 
 /**
- * A whole 1Password item in one read: lasso asks for an item's fields
+ * A whole 1Password item in one read: throne asks for an item's fields
  * together, so a hundred references to one item spend one read of the
  * account's shared quota, not a hundred.
  */

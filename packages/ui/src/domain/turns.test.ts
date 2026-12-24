@@ -70,7 +70,7 @@ describe("a session as turns", () => {
       { kind: "user", text: "Design the views" },
       { kind: "text", text: "Sketching them now." },
       { kind: "text", text: design },
-      tool("mcp__lasso__ask_user", { question: "Which next?" }),
+      tool("mcp__throne__ask_user", { question: "Which next?" }),
       { kind: "text", text: "Waiting on your pick." },
     ])
     expect(turn!.work.map(({ event }) => event.text ?? event.kind)).toEqual([
@@ -142,10 +142,10 @@ describe("a tool call as a row", () => {
         tool("Edit", { file_path: "/w/a.ts" }, { failed: true, summary: "failed: no match" }),
       ),
     ).toMatchObject({ verb: "Tried to edit", failed: true })
-    expect(toolLabel(tool("mcp__lasso__list_agents", {}))).toMatchObject({
+    expect(toolLabel(tool("mcp__throne__list_agents", {}))).toMatchObject({
       kind: "mcp",
       target: "list_agents",
-      context: "lasso",
+      context: "throne",
     })
     expect(toolLabel(tool("Skill", { skill: "wrap", args: "minor" }))).toMatchObject({
       kind: "skill",

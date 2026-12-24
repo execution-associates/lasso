@@ -33,44 +33,44 @@ function world(
   on: any,
   o: {
     env?: Record<string, string>
-    /** Whether a lasso answers over HTTP (the loopback, or LASSO_URL). */
-    lasso?: boolean
-    /** Whether the session has the person's lasso connector. */
+    /** Whether a throne answers over HTTP (the loopback, or THRONE_URL). */
+    throne?: boolean
+    /** Whether the session has the person's throne connector. */
     connector?: boolean
     /** The state an ask's wait or get_ask reads; `open` holds it open. */
     ask?: { state: string; text?: string }
     /** What the terminal's own dialog answers, once the person has. */
     dialog?: Promise<unknown>
     verdict?: string
-    /** The one name the connector answers by (a cloud session calls it `lasso`); any when absent. */
+    /** The one name the connector answers by (a cloud session calls it `throne`); any when absent. */
     connectorAs?: string
     /** How many lookups find no connector before it has joined the session. */
     joinsAfter?: number
     /** Whether a call reaches a connector that a lookup still says is connecting. */
     dialable?: boolean
-    /** Whether the mod's own tools are a server named `lasso`, which is no connector. */
+    /** Whether the mod's own tools are a server named `throne`, which is no connector. */
     ownServer?: boolean
-    /** The subagent types lasso has, as its connector lists them. */
+    /** The subagent types throne has, as its connector lists them. */
     subagents?: unknown[]
     /** How long the connector takes to file an ask. */
     slowMs?: number
     /** What the judge of a turn's last message replies. */
     judge?: string
-    /** The session's open asks, as lasso lists them. */
+    /** The session's open asks, as throne lists them. */
     open?: unknown[]
     /** The files the session can read, by path. */
     files?: Record<string, string>
-    /** This terminal as lasso's agents/read sees it: its status and its screen. */
+    /** This terminal as throne's agents/read sees it: its status and its screen. */
     status?: { status: string; waiting_on: string | null; summary: string | null; text?: string }
     /** The asks the band lists (`/mine/open`); a test empties it as the person answers. */
     band?: unknown[]
     /** Holds the clock still while a turn refreshes the band. */
     idle?: Promise<void>
-    /** The lasso its drawings are mirrored to: its run, whether a Chat looks, and whether it is down. */
+    /** The throne its drawings are mirrored to: its run, whether a Chat looks, and whether it is down. */
     mirror?: { run: string; watched: boolean; down?: boolean }
     /** What its chat has queued, as one text, or null. */
     queued?: string | null
-    /** The draft bridge's lasso: the requests it answers in turn, and the box. */
+    /** The draft bridge's throne: the requests it answers in turn, and the box. */
     drafts?: {
       box: { text: string; cursor: number }
       /** The next long poll's answer; `unsupported` is a 404, `{}` a timeout. */
@@ -133,7 +133,7 @@ function world(
   })
   on("tool.register", async (_$: any, e: any) => {
     registered.push(e.name)
-    return { value: { tool: `mcp__lasso__${e.name}` } }
+    return { value: { tool: `mcp__throne__${e.name}` } }
   })
   on("tool.describe", async (_$: any, e: any) => ({
     description: e.description,
@@ -160,7 +160,7 @@ function world(
       body = JSON.parse(e.init?.body ?? "null")
     } catch {}
     sent.push({ method, url: e.url, headers: e.init?.headers ?? {}, body })
-    if (o.lasso === false) return { deny: "ECONNREFUSED" }
+    if (o.throne === false) return { deny: "ECONNREFUSED" }
     const answer = (value: unknown, status = 200) => ({
       value: { status, ok: status < 300, headers: {}, text: JSON.stringify(value) },
     })
@@ -184,7 +184,7 @@ function world(
       return answer({ text, count: text ? 1 : 0 })
     }
     if (path === "/api/draft/mine" && method === "POST") {
-      // No draft bridge in this test: lasso has no route, so one that starts
+      // No draft bridge in this test: throne has no route, so one that starts
       // halts on its first poll instead of spinning the hook worker.
       if (!o.drafts) return answer({}, 404)
       if (o.drafts.gate && !o.drafts.gated) {
@@ -232,7 +232,7 @@ function world(
   const types: any[] = []
   on("agent.register", async (_$: any, e: any) => {
     types.push(e)
-    return { value: { agent: `lasso:${e.name}` } }
+    return { value: { agent: `throne:${e.name}` } }
   })
   const drafts = o.drafts
   if (drafts) {
@@ -260,7 +260,7 @@ function world(
     return {
       value:
         (o.connector && (!o.connectorAs || e.server === o.connectorAs)) ||
-        (o.ownServer && e.server === "lasso")
+        (o.ownServer && e.server === "throne")
           ? { isConnected: true, server: e.server }
           : { isConnected: false, reason: "unknown", message: "no such server" },
     }
@@ -270,7 +270,7 @@ function world(
     if (o.joinsAfter !== undefined && connects.length <= o.joinsAfter && !o.dialable) {
       return { value: { content: [{ type: "text", text: "not connected" }], isError: true } }
     }
-    if (o.ownServer && e.server === "lasso") {
+    if (o.ownServer && e.server === "throne") {
       return { value: { content: [{ type: "text", text: "no such tool" }], isError: true } }
     }
     const text = (value: unknown) => ({
@@ -335,16 +335,16 @@ const check = ($: any, tool = "Bash", input: unknown = { command: "rm -rf  build
 const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined), 30))
 const paths = (sent: Sent[]) => sent.map((one) => `${one.method} ${one.url}`)
 
-describe("finding lasso", () => {
+describe("finding throne", () => {
   test("Doc writes use this session's terminal and send the complete revision", async ($, on) => {
     const w = world(on, { env: { HC_TERMINAL_ID: "t37" } })
     await start($)
     await settle()
-    await $.tool.run({ tool: "mcp__lasso__update_doc", id: "doc_A", revision: 8, text: "# Plan" })
+    await $.tool.run({ tool: "mcp__throne__update_doc", id: "doc_A", revision: 8, text: "# Plan" })
     expect(w.sent.find((one) => one.url.endsWith("/api/docs/doc_A"))).toEqual({
       method: "PATCH",
       url: `${LOOPBACK}/api/docs/doc_A`,
-      headers: { "content-type": "application/json", "x-lasso-terminal": "t37" },
+      headers: { "content-type": "application/json", "x-throne-terminal": "t37" },
       body: { revision: 8, text: "# Plan", terminal: "t37" },
     })
   })
@@ -353,7 +353,7 @@ describe("finding lasso", () => {
     await start($)
     await settle()
     const args = { id: "board", since: 23, limit: 4, deliver: { pick: "idle" } }
-    await $.tool.run({ tool: "mcp__lasso__page_events", ...args })
+    await $.tool.run({ tool: "mcp__throne__page_events", ...args })
     expect(w.sent.find((one) => one.url.endsWith("/api/page-events"))?.body).toEqual({
       ...args,
       session: SESSION,
@@ -364,13 +364,13 @@ describe("finding lasso", () => {
     await start($)
     await settle()
     const args = { id: "abc", op: "get", key: "score", full: true }
-    await $.tool.run({ tool: "mcp__lasso__page_state", ...args })
+    await $.tool.run({ tool: "mcp__throne__page_state", ...args })
     expect(w.sent.find((one) => one.url.endsWith("/api/page-state"))?.body).toEqual({
       ...args,
       session: SESSION,
     })
   })
-  test("nothing set: one question to the loopback at session start, and a lasso there gives the session open_file, open_page and the asks' note", async ($, on) => {
+  test("nothing set: one question to the loopback at session start, and a throne there gives the session open_file, open_page and the asks' note", async ($, on) => {
     const w = world(on)
     await start($)
     await settle()
@@ -420,7 +420,7 @@ describe("finding lasso", () => {
       outputStyle: null,
       traits: [],
     })
-    expect(composed.sections.map((one: any) => one.id)).toEqual(["intro", "lasso:asks"])
+    expect(composed.sections.map((one: any) => one.id)).toEqual(["intro", "throne:asks"])
   })
 
   test("an ask the band shows is listed again as a turn starts and at each main step: one answered in chat leaves it", async ($, on) => {
@@ -461,7 +461,7 @@ describe("finding lasso", () => {
     o.band = []
     await step()
     expect(looks()).toBe(3)
-    // Nothing is shown now, so the watch, later steps and turns ask lasso nothing.
+    // Nothing is shown now, so the watch, later steps and turns ask throne nothing.
     idle.release()
     await step()
     await nextTurn($)
@@ -469,8 +469,8 @@ describe("finding lasso", () => {
     expect(looks()).toBe(3)
   })
 
-  test("LASSO_URL is the lasso that started the session: no probe", async ($, on) => {
-    const w = world(on, { env: { LASSO_URL: "http://127.0.0.1:9999/", HC_TERMINAL_ID: "t7" } })
+  test("THRONE_URL is the throne that started the session: no probe", async ($, on) => {
+    const w = world(on, { env: { THRONE_URL: "http://127.0.0.1:9999/", HC_TERMINAL_ID: "t7" } })
     await start($)
     await settle()
     expect(paths(w.sent)).toEqual([
@@ -480,11 +480,11 @@ describe("finding lasso", () => {
     await ask($)
     const filed = w.sent.find((one) => one.method === "POST")
     expect(filed?.url).toBe("http://127.0.0.1:9999/api/agent-asks/mine")
-    expect(filed?.headers["x-lasso-terminal"]).toBe("t7")
+    expect(filed?.headers["x-throne-terminal"]).toBe("t7")
   })
 
-  test("no lasso here: no tool, no note, and the connector is asked only for the subagent types until a dialog comes up", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true })
+  test("no throne here: no tool, no note, and the connector is asked only for the subagent types until a dialog comes up", async ($, on) => {
+    const w = world(on, { throne: false, connector: true })
     await start($)
     expect(w.registered).toEqual([])
     const composed = await $.prompt.compose({
@@ -496,12 +496,12 @@ describe("finding lasso", () => {
       traits: [],
     })
     expect(composed.sections.map((one: any) => one.id)).toEqual(["intro"])
-    expect(w.connects).toEqual(["claude.ai lasso"])
+    expect(w.connects).toEqual(["claude.ai throne"])
     expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
   test("no gateway address or key is read", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true })
+    const w = world(on, { throne: false, connector: true })
     await start($)
     await ask($)
     await check($)
@@ -511,13 +511,13 @@ describe("finding lasso", () => {
       // Whether this is a cloud session, which waits for its connector as it starts.
       "CLAUDE_CODE_REMOTE",
       "HC_TERMINAL_ID",
-      "LASSO_ASKS_QUIET",
-      "LASSO_URL",
+      "THRONE_ASKS_QUIET",
+      "THRONE_URL",
     ])
   })
 })
 
-describe("AskUserQuestion, with a lasso on this machine", () => {
+describe("AskUserQuestion, with a throne on this machine", () => {
   test("each question is an ask; answered in the terminal, the asks are withdrawn", async ($, on) => {
     const w = world(on)
     await start($)
@@ -528,12 +528,12 @@ describe("AskUserQuestion, with a lasso on this machine", () => {
       question: "Which db?",
       source: "hook",
     })
-    expect(filed?.headers["x-lasso-session"]).toBe(SESSION)
-    expect(filed?.headers["x-lasso-title"]).toBe("Claude Code in site on box")
+    expect(filed?.headers["x-throne-session"]).toBe(SESSION)
+    expect(filed?.headers["x-throne-title"]).toBe("Claude Code in site on box")
     expect(paths(w.sent)).toContain(`POST ${LOOPBACK}/api/agent-asks/mine/hooked/withdraw`)
   })
 
-  test("answered in lasso first, the dialog closes and the answers are the tool's result", async ($, on) => {
+  test("answered in throne first, the dialog closes and the answers are the tool's result", async ($, on) => {
     const dialog = gate<unknown>()
     const w = world(on, { ask: { state: "answered", text: "Postgres" }, dialog: dialog.opened })
     await start($)
@@ -545,7 +545,7 @@ describe("AskUserQuestion, with a lasso on this machine", () => {
     expect(paths(w.sent).some((one) => one.endsWith("/hooked/withdraw"))).toBe(false)
   })
 
-  test("dismissed in lasso, the terminal's dialog is still the way to answer", async ($, on) => {
+  test("dismissed in throne, the terminal's dialog is still the way to answer", async ($, on) => {
     const dialog = gate<unknown>()
     world(on, { ask: { state: "dismissed" }, dialog: dialog.opened })
     await start($)
@@ -563,7 +563,7 @@ describe("AskUserQuestion, with a lasso on this machine", () => {
   })
 })
 
-describe("ExitPlanMode, with a lasso on this machine", () => {
+describe("ExitPlanMode, with a throne on this machine", () => {
   const PLAN_FILE = "/home/t/.claude/plans/smoke.md"
   const PLAN = "# Plan: smoke test\n\n1. Write SMOKE.md"
   const AGENT = { HC_TERMINAL_ID: "t7" }
@@ -624,7 +624,7 @@ describe("ExitPlanMode, with a lasso on this machine", () => {
     expect(pressed(w)).toEqual([])
   })
 
-  test("the person's own words in lasso send the plan back: the call is refused with them, and nothing is pressed", async ($, on) => {
+  test("the person's own words in throne send the plan back: the call is refused with them, and nothing is pressed", async ($, on) => {
     const dialog = gate<unknown>()
     const w = world(on, {
       env: AGENT,
@@ -640,7 +640,7 @@ describe("ExitPlanMode, with a lasso on this machine", () => {
     dialog.release("late")
   })
 
-  test("the first option picked in lasso is pressed once, on the dialog it read, and the dialog's answer is the tool's", async ($, on) => {
+  test("the first option picked in throne is pressed once, on the dialog it read, and the dialog's answer is the tool's", async ($, on) => {
     const dialog = gate<unknown>()
     const w = world(on, {
       env: AGENT,
@@ -657,7 +657,7 @@ describe("ExitPlanMode, with a lasso on this machine", () => {
     ])
   })
 
-  test("a dialog lasso cannot read takes only changes, and approval stays in the terminal", async ($, on) => {
+  test("a dialog throne cannot read takes only changes, and approval stays in the terminal", async ($, on) => {
     const dialog = gate<unknown>()
     const w = world(on, {
       env: AGENT,
@@ -673,7 +673,7 @@ describe("ExitPlanMode, with a lasso on this machine", () => {
     expect(pressed(w)).toEqual([])
   })
 
-  test("outside lasso's terminals the ask takes only changes; a subagent's plan stays in the terminal", async ($, on) => {
+  test("outside throne's terminals the ask takes only changes; a subagent's plan stays in the terminal", async ($, on) => {
     const dialog = gate<unknown>()
     const w = world(on, { dialog: dialog.opened })
     await start($)
@@ -689,16 +689,16 @@ describe("ExitPlanMode, with a lasso on this machine", () => {
   })
 })
 
-describe("AskUserQuestion, through the person's lasso connector", () => {
+describe("AskUserQuestion, through the person's throne connector", () => {
   test("each question is an ask filed as this session; answered in the terminal, it is withdrawn", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true })
+    const w = world(on, { throne: false, connector: true })
     await start($)
     expect((await ask($)).result).toBe("from the terminal")
     await settle()
     // Once for the subagent types at the session's start, once for the dialog.
-    expect(w.connects).toEqual(["claude.ai lasso", "claude.ai lasso"])
+    expect(w.connects).toEqual(["claude.ai throne", "claude.ai throne"])
     const filed = w.called.find((one) => one.tool === "ask_user")
-    expect(filed?.server).toBe("claude.ai lasso")
+    expect(filed?.server).toBe("claude.ai throne")
     expect(filed?.args).toMatchObject({
       question: "Which db?",
       why: "Postgres: the usual",
@@ -711,10 +711,10 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     })
   })
 
-  test("answered in lasso first, the answers are the tool's result", async ($, on) => {
+  test("answered in throne first, the answers are the tool's result", async ($, on) => {
     const dialog = gate<unknown>()
     const w = world(on, {
-      lasso: false,
+      throne: false,
       connector: true,
       ask: { state: "answered", text: "SQLite" },
       dialog: dialog.opened,
@@ -732,37 +732,37 @@ describe("AskUserQuestion, through the person's lasso connector", () => {
     expect(w.called.some((one) => one.tool === "withdraw_ask")).toBe(false)
   })
 
-  test("LASSO_ASKS_QUIET=1 files without a push", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true, env: { LASSO_ASKS_QUIET: "1" } })
+  test("THRONE_ASKS_QUIET=1 files without a push", async ($, on) => {
+    const w = world(on, { throne: false, connector: true, env: { THRONE_ASKS_QUIET: "1" } })
     await start($)
     await ask($)
     expect(w.called.find((one) => one.tool === "ask_user")?.args.quiet).toBe(true)
   })
 
   test("no connector: the dialog is the terminal's alone, and it is not looked for again at once", async ($, on) => {
-    const w = world(on, { lasso: false, connector: false })
+    const w = world(on, { throne: false, connector: false })
     await start($)
     expect((await ask($)).result).toBe("from the terminal")
     expect((await ask($)).result).toBe("from the terminal")
     // The session's start (the subagent types) and the first dialog.
-    expect(w.connects).toEqual(["claude.ai lasso", "lasso", "claude.ai lasso", "lasso"])
+    expect(w.connects).toEqual(["claude.ai throne", "throne", "claude.ai throne", "throne"])
     expect(w.called).toEqual([])
   })
 
-  test("one of lasso's terminals on another machine: lasso shows its dialogs itself, nothing is filed", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true, env: { HC_TERMINAL_ID: "t3" } })
+  test("one of throne's terminals on another machine: throne shows its dialogs itself, nothing is filed", async ($, on) => {
+    const w = world(on, { throne: false, connector: true, env: { HC_TERMINAL_ID: "t3" } })
     await start($)
     await ask($)
     await check($)
     await settle()
     // Its subagent types still come through the connector.
-    expect(w.connects).toEqual(["claude.ai lasso"])
+    expect(w.connects).toEqual(["claude.ai throne"])
     expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 })
 
 describe("a permission prompt", () => {
-  test("outside lasso's terminals it is an ask lasso only shows, withdrawn at the model's next turn; the verdict is the engine's", async ($, on) => {
+  test("outside throne's terminals it is an ask throne only shows, withdrawn at the model's next turn; the verdict is the engine's", async ($, on) => {
     const w = world(on)
     await start($)
     expect(await check($)).toEqual({ decision: "ask" })
@@ -781,7 +781,7 @@ describe("a permission prompt", () => {
   })
 
   test("through the connector it is a permission dialog's ask, and is withdrawn the same", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true })
+    const w = world(on, { throne: false, connector: true })
     await start($)
     expect(await check($)).toEqual({ decision: "ask" })
     await settle()
@@ -795,8 +795,8 @@ describe("a permission prompt", () => {
     expect(w.called.at(-1)).toMatchObject({ tool: "withdraw_ask", args: { ask_id: "aask_m1" } })
   })
 
-  test("a prompt settled before its ask reached lasso: the withdrawal waits for it, so nothing is left open", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true, slowMs: 40 })
+  test("a prompt settled before its ask reached throne: the withdrawal waits for it, so nothing is left open", async ($, on) => {
+    const w = world(on, { throne: false, connector: true, slowMs: 40 })
     await start($)
     await check($)
     // The model's next turn starts at once (a prompt refused with nobody to ask).
@@ -806,10 +806,10 @@ describe("a permission prompt", () => {
   })
 
   test("the mod's own calls to the connector file nothing, whatever the engine's verdict", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true })
+    const w = world(on, { throne: false, connector: true })
     await start($)
     for (const name of ["ask_user", "get_ask", "withdraw_ask"]) {
-      expect(await check($, `mcp__claude_ai_lasso__${name}`, { ask_id: "aask_m1" })).toEqual({
+      expect(await check($, `mcp__claude_ai_throne__${name}`, { ask_id: "aask_m1" })).toEqual({
         decision: "ask",
       })
     }
@@ -817,7 +817,7 @@ describe("a permission prompt", () => {
     expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
-  test("a call the engine allows, a question's own check, and one of lasso's terminals file nothing", async ($, on) => {
+  test("a call the engine allows, a question's own check, and one of throne's terminals file nothing", async ($, on) => {
     const allowed = world(on, { verdict: "allow" })
     await start($)
     expect(await check($)).toEqual({ decision: "allow" })
@@ -825,7 +825,7 @@ describe("a permission prompt", () => {
     expect(allowed.sent.filter((one) => one.method === "POST")).toEqual([])
   })
 
-  test("in one of lasso's terminals lasso shows the prompt from its status: nothing is filed", async ($, on) => {
+  test("in one of throne's terminals throne shows the prompt from its status: nothing is filed", async ($, on) => {
     const w = world(on, { env: { HC_TERMINAL_ID: "t7" } })
     await start($)
     await check($)
@@ -848,14 +848,14 @@ describe("a call auto mode blocked", () => {
   const filedAsks = (w: { sent: Sent[] }) =>
     w.sent.filter((one) => one.method === "POST" && one.url.endsWith("/api/agent-asks/mine"))
 
-  test("in one of lasso's terminals it files an ask, and the denial stands", async ($, on) => {
+  test("in one of throne's terminals it files an ask, and the denial stands", async ($, on) => {
     const w = world(on, AGENT)
     await start($)
     const out = await deny($)
     expect(out?.retry).toBeUndefined()
     const filed = filedAsks(w)
     expect(filed.length).toBe(1)
-    expect(filed[0]?.headers["x-lasso-terminal"]).toBe("t7")
+    expect(filed[0]?.headers["x-throne-terminal"]).toBe("t7")
     expect(filed[0]?.body.question).toBe("Auto mode blocked Bash: rm -rf build. Allow it?")
     expect(filed[0]?.body.why).toContain("Irreversible Local Destruction")
     expect(filed[0]?.body.options.map((o: any) => o.id)).toEqual(["allow", "leave"])
@@ -871,15 +871,15 @@ describe("a call auto mode blocked", () => {
     })
     await start($)
     await deny($)
-    await $.prompt.submit({ text: "[lasso inbox] aask_h1 answered allow Allow it" })
+    await $.prompt.submit({ text: "[throne inbox] aask_h1 answered allow Allow it" })
     expect(submitted[0]?.context?.[0]).toContain("allows it: Bash: rm -rf build")
     // Another ask's line, and the same line again, carry nothing.
-    await $.prompt.submit({ text: "[lasso inbox] aask_h1 answered allow Allow it" })
-    await $.prompt.submit({ text: "[lasso inbox] aask_zz answered yes Yes" })
+    await $.prompt.submit({ text: "[throne inbox] aask_h1 answered allow Allow it" })
+    await $.prompt.submit({ text: "[throne inbox] aask_zz answered yes Yes" })
     expect(submitted.slice(1).map((e) => e.context)).toEqual([undefined, undefined])
   })
 
-  test("a session outside lasso's terminals, or with no lasso, files nothing", async ($, on) => {
+  test("a session outside throne's terminals, or with no throne, files nothing", async ($, on) => {
     const w = world(on)
     await start($)
     await deny($)
@@ -893,7 +893,7 @@ describe("a turn that ends leaving something with the person", () => {
   const stop = ($: any, said = "Done. Say publish and I will merge it.", active = false) =>
     $.classic.Stop({ stop_hook_active: active, last_assistant_message: said })
 
-  test("a lasso agent with no open ask is sent back to file one", async ($, on) => {
+  test("a throne agent with no open ask is sent back to file one", async ($, on) => {
     const w = world(on, { ...AGENT, judge: "YES" })
     await start($)
     const stopped = await stop($)
@@ -907,17 +907,17 @@ describe("a turn that ends leaving something with the person", () => {
     expect((await stop($, "Merged and deployed.")).block).toBeUndefined()
   })
 
-  test("an open ask, a turn already sent back, and LASSO_ASKS_GUARD=0 end the turn unjudged", async ($, on) => {
+  test("an open ask, a turn already sent back, and THRONE_ASKS_GUARD=0 end the turn unjudged", async ($, on) => {
     const asked = world(on, { ...AGENT, judge: "YES", open: [{ ask_id: "aask_1" }] })
     await start($)
     expect((await stop($)).block).toBeUndefined()
     expect((await stop($, "Say publish.", true)).block).toBeUndefined()
     expect(asked.judged).toEqual([])
-    asked.env.set("LASSO_ASKS_GUARD", "0")
+    asked.env.set("THRONE_ASKS_GUARD", "0")
     expect((await stop($)).block).toBeUndefined()
   })
 
-  test("a session outside lasso's terminals is left alone: its person is at it", async ($, on) => {
+  test("a session outside throne's terminals is left alone: its person is at it", async ($, on) => {
     const outside = world(on, { judge: "YES" })
     await start($)
     expect((await stop($)).block).toBeUndefined()
@@ -927,15 +927,15 @@ describe("a turn that ends leaving something with the person", () => {
   test("a bot's person is in its chat: its turn ends unjudged", async ($, on) => {
     const bot = world(on, { ...AGENT, judge: "YES" })
     await start($)
-    await $.tool.describe({ tool: "mcp__lasso-chat__reply", description: "d", isDeferred: true })
+    await $.tool.describe({ tool: "mcp__throne-chat__reply", description: "d", isDeferred: true })
     expect((await stop($)).block).toBeUndefined()
     expect(bot.judged).toEqual([])
   })
 })
 
-describe("lasso's channel tools", () => {
-  test("an mcp__lasso-chat__ tool is described not deferred; any other stays where the engine put it", async ($, on) => {
-    world(on, { lasso: false })
+describe("throne's channel tools", () => {
+  test("an mcp__throne-chat__ tool is described not deferred; any other stays where the engine put it", async ($, on) => {
+    world(on, { throne: false })
     await start($)
     const describeTool = (tool: string) =>
       $.tool.describe({
@@ -944,7 +944,7 @@ describe("lasso's channel tools", () => {
         isDeferred: true,
         provider: { plugin: "mcp:x", tier: "user" },
       })
-    expect(await describeTool("mcp__lasso-chat__reply")).toEqual({
+    expect(await describeTool("mcp__throne-chat__reply")).toEqual({
       description: "d",
       isDeferred: false,
     })
@@ -968,7 +968,7 @@ describe("a chat's queue", () => {
 
   test("at each main step it takes what the person queued and enters it as their words, mid-turn", async ($, on) => {
     const w = world(on, {
-      env: { LASSO_URL: "http://127.0.0.1:9999", HC_TERMINAL_ID: "t7" },
+      env: { THRONE_URL: "http://127.0.0.1:9999", HC_TERMINAL_ID: "t7" },
       queued: "use the staging db",
     })
     const submitted: any[] = []
@@ -984,7 +984,7 @@ describe("a chat's queue", () => {
     await step($)
     const takes = w.sent.filter((one) => one.url.endsWith("/api/chat-queue/mine/take"))
     expect(takes.length).toBe(1)
-    expect(takes[0]?.headers["x-lasso-terminal"]).toBe("t7")
+    expect(takes[0]?.headers["x-throne-terminal"]).toBe("t7")
     expect(submitted.map((e) => e.text)).toEqual(["use the staging db"])
     // Nothing queued: nothing entered.
     await step($)
@@ -994,8 +994,8 @@ describe("a chat's queue", () => {
     expect(w.sent.filter((one) => one.url.endsWith("/take")).length).toBe(2)
   })
 
-  test("outside lasso's terminals it asks for nothing", async ($, on) => {
-    const w = world(on, { env: { LASSO_URL: "http://127.0.0.1:9999" }, queued: "x" })
+  test("outside throne's terminals it asks for nothing", async ($, on) => {
+    const w = world(on, { env: { THRONE_URL: "http://127.0.0.1:9999" }, queued: "x" })
     on("turn.step", async function* (_$: any, e: any) {
       yield* []
       return { turnId: e.turnId, index: e.index, answer: "", toolUses: [] }
@@ -1010,7 +1010,7 @@ describe("the unsent prompt", () => {
   const AGENT = { env: { HC_TERMINAL_ID: "t7" } }
   const polls = (w: { sent: Sent[] }) => w.sent.filter((one) => one.url.endsWith("/api/draft/mine"))
 
-  test("a view switch reads the terminal's draft and writes the Chat's back, then an old lasso is left alone", async ($, on) => {
+  test("a view switch reads the terminal's draft and writes the Chat's back, then an old throne is left alone", async ($, on) => {
     const w = world(on, {
       ...AGENT,
       drafts: {
@@ -1026,7 +1026,7 @@ describe("the unsent prompt", () => {
     })
     await start($)
     await settle()
-    expect(polls(w).map((one) => one.headers["x-lasso-terminal"])).toEqual(["t7", "t7", "t7"])
+    expect(polls(w).map((one) => one.headers["x-throne-terminal"])).toEqual(["t7", "t7", "t7"])
     expect(polls(w).map((one) => one.body)).toEqual([{}, {}, {}])
     expect(w.drafts?.results).toEqual([
       { id: "dr1", status: "ok", text: "half a thought", cursor: 4 },
@@ -1121,7 +1121,7 @@ describe("the connector's copies of the mod's own tools", () => {
     return { ...w, served }
   }
   const args = (name: string, more: Record<string, unknown> = {}) => ({
-    tool: `mcp__claude_ai_lasso__${name}`,
+    tool: `mcp__claude_ai_throne__${name}`,
     tool_use_id: "tu8",
     ...more,
   })
@@ -1137,7 +1137,7 @@ describe("the connector's copies of the mod's own tools", () => {
     )
     expect(String(got.result)).toContain("aask_h1")
     const filed = bodyOf(w, "/api/agent-asks/mine")
-    expect(filed?.headers).toMatchObject({ "x-lasso-terminal": "t7", "x-lasso-session": SESSION })
+    expect(filed?.headers).toMatchObject({ "x-throne-terminal": "t7", "x-throne-session": SESSION })
     expect(filed?.body).toEqual({ question: "Build it?", options: [{ label: "Yes" }] })
     await $.tool.run(args("list_my_asks"))
     await $.tool.run(args("withdraw_ask", { ask_id: "aask_h1" }))
@@ -1183,7 +1183,7 @@ describe("the connector's copies of the mod's own tools", () => {
       args("read_doc", { id: "doc_A", version: 3 }),
       args("read_doc", { id: "doc_elsewhere" }),
       args("list_agents"),
-      { tool: "mcp__claude_ai_lasso_two__open_page", tool_use_id: "tu8", path: "a.html" },
+      { tool: "mcp__claude_ai_throne_two__open_page", tool_use_id: "tu8", path: "a.html" },
     ]
     for (const one of others) await $.tool.run(one as any)
     expect(w.served.map((one) => one.tool)).toEqual(others.map((one) => one.tool))
@@ -1200,8 +1200,8 @@ describe("the connector's copies of the mod's own tools", () => {
     expect(w.served.at(-1)).toMatchObject({ ask_id: "elsewhere" })
   })
 
-  test("with no lasso here a new ask goes to the connector naming the session; one that names its own goes as it is", async ($, on) => {
-    const w = engine(on, { ...here, lasso: false })
+  test("with no throne here a new ask goes to the connector naming the session; one that names its own goes as it is", async ($, on) => {
+    const w = engine(on, { ...here, throne: false })
     await start($)
     await $.tool.call(args("ask_user", { question: "Build it?", session: null }))
     expect(w.served.at(-1)).toMatchObject({
@@ -1220,7 +1220,7 @@ describe("the connector's copies of the mod's own tools", () => {
 describe("an agent that starts another", () => {
   const create = ($: any, args: Record<string, unknown> = {}) =>
     $.tool.call({
-      tool: "mcp__claude_ai_lasso__create_agent",
+      tool: "mcp__claude_ai_throne__create_agent",
       tool_use_id: "tu9",
       prompt: "help",
       ...args,
@@ -1233,10 +1233,10 @@ describe("an agent that starts another", () => {
     expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "box.example.test/t7" })
   })
 
-  test("a session with lasso's chat tools carries its caller too: lasso tells a bot from its agents", async ($, on) => {
+  test("a session with throne's chat tools carries its caller too: throne tells a bot from its agents", async ($, on) => {
     const w = world(on, { verdict: "allow", env: { HC_TERMINAL_ID: "t7" } })
     await start($)
-    await $.tool.describe({ tool: "mcp__lasso-chat__reply", description: "d", isDeferred: true })
+    await $.tool.describe({ tool: "mcp__throne-chat__reply", description: "d", isDeferred: true })
     await create($)
     expect(w.tools.at(-1)).toMatchObject({ prompt: "help", caller: "box.example.test/t7" })
   })
@@ -1272,7 +1272,7 @@ describe("an agent that starts another", () => {
   })
 })
 
-describe("subagent types with no lasso on this machine", () => {
+describe("subagent types with no throne on this machine", () => {
   const ASTRA = {
     name: "astra",
     model: "codex/gpt-6.3-astra",
@@ -1281,7 +1281,7 @@ describe("subagent types with no lasso on this machine", () => {
   }
 
   test("they are read through the connector and registered, once a minute at most, and nothing is asked over HTTP", async ($, on) => {
-    const w = world(on, { lasso: false, connector: true, subagents: [ASTRA] })
+    const w = world(on, { throne: false, connector: true, subagents: [ASTRA] })
     await start($)
     // The world's clock does not wait, so the read may still be finishing.
     await settle()
@@ -1289,12 +1289,12 @@ describe("subagent types with no lasso on this machine", () => {
       ["astra", "codex/gpt-6.3-astra", "medium", 272000],
     ])
     expect(w.called.map((one) => [one.server, one.tool, one.args])).toEqual([
-      ["claude.ai lasso", "list_subagents", {}],
-      ["claude.ai lasso", "model_gateway", { path: "/v1/models", wait_seconds: 20 }],
+      ["claude.ai throne", "list_subagents", {}],
+      ["claude.ai throne", "model_gateway", { path: "/v1/models", wait_seconds: 20 }],
     ])
     expect(w.logs).toEqual([])
-    expect((await $.agent.offer({ agent: "lasso:astra" })).isOffered).not.toBe(false)
-    expect((await $.agent.offer({ agent: "lasso:gone" })).isOffered).toBe(false)
+    expect((await $.agent.offer({ agent: "throne:astra" })).isOffered).not.toBe(false)
+    expect((await $.agent.offer({ agent: "throne:gone" })).isOffered).toBe(false)
     await nextTurn($)
     expect(w.called.length).toBe(2)
     // Only the probe of the loopback ever left over HTTP.
@@ -1302,7 +1302,7 @@ describe("subagent types with no lasso on this machine", () => {
   })
 
   test("a connector that joins after the session started is read at the next turn; without one nothing is registered", async ($, on) => {
-    const o = { lasso: false, connector: false, subagents: [ASTRA] }
+    const o = { throne: false, connector: false, subagents: [ASTRA] }
     const w = world(on, o)
     await start($)
     await nextTurn($)
@@ -1314,15 +1314,15 @@ describe("subagent types with no lasso on this machine", () => {
     expect(w.types.map((one) => one.name)).toEqual(["astra"])
   })
 
-  test("a cloud session calls the connector lasso: the types and an ask go by that name, and still do when it does not answer for a moment", async ($, on) => {
-    const o = { lasso: false, connector: true, connectorAs: "lasso", subagents: [ASTRA] }
+  test("a cloud session calls the connector throne: the types and an ask go by that name, and still do when it does not answer for a moment", async ($, on) => {
+    const o = { throne: false, connector: true, connectorAs: "throne", subagents: [ASTRA] }
     const w = world(on, o)
     await start($)
     await settle()
     expect(w.types.map((one) => one.name)).toEqual(["astra"])
     expect((await ask($)).result).toBe("from the terminal")
     await settle()
-    expect(w.called.find((one) => one.tool === "ask_user")?.server).toBe("lasso")
+    expect(w.called.find((one) => one.tool === "ask_user")?.server).toBe("throne")
     // A prompt is filed, the connector drops out while a dialog looks for it, and the
     // next turn withdraws the prompt's ask: by the name it answered by, not another.
     await check($)
@@ -1331,12 +1331,12 @@ describe("subagent types with no lasso on this machine", () => {
     await ask($)
     await nextTurn($)
     await settle()
-    expect(w.called.at(-1)).toMatchObject({ server: "lasso", tool: "withdraw_ask" })
-    expect(new Set(w.called.map((one) => one.server))).toEqual(new Set(["lasso"]))
+    expect(w.called.at(-1)).toMatchObject({ server: "throne", tool: "withdraw_ask" })
+    expect(new Set(w.called.map((one) => one.server))).toEqual(new Set(["throne"]))
   })
 
-  test("the mod's own tools are a server named lasso too: it is no connector, and nothing is registered or filed", async ($, on) => {
-    const w = world(on, { lasso: false, connector: false, ownServer: true, subagents: [ASTRA] })
+  test("the mod's own tools are a server named throne too: it is no connector, and nothing is registered or filed", async ($, on) => {
+    const w = world(on, { throne: false, connector: false, ownServer: true, subagents: [ASTRA] })
     await start($)
     await settle()
     expect((await ask($)).result).toBe("from the terminal")
@@ -1348,9 +1348,9 @@ describe("subagent types with no lasso on this machine", () => {
   test("a cloud session whose connector joins a moment late waits for it as it starts, so the first turn has the types", async ($, on) => {
     const cloud = { CLAUDE_CODE_REMOTE: "true" }
     const w = world(on, {
-      lasso: false,
+      throne: false,
       connector: true,
-      connectorAs: "lasso",
+      connectorAs: "throne",
       joinsAfter: 5,
       subagents: [ASTRA],
       env: cloud,
@@ -1362,7 +1362,7 @@ describe("subagent types with no lasso on this machine", () => {
 
   test("a cloud session whose connector never joins says so once and starts; elsewhere nothing waits", async ($, on) => {
     const w = world(on, {
-      lasso: false,
+      throne: false,
       connector: true,
       joinsAfter: 1000,
       env: { CLAUDE_CODE_REMOTE: "true" },
@@ -1375,14 +1375,14 @@ describe("subagent types with no lasso on this machine", () => {
     // The session's start and its twelve looks, each by both names.
     expect(w.connects.length).toBe(26)
     // What it saw is left where whoever debugs it can read it.
-    const trace = w.written["/tmp/lasso-mod-start.log"] ?? ""
-    expect(trace).toContain("claude.ai lasso: failed")
+    const trace = w.written["/tmp/throne-mod-start.log"] ?? ""
+    expect(trace).toContain("claude.ai throne: failed")
     expect(trace).toContain("start: gave up waiting")
   })
 
   test("a cloud session's connector that is still connecting is called, which waits for it", async ($, on) => {
     const w = world(on, {
-      lasso: false,
+      throne: false,
       connector: true,
       joinsAfter: 1000,
       dialable: true,
@@ -1394,20 +1394,20 @@ describe("subagent types with no lasso on this machine", () => {
     expect(w.logs).toEqual([])
     await nextTurn($)
     await settle()
-    const trace = w.written["/tmp/lasso-mod-start.log"] ?? ""
+    const trace = w.written["/tmp/throne-mod-start.log"] ?? ""
     expect(trace.indexOf("registering astra")).toBeGreaterThan(-1)
     expect(trace.indexOf("registering astra")).toBeLessThan(trace.indexOf("turn 1 begins"))
   })
 
   test("outside the cloud a session with no connector starts at once", async ($, on) => {
-    const w = world(on, { lasso: false, connector: false })
+    const w = world(on, { throne: false, connector: false })
     await start($)
     expect(w.connects.length).toBe(2)
     expect(w.logs).toEqual([])
   })
 })
 
-describe("what other mods draw at the prompt, mirrored to lasso", () => {
+describe("what other mods draw at the prompt, mirrored to throne", () => {
   const SITE = {
     plugin: "pet",
     component: "BesidePrompt",
@@ -1416,10 +1416,10 @@ describe("what other mods draw at the prompt, mirrored to lasso", () => {
   } as const
   const settle = () => new Promise((resolve) => setTimeout(() => resolve(undefined), 40))
 
-  test("a drawing is sent once; a lasso that restarted is told it and the commands again", async ($, on) => {
+  test("a drawing is sent once; a throne that restarted is told it and the commands again", async ($, on) => {
     const mirror = { run: "one", watched: true, down: false }
     const { sent } = world(on, { mirror })
-    // Each look at lasso comes when the test says so.
+    // Each look at throne comes when the test says so.
     const looks: Array<() => void> = []
     on("clock.every", async () => {
       await new Promise<void>((resolve) => looks.push(resolve))

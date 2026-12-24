@@ -11,11 +11,11 @@ const devtools = (url: string) => ({
   args: ["-y", "chrome-devtools-mcp@1.10.1", "--wsEndpoint", url],
 })
 
-test("lasso's own browser entries leave a bot's .mcp.json; everything else stays", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "lasso-stale-browsers-"))
+test("throne's own browser entries leave a bot's .mcp.json; everything else stays", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "throne-stale-browsers-"))
   const theirs = {
-    "lasso-chat": { command: "relay" },
-    // The bot's own: a browser name without lasso's address, and lasso's address without the name.
+    "throne-chat": { command: "relay" },
+    // The bot's own: a browser name without throne's address, and throne's address without the name.
     browser: devtools("ws://127.0.0.1:9222/devtools/browser"),
     "browser-mine": { command: "my-browser-tool" },
     devtools: devtools("ws://127.0.0.1:8390/cdp/b/far/bot-eba.x/devtools/browser"),
@@ -32,14 +32,14 @@ test("lasso's own browser entries leave a bot's .mcp.json; everything else stays
   await removeStaleBrowserEntries(localFolder(folder))
   const read = async () => JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect((await read()).mcpServers).toEqual(theirs)
-  // Nothing of lasso's left: the file is not written again.
+  // Nothing of throne's left: the file is not written again.
   const before = (await stat(join(folder, ".mcp.json"))).mtimeMs
   await removeStaleBrowserEntries(localFolder(folder))
   expect((await stat(join(folder, ".mcp.json"))).mtimeMs).toBe(before)
 })
 
 test("a folder without an .mcp.json, or with one that does not parse, is left alone", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "lasso-stale-browsers-"))
+  const folder = mkdtempSync(join(tmpdir(), "throne-stale-browsers-"))
   await removeStaleBrowserEntries(localFolder(folder))
   expect(await stat(join(folder, ".mcp.json")).catch(() => undefined)).toBeUndefined()
   await writeFile(join(folder, ".mcp.json"), "{ /cdp/b/")

@@ -37,7 +37,7 @@ import { InboxCarousel, NowCarousel } from "./Inbox.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
-// The examples scripts/example-asks.ts files on a real lasso.
+// The examples scripts/example-asks.ts files on a real throne.
 const examples = [
   ask("budget", 0, {
     bot: "eba",
@@ -93,7 +93,7 @@ const scene = (asks = examples, route = nowRoute) =>
 const dialog = [0, 1].map((index) =>
   ask(`q${index}`, index, {
     bot: "",
-    question: index === 0 ? "Which vaults should lasso sync?" : "What happens on a change?",
+    question: index === 0 ? "Which vaults should throne sync?" : "What happens on a change?",
     options:
       index === 0
         ? [
@@ -115,7 +115,7 @@ describe("the Inbox", () => {
     Effect.gen(function* () {
       // Now shows it, as the Inbox does: the same card.
       const s = yield* scene(dialog)
-      s.expect(HtmlLocator.role("heading", { name: "Which vaults should lasso sync?" })).toExist()
+      s.expect(HtmlLocator.role("heading", { name: "Which vaults should throne sync?" })).toExist()
       s.expect(HtmlLocator.role("heading", { name: "What happens on a change?" })).toExist()
       // A choice is held, not sent.
       s.click(button(/titan only/))
@@ -140,12 +140,12 @@ describe("the Inbox", () => {
         AppMessage.SettledAsks({ asks: dialog.map((one) => ({ ...one, state: "answered" })) }),
       )
       s.expect(
-        HtmlLocator.role("heading", { name: "Which vaults should lasso sync?" }),
+        HtmlLocator.role("heading", { name: "Which vaults should throne sync?" }),
       ).toBeAbsent()
     }),
   )
 
-  it.effect("presses Enter on a dialog lasso cannot read, such as auto mode's notice", () =>
+  it.effect("presses Enter on a dialog throne cannot read, such as auto mode's notice", () =>
     Effect.gen(function* () {
       const s = yield* scene([])
       s.subscription(
@@ -277,7 +277,7 @@ describe("the Inbox", () => {
   )
 
   it.effect(
-    "an agent's ask shows who asked (linked to the agent); no chips filter it; it answers and dismisses through lasso's own asks",
+    "an agent's ask shows who asked (linked to the agent); no chips filter it; it answers and dismisses through throne's own asks",
     () =>
       Effect.gen(function* () {
         const agentAsk = (id: string, seconds: number, title: string) =>

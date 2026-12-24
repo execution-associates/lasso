@@ -1,5 +1,5 @@
 {
-  "name": "@lasso/ui",
+  "name": "@throne/ui",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,8 +17,8 @@
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
     "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0",
     "@json-render/core": "0.24.0",
-    "@lasso/docs": "workspace:*",
-    "@lasso/protocol": "workspace:*",
+    "@throne/docs": "workspace:*",
+    "@throne/protocol": "workspace:*",
     "@lezer/highlight": "1.2.5",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-collaboration": "3.35.2",

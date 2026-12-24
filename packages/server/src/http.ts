@@ -5,7 +5,7 @@ import {
   apiSegments,
   serveAction,
   serveMatchedAction,
-  type LassoAction,
+  type ThroneAction,
   type Method,
 } from "./actions.ts"
 import { refusedOffLocal, refusedRoute } from "./api-server-settings.ts"
@@ -20,7 +20,7 @@ export interface Admitted {
 
 // Never reconstruct the caller from headers inside a route. The native listener
 // admits the request once, before either a WebSocket upgrade or HTTP dispatch.
-const Admission = Context.Service<Admitted>("lasso/Admission")
+const Admission = Context.Service<Admitted>("throne/Admission")
 export type Handler = (entry: Admitted) => Response | Promise<Response>
 
 type Route = HttpRouter.Route<never, Admitted>
@@ -63,7 +63,7 @@ const denied = (name: string) =>
  * extra slashes must use the same normalized match for admission and execution. */
 export function actionRoutes(
   role: Exclude<Role, "bots">,
-  actions: readonly LassoAction[],
+  actions: readonly ThroneAction[],
   withCaller: <A>(entry: Admitted, run: () => Promise<A>) => Promise<A>,
 ) {
   const alternate: Handler = async (entry) => {

@@ -23,7 +23,7 @@ export const devChannelArgs = (entries: ReadonlyArray<string>): ReadonlyArray<st
 /**
  * Answers the warning loading a development channel opens. It reports no
  * status to herdr-core and waits for Enter with "I am using this for local
- * development" selected. Only ever called for a terminal lasso itself started
+ * development" selected. Only ever called for a terminal throne itself started
  * with channels; it gives up once the session is past the warning or after
  * `tries` reads.
  */
@@ -44,10 +44,10 @@ export async function confirmDevChannels(
   }
 }
 
-/** An agent's channels, as lasso launched it: a JSON list of entries. */
-export const devChannelsLabel = "lasso.devChannels"
+/** An agent's channels, as throne launched it: a JSON list of entries. */
+export const devChannelsLabel = "throne.devChannels"
 /** The MCP config file an agent was launched with for its channels. */
-export const mcpConfigLabel = "lasso.mcpConfig"
+export const mcpConfigLabel = "throne.mcpConfig"
 
 /** Claude Code's flags for an agent's channels and its extra MCP config file. */
 export const channelArgs = (
@@ -68,7 +68,7 @@ export function channelsFromLabels(labels: Readonly<Record<string, string>>): {
     const list: unknown = JSON.parse(labels[devChannelsLabel] ?? "[]")
     if (Array.isArray(list)) entries = list.filter((one) => typeof one === "string")
   } catch {
-    // A label lasso did not write: no channels.
+    // A label throne did not write: no channels.
   }
   return { entries: entries.filter(validChannelEntry), mcpConfig: labels[mcpConfigLabel] }
 }

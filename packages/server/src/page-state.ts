@@ -1,7 +1,7 @@
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { ActionError } from "./actions.ts"
 
-// Both lasso listeners admit the same owner. Guests at the edge have their
+// Both throne listeners admit the same owner. Guests at the edge have their
 // own identities, supplied by the share rather than by this server.
 export const stateViewer = "owner"
 export const storageLimit = 2 * 1024 * 1024
@@ -116,7 +116,7 @@ export class PageState {
         rev,
         Date.now(),
         by,
-        incoming === undefined ? "lasso" : "edge",
+        incoming === undefined ? "throne" : "edge",
       )
       if (shared && at.scope === "shared")
         await this.db.run(
@@ -141,7 +141,7 @@ export class PageState {
         ...address(at),
         key,
       )
-      if (row && at.scope === "shared") await this.tombstone(at, key, row.rev, "lasso")
+      if (row && at.scope === "shared") await this.tombstone(at, key, row.rev, "throne")
       return row?.rev ?? 0
     })
   }

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GatewayInput, type GatewayServer, mcpHeaders, modernParams } from "@lasso/protocol"
+import { type GatewayInput, type GatewayServer, mcpHeaders, modernParams } from "@throne/protocol"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { Client } from "../src/gateway/client.ts"
 import { gatewayRoute } from "../src/gateway/http.ts"
@@ -111,10 +111,10 @@ test("a stdio server's tools reach gateway callers, with its env and secrets, fr
   ])
   expect(await text("fixture_env", { name: "PLAIN" })).toBe("plain value")
   expect(await text("fixture_env", { name: "FIXTURE_TOKEN" })).toBe("sekrit-value-123")
-  // Nothing of lasso's own environment beyond what a program needs to run.
-  process.env.LASSO_STDIO_LEAK = "leaked"
-  clean.push(() => delete process.env.LASSO_STDIO_LEAK)
-  expect(await text("fixture_env", { name: "LASSO_STDIO_LEAK" })).toBe("<unset>")
+  // Nothing of throne's own environment beyond what a program needs to run.
+  process.env.THRONE_STDIO_LEAK = "leaked"
+  clean.push(() => delete process.env.THRONE_STDIO_LEAK)
+  expect(await text("fixture_env", { name: "THRONE_STDIO_LEAK" })).toBe("<unset>")
   const [pid, dir] = (await text("fixture_pid")).split(" ")
   expect(dir).toBe(cwd)
   // The direct route and every caller share one process.

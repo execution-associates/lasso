@@ -23,7 +23,7 @@ function offered(
   direct?: string,
 ): Offer | undefined {
   if (!sourceModes.length) return
-  // A managed webhook points back to Lasso. A wire webhook points to a
+  // A managed webhook points back to Throne. A wire webhook points to a
   // caller-selected destination and requires a separate grant.
   const delivery: EventDeliveryMode[] = managed
     ? sourceModes

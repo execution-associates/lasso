@@ -1,9 +1,9 @@
 import UIKit
 import Capacitor
 
-// Lasso for iPhone: one window on a lasso server, like the desktop app
+// Throne for iPhone: one window on a throne server, like the desktop app
 // (desktop/). The server serves the whole UI; the app adds a bundled page that
-// asks which lasso to open, lasso:// links, and a Switch Server quick action
+// asks which throne to open, throne:// links, and a Switch Server quick action
 // on the Home Screen icon, and notifications through Apple's push service
 // (Notifications.swift). UIKit owns the window (SceneDelegate) so the status
 // bar can take the page's theme colour.

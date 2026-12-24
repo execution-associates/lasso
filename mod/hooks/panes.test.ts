@@ -47,7 +47,7 @@ test("a tree past the cap is sent as its text", () => {
   expect(String(sent.tree.children[0]).length).toBeLessThanOrEqual(MAX_TREE / 2)
 })
 
-test("what another mod draws at the prompt is mirrored; lasso's row and Claude Code's own are not", () => {
+test("what another mod draws at the prompt is mirrored; throne's row and Claude Code's own are not", () => {
   const drawn = { component: "BesidePrompt", surface: "terminal", plugin: "pet" }
   expect(promptPane(drawn, tree)).toEqual({
     plugin: "pet",
@@ -56,7 +56,7 @@ test("what another mod draws at the prompt is mirrored; lasso's row and Claude C
     slot: "prompt",
     tree,
   })
-  expect(promptPane({ ...drawn, plugin: "lasso" }, tree)).toBeNull()
+  expect(promptPane({ ...drawn, plugin: "throne" }, tree)).toBeNull()
   expect(promptPane({ ...drawn, plugin: "cc-plugin-buddy" }, tree)).toBeNull()
   expect(promptPane({ ...drawn, surface: "desktop" }, tree)).toBeNull()
   // One that passes leaves the engine's empty answer: a removal, sent only after a drawing.

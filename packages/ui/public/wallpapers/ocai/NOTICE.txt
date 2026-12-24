@@ -3,10 +3,10 @@ Orange County AI wallpapers — first-party brand art
 
 Source : the Orange County AI site's screen-print rebrand
          (beta.orangecountyai.com), worktree
-         ~/.lasso/worktrees/ocai-website/ocai-screen-print-rebrand @ 85ec220,
+         ~/.throne/worktrees/ocai-website/ocai-screen-print-rebrand @ 85ec220,
          public/art/
 Owner  : Orange County AI; vendored at the owner's request as the backdrop
-         set for lasso's ocai theme. The site's hero-video poster is left out
+         set for throne's ocai theme. The site's hero-video poster is left out
          on purpose: it is a photograph of real attendees, not brand art.
 
 FILE MAPPING (original -> vendored output)
@@ -16,8 +16,8 @@ FILE MAPPING (original -> vendored output)
 03-workshop        "Workshop"        <- art-workshop.webp   (1600x1200)
 04-community       "Community"       <- art-community.webp  (1600x1200)
 05-seal            "Seal"            <- event-fallback.webp (1600x1200)
-06-laguna-cliffs   "Laguna Cliffs"   <- generated for lasso (1920x1440), mirrored
-07-pier-sunset     "Pier Sunset"     <- generated for lasso (1920x1440)
+06-laguna-cliffs   "Laguna Cliffs"   <- generated for throne (1920x1440), mirrored
+07-pier-sunset     "Pier Sunset"     <- generated for throne (1920x1440)
 
 06 and 07 are not from the site: they were generated with Codex image
 generation to the site's DESIGN.md (navy, sun and paper inks only), with

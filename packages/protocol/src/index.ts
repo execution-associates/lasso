@@ -1,4 +1,4 @@
-// The wire types lasso's server and UI share.
+// The wire types throne's server and UI share.
 import { Schema } from "effect"
 
 /**
@@ -33,14 +33,14 @@ export const TerminalStatus = Schema.Struct({
   msg: Schema.NullOr(Schema.String),
   /**
    * While a Claude Code question dialog is up: every question in it, in
-   * order. herdr-core's own status carries only the first, in `msg`; lasso
+   * order. herdr-core's own status carries only the first, in `msg`; throne
    * reads the rest from the session's transcript. Absent until it has.
    */
   questions: Schema.optionalKey(Schema.Array(DialogQuestion)),
   /**
    * While a permission dialog is up: the dialog as its screen shows it. The
    * status's `msg` does not always name the tool ("permission prompt"), so
-   * lasso reads the screen. Absent until it has.
+   * throne reads the screen. Absent until it has.
    */
   permission: Schema.optionalKey(PermissionDialog),
 })
@@ -80,7 +80,7 @@ export function mainTurnEnded(value: unknown, since?: number | null): boolean | 
     record.type === "user" ||
     record.type === "assistant" ||
     record.type === "api-request" ||
-    record.type === "lasso-elided" ||
+    record.type === "throne-elided" ||
     (record.type === "queue-operation" && record.operation === "dequeue")
   )
     return false
@@ -115,12 +115,12 @@ export const Terminal = Schema.Struct({
   createdMs: Schema.Number,
   /**
    * The terminal it was started from, as an address here (`t3`,
-   * `machine/t3`): a split lasso made beside it, or a child a program
+   * `machine/t3`): a split throne made beside it, or a child a program
    * started itself with `hc run --bg`. herdr-core sets it once, at start.
    */
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /**
-   * The project it groups under: the `lasso.project` label lasso gave it, else
+   * The project it groups under: the `throne.project` label throne gave it, else
    * what its folder says (a worktree's repository, `scratch`, the git
    * repository it is in). Absent when nothing says; the folder's name then.
    */
@@ -161,11 +161,11 @@ export const StartAgent = Schema.Struct({
   cwd: Schema.String,
   prompt: Schema.String,
   checkout: Schema.optional(Schema.Literals(["none", "worktree"])),
-  /** Shown as the agent's title (the `lasso.title` label). */
+  /** Shown as the agent's title (the `throne.title` label). */
   title: Schema.optional(Schema.String),
   /** Another machine herdr-core knows; null or absent for this one. */
   machine: Schema.optional(Schema.NullOr(Schema.String)),
-  /** The model profile the mod follows for the session (`LASSO_MODEL_PROFILE`). */
+  /** The model profile the mod follows for the session (`THRONE_MODEL_PROFILE`). */
   profile: Schema.optional(Schema.NullOr(Schema.String)),
   /** A worktree's new branch, and the commit it starts from. */
   branch: Schema.optional(Schema.NullOr(Schema.String)),
@@ -175,19 +175,19 @@ export const StartAgent = Schema.Struct({
 })
 export type StartAgent = typeof StartAgent.Type
 
-/** A terminal lasso started carries this label; its value is the kind. */
-export const kindLabel = "lasso.kind"
+/** A terminal throne started carries this label; its value is the kind. */
+export const kindLabel = "throne.kind"
 /** The repository's name, which groups its agents. */
-export const projectLabel = "lasso.project"
+export const projectLabel = "throne.project"
 /** The repository an agent's checkout was made from. */
-export const repoLabel = "lasso.repo"
+export const repoLabel = "throne.repo"
 /** The agent's own worktree, when it has one, and the branch made for it. */
-export const checkoutLabel = "lasso.checkout"
-export const branchLabel = "lasso.branch"
+export const checkoutLabel = "throne.checkout"
+export const branchLabel = "throne.branch"
 
 /**
  * The body of `POST /api/answer`: pick one option of the question a terminal
- * is blocked on. `expect` is the question as the card showed it; lasso types
+ * is blocked on. `expect` is the question as the card showed it; throne types
  * nothing when the terminal has moved on from it.
  */
 export const AnswerQuestion = Schema.Struct({
@@ -243,7 +243,7 @@ export const BotSpec = Schema.Struct({
   machine: Schema.NullOr(Schema.String),
   /**
    * The program it runs, `claude` unless set. An omp bot runs on this
-   * machine only: lasso hands it its channel events through its omp
+   * machine only: throne hands it its channel events through its omp
    * extension, as user turns.
    */
   harness: Schema.optional(BotHarness),
@@ -255,8 +255,8 @@ export const BotSpec = Schema.Struct({
    */
   profile: Schema.optional(Schema.NullOr(Schema.String)),
   /**
-   * Its main channel, a server in the bot's `.mcp.json`: `lasso-chat` once
-   * it is connected to lasso's chat. Always launched while set.
+   * Its main channel, a server in the bot's `.mcp.json`: `throne-chat` once
+   * it is connected to throne's chat. Always launched while set.
    */
   channel: Schema.NullOr(Schema.String),
   /**
@@ -276,19 +276,19 @@ export const BotSpec = Schema.Struct({
   args: Schema.Array(Schema.String),
   /**
    * Load only the MCP servers in the bot folder's own `.mcp.json`. Without it
-   * a bot inherits every connector of the person who runs lasso, and a bot
+   * a bot inherits every connector of the person who runs throne, and a bot
    * with permissions bypassed will use them. On unless turned off.
    */
   ownMcpOnly: Schema.Boolean,
   /**
-   * Its channel servers hand what they carry to lasso (`POST
+   * Its channel servers hand what they carry to throne (`POST
    * /hooks/bots/<bot>`), which passes it to the bot's own session once,
-   * instead of each notifying every session that loaded it. Lasso gives
-   * them LASSO_URL, LASSO_BOT and LASSO_CHANNEL_TOKEN as the session starts;
+   * instead of each notifying every session that loaded it. Throne gives
+   * them THRONE_URL, THRONE_BOT and THRONE_CHANNEL_TOKEN as the session starts;
    * a server that does not know them keeps notifying. Off unless turned on.
    */
-  pushViaLasso: Schema.optional(Schema.Boolean),
-  /** Whether lasso starts it and brings it back when it is gone. */
+  pushViaThrone: Schema.optional(Schema.Boolean),
+  /** Whether throne starts it and brings it back when it is gone. */
   autostart: Schema.Boolean,
 })
 export type BotSpec = typeof BotSpec.Type
@@ -296,7 +296,7 @@ export type BotSpec = typeof BotSpec.Type
 /** A bot as `GET /api/bots` lists it. */
 export const Bot = Schema.Struct({
   ...BotSpec.fields,
-  /** Stopped by the person; lasso leaves it alone until it is started again. */
+  /** Stopped by the person; throne leaves it alone until it is started again. */
   held: Schema.Boolean,
   /** Its terminal while it runs. */
   terminal: Schema.NullOr(Schema.String),
@@ -304,7 +304,7 @@ export const Bot = Schema.Struct({
   /** Why its last launch failed, while it has not started since. */
   error: Schema.optional(Schema.NullOr(Schema.String)),
   /**
-   * A hold (hold_bot): down on purpose, so lasso does not bring it back and
+   * A hold (hold_bot): down on purpose, so throne does not bring it back and
    * its being gone alerts nobody. Not a stop. `until` null: until released.
    */
   hold: Schema.optional(
@@ -365,7 +365,7 @@ export const BotEnvEntry = Schema.Struct({
 export type BotEnvEntry = typeof BotEnvEntry.Type
 
 /**
- * One server of a bot's `.mcp.json`, as lasso shows it: what runs or where it
+ * One server of a bot's `.mcp.json`, as throne shows it: what runs or where it
  * is, and the names of its environment and headers. A value is shown only
  * when it names an entry of the bot's environment (`${NAME}`); anything else
  * is `(set)`, since it may be a credential.
@@ -386,7 +386,7 @@ export const BotMcpServer = Schema.Struct({
   url: Schema.NullOr(Schema.String),
   env: Schema.Record(Schema.String, Schema.String),
   headers: Schema.Record(Schema.String, Schema.String),
-  /** Written by lasso on connect or start (chat, tools and gateway). */
+  /** Written by throne on connect or start (chat, tools and gateway). */
   managed: Schema.Boolean,
 })
 export type BotMcpServer = typeof BotMcpServer.Type
@@ -395,8 +395,8 @@ export type BotMcpServer = typeof BotMcpServer.Type
  * One of a bot's connections, as `GET /api/bots/<name>/connections` sorts
  * them. A channel is launched with Claude Code's development-channels flag
  * and declares `claude/channel`: it pushes messages INTO the session
- * (WhatsApp, mail). lasso-chat is listed as a channel, since people and jobs
- * reach the bot through it, but it is no claude/channel server: lasso types
+ * (WhatsApp, mail). throne-chat is listed as a channel, since people and jobs
+ * reach the bot through it, but it is no claude/channel server: throne types
  * its events into the bot's terminal. A tool server only offers tools.
  */
 export const BotConnection = Schema.Struct({
@@ -407,9 +407,9 @@ export const BotConnection = Schema.Struct({
   launched: Schema.Boolean,
   /** Whether its source declares `claude/channel`: read from its script where it names one. */
   capability: Schema.Literals(["declared", "absent", "unknown"]),
-  /** What a channel carries, such as WhatsApp messages, when lasso can tell. */
+  /** What a channel carries, such as WhatsApp messages, when throne can tell. */
   carries: Schema.NullOr(Schema.String),
-  /** Whether its process runs under the bot's session now; null when the bot is stopped or lasso cannot tell. */
+  /** Whether its process runs under the bot's session now; null when the bot is stopped or throne cannot tell. */
   live: Schema.NullOr(Schema.Literals(["up", "down"])),
   /** What is worth knowing about it, such as a channel that cannot start. */
   note: Schema.NullOr(Schema.String),
@@ -470,9 +470,9 @@ export const Parked = Schema.Struct({
   /** What it last reported, such as its one-line summary. */
   summary: Schema.NullOr(Schema.String),
   parkedMs: Schema.Number,
-  /** The Claude Code session it ran, which a resume continues; absent for one parked before lasso kept it. */
+  /** The Claude Code session it ran, which a resume continues; absent for one parked before throne kept it. */
   session: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  /** The terminal it was and that terminal's name, so an old link to its page finds it; absent for one archived before lasso kept them. */
+  /** The terminal it was and that terminal's name, so an old link to its page finds it; absent for one archived before throne kept them. */
   address: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
 })
@@ -490,11 +490,11 @@ export type SeenMark = typeof SeenMark.Type
  * A model profile: the environment an agent or bot that names it starts with,
  * for a session that should not run on the person's own Claude Code
  * subscription. No profile is plain `claude`; there is no default profile.
- * `baseUrl` is "lasso" (lasso's model gateway, which serves
+ * `baseUrl` is "throne" (throne's model gateway, which serves
  * `<provider>/<model>` ids), "" (Claude Code's own endpoint) or a URL. Each
  * model slot left empty is not set (on the gateway it takes `model`).
  * `authToken` is a reference (`op://…`, `env:NAME`) or "", never a token:
- * one typed in is kept in lasso and only `authTokenSet` says it is there.
+ * one typed in is kept in throne and only `authTokenSet` says it is there.
  * `GET /api/profiles`, `PUT /api/profiles/:name`, `DELETE /api/profiles/:name`.
  */
 export const Profile = Schema.Struct({
@@ -510,7 +510,7 @@ export const Profile = Schema.Struct({
   subagent: Schema.String,
   /** ANTHROPIC_AUTH_TOKEN, as a reference; "" when none or when a value is kept. */
   authToken: Schema.String,
-  /** True when a token was typed in and is kept in lasso; its value is never returned. */
+  /** True when a token was typed in and is kept in throne; its value is never returned. */
   authTokenSet: Schema.optional(Schema.Boolean),
   /** More variables, as written. */
   env: Schema.Record(Schema.String, Schema.String),
@@ -527,7 +527,7 @@ export const ModelProfile = Schema.Struct({
 export type ModelProfile = typeof ModelProfile.Type
 
 /**
- * `GET /api/models` and `PUT /api/models`: the subagent types the lasso mod
+ * `GET /api/models` and `PUT /api/models`: the subagent types the throne mod
  * offers (`agents`). `profiles` lists each profile's gateway flag with empty chains,
  * and `active` is always null; a PUT changes `agents` only.
  */
@@ -563,7 +563,7 @@ export const ProviderModel = Schema.Struct({
 export type ProviderModel = typeof ProviderModel.Type
 
 /**
- * A model provider behind lasso's model gateway (`/llm`). A session asks for
+ * A model provider behind throne's model gateway (`/llm`). A session asks for
  * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field` or
  * `env:NAME`), never the key. The `codex` provider is detected, not saved.
  */
@@ -578,7 +578,7 @@ export const Provider = Schema.Struct({
   models: Schema.Array(ProviderModel),
   /** Found on this machine (the Codex login), not set up: read-only, never saved. */
   detected: Schema.optional(Schema.Boolean),
-  /** Listed only: the last time lasso read its model list (ISO), and why the last try failed. */
+  /** Listed only: the last time throne read its model list (ISO), and why the last try failed. */
   refreshed: Schema.optional(
     Schema.Struct({ at: Schema.String, error: Schema.optional(Schema.String) }),
   ),
@@ -598,13 +598,13 @@ export function findModel(
 }
 
 /**
- * `GET /api/naming` and `PUT /api/naming`: how lasso names a new agent (from
+ * `GET /api/naming` and `PUT /api/naming`: how throne names a new agent (from
  * its prompt) and a new terminal (from its command and folder) when no title
  * was given. `model` is a gateway model, `<provider>/<model id>`, asked first;
  * `fallback` is what is asked when there is none or it fails.
  */
 /**
- * An OpenAI-compatible endpoint for lasso's own errands (naming): its base
+ * An OpenAI-compatible endpoint for throne's own errands (naming): its base
  * URL (`…/v1`), the model asked, and its API key as a reference
  * (`op://vault/item/field`, or an environment variable's name), never the key.
  */
@@ -616,7 +616,7 @@ export const NamingLlm = Schema.Struct({
 export type NamingLlm = typeof NamingLlm.Type
 
 export const NamingSettings = Schema.Struct({
-  /** The OpenAI-compatible endpoint asked first (today's lasso's Internal AI); null for none. */
+  /** The OpenAI-compatible endpoint asked first (today's throne's Internal AI); null for none. */
   llm: Schema.NullOr(NamingLlm),
   /** claude: then the local agent CLIs in turn (claude, codex, opencode, omp, pi); none: the endpoint alone. */
   fallback: Schema.Literals(["claude", "none"]),
@@ -625,6 +625,7 @@ export const NamingSettings = Schema.Struct({
 })
 export type NamingSettings = typeof NamingSettings.Type
 
+export * from "./former-name.ts"
 export * from "./theme.ts"
 export * from "./inbox.ts"
 export * from "./askurl.ts"
@@ -654,7 +655,7 @@ export * from "./plan.ts"
 export * from "./jobui.ts"
 
 /**
- * The cell size, in pixels, that lasso has herdr-core tell a program, whatever
+ * The cell size, in pixels, that throne has herdr-core tell a program, whatever
  * its viewers draw: the browser rescales its pixel mouse reports to it.
  */
 export const toldCell = { width: 10, height: 20 }

@@ -3,7 +3,7 @@
 // and the past days of its strip that a click can mark kept or not. Pure,
 // so the rules are tested apart from the views; the App draws the menu and
 // acts on it, wherever the row is (an area, the Tasks lens, Now, the review).
-import type { RhythmView } from "@lasso/protocol"
+import type { RhythmView } from "@throne/protocol"
 import type { MenuGrid, MenuGridCell, MenuItem } from "../shell/Menu.ts"
 import { addDays, shortDate } from "./days.ts"
 import { mondayOf } from "./rhythms.ts"

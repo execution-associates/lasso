@@ -5,7 +5,7 @@ Source : the Execution Associates site (beta.executionassociates.com),
          checkout ~/projects/execution-associates/beta @ dc3a79a,
          site/assets/plates/
 Owner  : Execution Associates; vendored at the owner's request as the
-         backdrop set for lasso's execution-associates theme.
+         backdrop set for throne's execution-associates theme.
 
 FILE MAPPING (original -> vendored output)
 --------------------------------------------------
@@ -13,7 +13,7 @@ FILE MAPPING (original -> vendored output)
 02-night       "Night"         <- night.webp    (2352x1008) -> 1600x1000
 
 TRANSFORMATIONS APPLIED
-  The same 16:10 crop on the sun side as lasso's scripts/ea-wallpapers.sh
+  The same 16:10 crop on the sun side as throne's scripts/ea-wallpapers.sh
   (1613x1008+739+0), with no monogram: backdrop art never sits under the
   interface's text. Encoded with cwebp: quality 82 full size, 75 for the
   240px thumbs inlined in src/domain/thumbs.ts.

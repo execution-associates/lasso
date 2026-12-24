@@ -1,13 +1,14 @@
 // A file pasted or dropped into a terminal or the new-agent prompt, as today's
-// lasso takes it (src/main.go servePasteFile): the raw bytes as the request
+// throne takes it (src/main.go servePasteFile): the raw bytes as the request
 // body, `?name=` its filename when the browser has one, written under
-// ~/.lasso/uploads/dropped-files/ on the machine the agent runs on, and the
+// ~/.throne/uploads/dropped-files/ on the machine the agent runs on, and the
 // absolute path answered. The browser types that path where the paste landed,
 // so the agent reads the file from its own machine. Only ever written, never
 // run or served back.
 import { link, mkdir, open, readdir, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
+import { adoptFolderScript } from "./former-name.ts"
 
 /** The largest file taken here: on this machine, and through herdr-core to another. */
 export const pasteMax = 256 << 20
@@ -23,7 +24,7 @@ const clipboardExt: Readonly<Record<string, string>> = {
 
 const two = (n: number) => String(n).padStart(2, "0")
 
-/** `2026-11-28-221950`, in this machine's time, as today's lasso stamps them. */
+/** `2026-11-28-221950`, in this machine's time, as today's throne stamps them. */
 export const pasteStamp = (at: Date = new Date()): string =>
   `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`
 
@@ -45,7 +46,7 @@ export const pasteFileName = (raw: string, contentType: string, at: Date = new D
   return `${stamp}-${name}`
 }
 
-const pasteDir = (home: string) => join(home, ".lasso", "uploads", "dropped-files")
+const pasteDir = (home: string) => join(home, ".throne", "uploads", "dropped-files")
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
 
@@ -92,7 +93,8 @@ export async function servePasteFile(
       argv: [
         "sh",
         "-c",
-        'dir="$HOME/.lasso/uploads/dropped-files" && mkdir -p "$dir" && set -C && cat > "$dir/$1" && printf %s "$dir/$1"',
+        adoptFolderScript +
+          'dir="$HOME/.throne/uploads/dropped-files" && mkdir -p "$dir" && set -C && cat > "$dir/$1" && printf %s "$dir/$1"',
         "sh",
         name,
       ],
@@ -112,7 +114,7 @@ export async function servePasteFile(
 
 // ---- Chunked uploads ---------------------------------------------------------
 //
-// One request carries at most what every hop in front of lasso lets through:
+// One request carries at most what every hop in front of throne lets through:
 // Bun's own body limit (128 MiB) and Cloudflare's (100 MB on most plans) both
 // refuse a phone's video whole. So a big file comes in parts: the browser
 // starts an upload, sends each part with the offset it begins at, then
@@ -150,7 +152,7 @@ interface Upload {
 }
 
 const partialDir = (home: string) => join(pasteDir(home), ".partial")
-const remotePartial = (id: string) => `.lasso/uploads/dropped-files/.partial/${id}`
+const remotePartial = (id: string) => `.throne/uploads/dropped-files/.partial/${id}`
 
 export class PasteUploads {
   private readonly uploads = new Map<string, Upload>()
@@ -177,7 +179,7 @@ export class PasteUploads {
       const upload = rest[1] ? this.uploads.get(rest[1]) : undefined
       if (!upload)
         return json(
-          { error: "no such upload: it expired or lasso restarted, so send the file again" },
+          { error: "no such upload: it expired or throne restarted, so send the file again" },
           404,
         )
       if (rest.length === 2 && request.method === "PUT")
@@ -339,7 +341,8 @@ export class PasteUploads {
       } else {
         const out = await this.exec(
           upload.machine,
-          'src="$HOME/$1" dst="$HOME/.lasso/uploads/dropped-files/$2" && [ "$(wc -c < "$src" | tr -d " ")" = "$3" ] && [ ! -e "$dst" ] && mv "$src" "$dst" && printf %s "$dst"',
+          adoptFolderScript +
+            'src="$HOME/$1" dst="$HOME/.throne/uploads/dropped-files/$2" && [ "$(wc -c < "$src" | tr -d " ")" = "$3" ] && [ ! -e "$dst" ] && mv "$src" "$dst" && printf %s "$dst"',
           [upload.partial, upload.name, String(upload.size)],
         )
         if (!out.startsWith("/")) throw new Error(`could not finish it on ${upload.machine}`)

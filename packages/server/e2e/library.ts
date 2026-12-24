@@ -16,7 +16,7 @@ export async function run(s: System) {
   const { base, page } = s
   const made = await fetch(`${base}/api/docs`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-lasso-terminal": "t33" },
+    headers: { "content-type": "application/json", "x-throne-terminal": "t33" },
     body: JSON.stringify({ kind: "doc", title: "Winter plan", text: "Sunny" }),
   })
   assert.equal(made.status, 201)
@@ -48,7 +48,7 @@ export async function run(s: System) {
   await page.waitForSelector(`.docs-list ${link}`)
   // The list is drawn before the browser remembers it (a command, run in a
   // later task): a reload in between would rightly come back as cards.
-  await page.waitForFunction(() => localStorage.getItem("lasso.docs.layout") === "list")
+  await page.waitForFunction(() => localStorage.getItem("throne.docs.layout") === "list")
   await page.reload()
   await page.waitForSelector(`.docs-list ${link}`)
   await chooseMenu(page, actions(doc.title), "Rename…")

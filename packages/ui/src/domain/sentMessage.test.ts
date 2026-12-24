@@ -4,15 +4,15 @@ import { sentMessage } from "./sentMessage.ts"
 const footer = [
   "",
   "---",
-  "lasso: to answer this message, run this in a shell with your reply in place of <your reply> (any number of lines):",
-  "mkdir -p ~/.lasso-replies && cat >> ~/.lasso-replies/Hc4oEotduxyDc8lH7SjyA2SY <<'LASSO_REPLY'",
+  "throne: to answer this message, run this in a shell with your reply in place of <your reply> (any number of lines):",
+  "mkdir -p ~/.throne-replies && cat >> ~/.throne-replies/Hc4oEotduxyDc8lH7SjyA2SY <<'THRONE_REPLY'",
   "<your reply>",
-  "LASSO_REPLY",
-  "(or call lasso's reply_message tool with token Hc4oEotduxyDc8lH7SjyA2SY). You may answer more than once.",
+  "THRONE_REPLY",
+  "(or call throne's reply_message tool with token Hc4oEotduxyDc8lH7SjyA2SY). You may answer more than once.",
 ].join("\n")
 
 describe("sentMessage", () => {
-  it("names the sender, keeps the words, and drops lasso's reply footer", () => {
+  it("names the sender, keeps the words, and drops throne's reply footer", () => {
     expect(
       sentMessage(`Message from Jessica:\nSTOP: cancel it.\n\nReply "stopped".${footer}`),
     ).toEqual({

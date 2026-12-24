@@ -1,5 +1,5 @@
 // The extension runs inside the local omp process. Embed its source in the
-// binary, as the installed lasso has no checkout to load it from.
+// binary, as the installed throne has no checkout to load it from.
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -8,14 +8,15 @@ import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
 import asks from "./omp-asks.js" with { type: "text" }
 import extension from "./omp-extension.js" with { type: "text" }
 import type { LiveRead } from "./tap.ts"
+import { terminalHeader } from "@throne/protocol"
 
-const directory = (home: string) => join(home, ".lasso", "omp", "chat")
+const directory = (home: string) => join(home, ".throne", "omp", "chat")
 
 /** One complete, private extension, even when two agents start together. */
 export async function prepareOmpExtension(home = process.env.HOME ?? homedir()): Promise<string> {
   const dir = directory(home)
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const path = join(dir, "lasso.js")
+  const path = join(dir, "throne.js")
   const temp = `${path}.${crypto.randomUUID()}`
   await writeFile(
     temp,
@@ -44,7 +45,7 @@ export async function readOmp(
   try {
     const response = await fetch(url, {
       unix: join(directory(home), `${pid}.sock`),
-      headers: { "x-lasso-terminal": terminal },
+      headers: { ...terminalHeader(terminal) },
       signal: AbortSignal.timeout(1000),
       redirect: "error",
     } as RequestInit)

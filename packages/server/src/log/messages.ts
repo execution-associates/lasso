@@ -1,9 +1,9 @@
-// The messages lasso's own tools send, kept in the log once they were sent.
+// The messages throne's own tools send, kept in the log once they were sent.
 // One table over the actions, so neither a tool nor its caller knows of it;
 // send_agent keeps its own as it sends, before it waits for the answer (api.ts).
 // Bots' chats and what channels push are kept where chat stores them.
-import { type Fleet, terminalKind } from "@lasso/protocol"
-import type { LassoAction } from "../actions.ts"
+import { type Fleet, terminalKind } from "@throne/protocol"
+import type { ThroneAction } from "../actions.ts"
 import { gatewayContext } from "../gateway/http.ts"
 import type { EventLog, NewEntry } from "./log.ts"
 
@@ -43,10 +43,10 @@ function toAgent(args: Values, fleet: Fleet): Sent | undefined {
 }
 
 export function logSends(
-  actions: ReadonlyArray<LassoAction>,
+  actions: ReadonlyArray<ThroneAction>,
   log: Pick<EventLog, "later" | "who">,
   fleet: () => Fleet,
-): ReadonlyArray<LassoAction> {
+): ReadonlyArray<ThroneAction> {
   return actions.map((one) => {
     const read = sent[one.name]
     if (!read) return one
@@ -73,6 +73,6 @@ export function logSends(
         }
         return answer
       },
-    } as LassoAction
+    } as ThroneAction
   })
 }

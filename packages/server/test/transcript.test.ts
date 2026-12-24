@@ -45,7 +45,7 @@ test("a terminal's session is found from Claude Code's record of its process", a
     path: "/home/u/.claude/projects/-w-x-y/s-1.jsonl",
     machine: null,
   })
-  expect(projectSlug("/home/u/.lasso/x")).toBe("-home-u--lasso-x")
+  expect(projectSlug("/home/u/.throne/x")).toBe("-home-u--throne-x")
 })
 
 test("remote control's claude.ai address comes from the record's bridge session, when it is one", async () => {
@@ -165,12 +165,12 @@ test("a page keeps each image as a ref, and the ref hands its bytes back alone, 
   expect(user.message.content[0]).toMatchObject({
     type: "image",
     source: { media_type: "image/png", data: "…" },
-    lasso_image: "s-1:2:0",
+    throne_image: "s-1:2:0",
   })
   const result = (page.records[2] as any).message.content[0].content
-  expect(result.map((one: any) => one.lasso_image)).toEqual(["s-1:3:0", "s-1:3:1"])
+  expect(result.map((one: any) => one.throne_image)).toEqual(["s-1:3:0", "s-1:3:1"])
   // The tail marks the same refs.
-  expect(JSON.stringify((await t.tail(session)).records)).toContain('"lasso_image":"s-1:3:1"')
+  expect(JSON.stringify((await t.tail(session)).records)).toContain('"throne_image":"s-1:3:1"')
 
   const serve = (ref: string, found: typeof session | null = session) =>
     serveTranscriptImage(
@@ -307,7 +307,7 @@ test("the questions a session waits on come from its last unanswered AskUserQues
   expect(questionsOf({ questions: [{ question: "x", options: [] }] })).toBeUndefined()
 })
 
-test("the fleet reports a terminal's parent, lasso's title, and a dialog's questions while it is up", () => {
+test("the fleet reports a terminal's parent, throne's title, and a dialog's questions while it is up", () => {
   expect(parentAddress("t5", "t3")).toBe("t3")
   expect(parentAddress("box/t5", "t3")).toBe("box/t3")
   expect(parentAddress("box/t5", "other/t3")).toBe("other/t3")
@@ -317,7 +317,7 @@ test("the fleet reports a terminal's parent, lasso's title, and a dialog's quest
     state: "live",
     parent: "t3",
     title: "✳ Claude Code",
-    labels: { "lasso.title": "Fix the build" },
+    labels: { "throne.title": "Fix the build" },
     status: { state: "blocked", kind: "question", msg: "answer: Q? (A · B)" },
   }
   const questions = [{ header: "", text: "Q?", options: ["A", "B"], multi: false }]
@@ -423,7 +423,7 @@ test("a session too large for file.read (a long-lived bot's) is still read, tail
   const { appendFileSync, mkdtempSync, statSync, writeFileSync, rmSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
-  const dir = mkdtempSync(join(tmpdir(), "lasso-large-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-large-"))
   try {
     const big = join(dir, "s-big.jsonl")
     const lines = Array.from({ length: 300 }, (_, at) =>

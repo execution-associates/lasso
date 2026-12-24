@@ -1,6 +1,6 @@
 // What the log keeps: which kinds, which gateway servers, for how long, what
 // the person keeps out, and which bots may search all of it. One row in `kv`.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { Schema as S } from "effect"
 import { ActionError } from "../actions.ts"
 import { type Exclusion, partsOf } from "./clean.ts"

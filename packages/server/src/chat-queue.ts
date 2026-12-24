@@ -1,14 +1,14 @@
-// Messages the person sends from an agent's chat while it works, held by lasso
+// Messages the person sends from an agent's chat while it works, held by throne
 // until the agent takes them, so each can be read, edited or taken back until
 // then (the chat's Queued rows).
 //
 // Two ways a message leaves the queue, whichever comes first:
 //
-// - The lasso mod takes it at the agent's next step (`turn.step`), through
+// - The throne mod takes it at the agent's next step (`turn.step`), through
 //   `POST /api/chat-queue/mine/take`, and enters it into the running turn
 //   as the person's words: Claude Code's own mid-turn delivery, but editable
 //   right up to that step.
-// - Lasso types it into the terminal once the agent is idle (`QueueDelivery`):
+// - Throne types it into the terminal once the agent is idle (`QueueDelivery`):
 //   an agent with no mod, another harness, or a turn that ended first. A
 //   turn that ended with background work still running (a subagent, a shell)
 //   leaves herdr-core saying working, so a turn the transcript shows ended
@@ -19,13 +19,13 @@
 // message goes out once. The queue lives in the database (`kv`, key
 // `chat-queue`), so a restart keeps it; the queue of a terminal that is gone
 // is dropped.
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import {
   isOmpAgent,
   onlyBackgroundShells,
   type QueuedMessage,
   type Terminal,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 
 type Queues = Record<string, ReadonlyArray<QueuedMessage>>
 

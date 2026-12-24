@@ -22,10 +22,10 @@ export function makeSessionMod(
   const installRemote = remoteMod(call, log)
   const reported = new Set<string>()
   return async (machine, { cwd, configDir, fnoxConfig }) => {
-    const dev = env.LASSO_DEV_MOD_DIR
+    const dev = env.THRONE_DEV_MOD_DIR
     const root =
       dev ||
-      env.LASSO_MOD_DIR ||
+      env.THRONE_MOD_DIR ||
       (process.argv[1]?.startsWith("/$bunfs")
         ? join(dirname(process.execPath), "mod")
         : join(import.meta.dir, "../../../mod"))
@@ -39,7 +39,7 @@ export function makeSessionMod(
       const id = `config:${machine ?? "local"}`
       if (!reported.has(id)) {
         reported.add(id)
-        log(`lasso mod on ${machine ?? "local"}: could not read fnox config, checking the default`)
+        log(`throne mod on ${machine ?? "local"}: could not read fnox config, checking the default`)
       }
     }
     if (machine !== null)
@@ -49,7 +49,7 @@ export function makeSessionMod(
     if (!reported.has(key)) {
       reported.add(key)
       log(
-        `lasso mod: enabled ${/^lasso@[\w.-]+$/.test(key) ? key : "lasso plugin"} takes precedence`,
+        `throne mod: enabled ${/^[a-z]+@[\w.-]+$/.test(key) ? key : "throne plugin"} takes precedence`,
       )
     }
     return null

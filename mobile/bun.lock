@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "lasso-mobile",
+      "name": "throne-mobile",
       "dependencies": {
         "@capacitor/core": "^9.2.0",
         "@capacitor/ios": "^9.2.0",

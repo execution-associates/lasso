@@ -2,21 +2,21 @@
 // terminal is blocked on a permission dialog, its owner (the bot's one owner
 // in Chat, and only them) gets an ask in their Inbox, while the bot's
 // permission relay is on (chat_bots.permission_relay). Their verdict comes
-// back to the bot as a `permission` event, and lasso presses its key in the
+// back to the bot as a `permission` event, and throne presses its key in the
 // terminal (dialogs.ts `answerPermission`), only while that very dialog is
 // still on screen. A dialog answered in the terminal, or gone, expires its
 // ask (store.expirePermissionAsks), as does any approval still open once the
 // bot is no longer blocked. Agents' dialogs are permission-asks.ts's: a bot's
 // are its chat's.
 import { createHash } from "node:crypto"
-import type { Store } from "@lasso/chat-server"
+import type { Store } from "@throne/chat-server"
 import {
   isBot,
   permissionCall,
   trustMessage,
   type PermissionDialog,
   type Terminal,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { hearsLines } from "./bot-place.ts"
 import { botLabel } from "./bots.ts"
 import { answerPermission, permissionDialog, type DialogDeps } from "./dialogs.ts"
@@ -70,7 +70,7 @@ export class BotPermissions {
   private running = false
   /** The dialog each bot shows, while it shows it. */
   private readonly shown = new Map<string, Shown>()
-  /** Bots whose dialog was looked for in Chat since lasso started. */
+  /** Bots whose dialog was looked for in Chat since throne started. */
   private readonly looked = new Set<string>()
 
   constructor(private readonly deps: BotPermissionsDeps) {}
@@ -143,7 +143,7 @@ export class BotPermissions {
   /**
    * The dialog on a bot's screen. It keeps one id while it is up, however far
    * herdr-core's time for its status drifts (permission-asks.ts), and across a
-   * restart of lasso, from the ask it was filed as.
+   * restart of throne, from the ask it was filed as.
    */
   private async identify(
     name: string,
@@ -163,7 +163,7 @@ export class BotPermissions {
     return shown
   }
 
-  /** The ask filed for this very dialog by the lasso before this one, if there is one. */
+  /** The ask filed for this very dialog by the throne before this one, if there is one. */
   private async filedBefore(
     botId: string,
     terminal: Terminal,

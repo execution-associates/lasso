@@ -1,5 +1,5 @@
 import { DocRoom } from "./doc-room.ts"
-import { docShareProtocol } from "@lasso/docs"
+import { docShareProtocol } from "@throne/docs"
 import { docShell } from "./doc-shell.ts"
 import { tooDeep } from "../depth.ts"
 import { DurableObject } from "cloudflare:workers"
@@ -212,7 +212,7 @@ export class Share extends DurableObject<Env> {
           if (this.room) this.room.access()
           else this.each(() => {})
           this.presence()
-          // Lasso shares a Doc only once its Worker confirms it speaks Docs.
+          // Throne shares a Doc only once its Worker confirms it speaks Docs.
           if (this.room) return Response.json({ protocol: docShareProtocol })
           break
         }
@@ -322,7 +322,7 @@ export class Share extends DurableObject<Env> {
     const viewer = kind === "guest" ? this.guests.viewer(session) : undefined
     const by = viewer
       ? await this.viewerKey.sign(JSON.stringify([this.ctx.id.toString(), viewer.id]))
-      : "lasso"
+      : "throne"
     if (!this.active || this.deleting) return fail()
     const { 0: client, 1: server } = new WebSocketPair()
     const upgrade = new Response(null, { status: 101, webSocket: client })
@@ -497,7 +497,7 @@ export class Share extends DurableObject<Env> {
     const eventReply = (reason?: string) => {
       if (
         !link &&
-        m.lasso === 1 &&
+        m.throne === 1 &&
         m.type === "event" &&
         typeof m.id === "string" &&
         m.id.length <= 128
@@ -520,17 +520,17 @@ export class Share extends DurableObject<Env> {
     if (!link && (this.cooldown.get(ws)?.[channel] ?? 0) > Date.now()) {
       eventReply("rate-limited")
       const key = this.eventBucket.get(ws)
-      if (key && m.type === "event" && m.lasso === 1) this.store.countBlocked(key)
+      if (key && m.type === "event" && m.throne === 1) this.store.countBlocked(key)
       if (m.type === "state")
         send(ws, { type: "state.result", id: m.id, ok: false, error: "State rate exceeded" })
       return
     }
-    const v = link ? { id: "", who: "lasso" } : this.guests.viewer(session)
+    const v = link ? { id: "", who: "throne" } : this.guests.viewer(session)
     if (!v) {
       ws.close(this.guests.config()?.visibility === "public" ? 4004 : 4001)
       return
     }
-    if (!link && m.lasso !== 1) return
+    if (!link && m.throne !== 1) return
     if (!link && Date.now() - attachment.seen >= 1000)
       ws.serializeAttachment({ ...attachment, seen: Date.now() })
     if (link && m.type === "state.reject" && m.key && m.rev) return this.store.reject(m.key, m.rev)

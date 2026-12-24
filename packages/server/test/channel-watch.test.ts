@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import type { BotMcpServer } from "@lasso/protocol"
+import type { BotMcpServer } from "@throne/protocol"
 import type { ChildProcess } from "../src/botchannels.ts"
 import { unpinText } from "../src/channel-push.ts"
 import { backlogMs, judge, settleMs, type JudgeInput, type SeenRow } from "../src/channel-watch.ts"
@@ -16,9 +16,9 @@ const stdio = (name: string, args: Array<string>): BotMcpServer => ({
 })
 const whatsapp = stdio("whatsapp-channel", ["run", "/x/flaco/whatsapp-channel.ts"])
 const gmail = stdio("gmail-channel", ["run", "/x/gmail-channel/src/shim/server.ts"])
-const lasso = "http://127.0.0.1:8390"
+const throne = "http://127.0.0.1:8390"
 const now = 10_000_000
-const proc = (pid: number, server: BotMcpServer, pushUrl: string | null = lasso): ChildProcess => ({
+const proc = (pid: number, server: BotMcpServer, pushUrl: string | null = throne): ChildProcess => ({
   pid,
   args: `bun ${server.args.join(" ")}`,
   pushUrl,
@@ -36,10 +36,10 @@ const input = (over: Partial<JudgeInput> = {}): JudgeInput => ({
   bot: "flaco",
   pushing: true,
   running: true,
-  launchedChannels: ["lasso-chat", "whatsapp-channel", "gmail-channel"],
+  launchedChannels: ["throne-chat", "whatsapp-channel", "gmail-channel"],
   servers: [whatsapp, gmail],
   processes: [proc(11, whatsapp), proc(12, gmail)],
-  expected: lasso,
+  expected: throne,
   seen: [beat(11, "whatsapp-channel", now - 30_000), beat(12, "gmail-channel", now - 20_000)],
   launchedAt: now - 3_600_000,
   now,
@@ -48,14 +48,14 @@ const input = (over: Partial<JudgeInput> = {}): JudgeInput => ({
 const failing = (check: ReturnType<typeof judge>) =>
   check.channels.filter((one) => one.state === "failed").map((one) => one.detail)
 
-test("every channel running, at lasso's address and checking in: passed", () => {
+test("every channel running, at throne's address and checking in: passed", () => {
   const check = judge(input())
   expect(check.state).toBe("passed")
   expect(check.channels.map((one) => one.name)).toEqual(["whatsapp-channel", "gmail-channel"])
 })
 
 test("a channel pushing to an old address fails at once, naming it and both addresses", () => {
-  // flaco on Dec 19: its omp file pinned 8090, while lasso listened on 8390.
+  // flaco on Dec 19: its omp file pinned 8090, while throne listened on 8390.
   const check = judge(
     input({
       processes: [proc(11, whatsapp, "http://127.0.0.1:8090"), proc(12, gmail)],
@@ -65,10 +65,10 @@ test("a channel pushing to an old address fails at once, naming it and both addr
   )
   expect(check.state).toBe("failed")
   expect(failing(check)).toEqual([
-    "whatsapp-channel (pid 11) pushes to http://127.0.0.1:8090, but lasso is at http://127.0.0.1:8390",
+    "whatsapp-channel (pid 11) pushes to http://127.0.0.1:8090, but throne is at http://127.0.0.1:8390",
   ])
   expect(failing(judge(input({ processes: [proc(11, whatsapp, null), proc(12, gmail)] })))).toEqual(
-    ["whatsapp-channel (pid 11) has no LASSO_URL: it cannot push to lasso"],
+    ["whatsapp-channel (pid 11) has no THRONE_URL: it cannot push to throne"],
   )
 })
 
@@ -91,8 +91,8 @@ test("a server that checks in and goes silent fails; one that never checks in is
         }),
       ),
     ),
-  ).toEqual(["whatsapp-channel last checked in with lasso 10 min ago"])
-  // Never a check-in from either: older servers. Their address is all lasso can check.
+  ).toEqual(["whatsapp-channel last checked in with throne 10 min ago"])
+  // Never a check-in from either: older servers. Their address is all throne can check.
   const quiet = judge(input({ seen: [] }))
   expect(quiet.state).toBe("passed")
   expect(quiet.channels[0]!.detail).toContain("does not check in")
@@ -106,7 +106,7 @@ test("after a restart, a server that checked in before must check in again: that
   expect(judge(input({ processes: procs, seen: old, launchedAt })).state).toBe("checking")
   expect(
     failing(judge(input({ processes: procs, seen: old, launchedAt: now - settleMs - 1 }))),
-  ).toEqual(["whatsapp-channel has not checked in with lasso since the bot started"])
+  ).toEqual(["whatsapp-channel has not checked in with throne since the bot started"])
   // Its first check-in lands.
   const landed = judge(
     input({
@@ -146,9 +146,9 @@ test("a backlog that has waited or grown for 15 minutes fails, naming the channe
   expect(judge(input({ backlogs: drained })).state).toBe("passed")
 })
 
-test("a bot that pushes nothing through lasso has nothing to check; one not running fails", () => {
+test("a bot that pushes nothing through throne has nothing to check; one not running fails", () => {
   expect(judge(input({ pushing: false })).state).toBe("none")
-  expect(judge(input({ launchedChannels: ["lasso-chat"] })).state).toBe("none")
+  expect(judge(input({ launchedChannels: ["throne-chat"] })).state).toBe("none")
   // A restart's session that died is no pass.
   expect(judge(input({ running: false }))).toMatchObject({
     state: "failed",
@@ -157,7 +157,7 @@ test("a bot that pushes nothing through lasso has nothing to check; one not runn
   expect(judge(input({ running: false, launchedAt: now - 5_000 })).state).toBe("checking")
 })
 
-test("what lasso cannot see is unverified, never passed", () => {
+test("what throne cannot see is unverified, never passed", () => {
   expect(judge(input({ processes: null })).state).toBe("unverified")
   const remote = {
     ...whatsapp,
@@ -181,8 +181,8 @@ test("only the bot's own session counts: a claude run by hand in its folder is n
   ])
 })
 
-test("a server started through a wrapper checks in as its descendant, across a lasso restart", () => {
-  // lasso restarted: it knows no launch time, so only pids tie rows to the server.
+test("a server started through a wrapper checks in as its descendant, across a throne restart", () => {
+  // throne restarted: it knows no launch time, so only pids tie rows to the server.
   const wrapped = { ...proc(11, whatsapp), descendants: [44] }
   const seen = [beat(44, "whatsapp-channel", now - 20_000), beat(12, "gmail-channel", now)]
   expect(
@@ -206,14 +206,14 @@ test("unpinning takes the push keys out of every server and keeps everything els
       "whatsapp-channel": {
         command: "bun",
         env: {
-          LASSO_URL: "http://127.0.0.1:8090",
-          LASSO_BOT: "flaco",
-          LASSO_CHANNEL_TOKEN: "pb_x",
-          LASSO_PUSH_SOURCE: "whatsapp-channel",
+          THRONE_URL: "http://127.0.0.1:8090",
+          THRONE_BOT: "flaco",
+          THRONE_CHANNEL_TOKEN: "pb_x",
+          THRONE_PUSH_SOURCE: "whatsapp-channel",
           WA_SELF_JIDS: "1@s",
         },
       },
-      lasso: { type: "http", url: "http://127.0.0.1:8090/mcp" },
+      throne: { type: "http", url: "http://127.0.0.1:8090/mcp" },
     },
     other: true,
   }
@@ -222,19 +222,19 @@ test("unpinning takes the push keys out of every server and keeps everything els
     {
       file: ".omp/mcp.json",
       server: "whatsapp-channel",
-      key: "LASSO_URL",
+      key: "THRONE_URL",
       was: "http://127.0.0.1:8090",
     },
-    { file: ".omp/mcp.json", server: "whatsapp-channel", key: "LASSO_BOT", was: null },
-    { file: ".omp/mcp.json", server: "whatsapp-channel", key: "LASSO_CHANNEL_TOKEN", was: null },
+    { file: ".omp/mcp.json", server: "whatsapp-channel", key: "THRONE_BOT", was: null },
+    { file: ".omp/mcp.json", server: "whatsapp-channel", key: "THRONE_CHANNEL_TOKEN", was: null },
   ])
   expect(JSON.parse(got.text)).toEqual({
     mcpServers: {
       "whatsapp-channel": {
         command: "bun",
-        env: { LASSO_PUSH_SOURCE: "whatsapp-channel", WA_SELF_JIDS: "1@s" },
+        env: { THRONE_PUSH_SOURCE: "whatsapp-channel", WA_SELF_JIDS: "1@s" },
       },
-      lasso: { type: "http", url: "http://127.0.0.1:8090/mcp" },
+      throne: { type: "http", url: "http://127.0.0.1:8090/mcp" },
     },
     other: true,
   })

@@ -1,12 +1,12 @@
-// Lasso's model gateway: what lets a Claude Code session use a model that is
+// Throne's model gateway: what lets a Claude Code session use a model that is
 // not Anthropic's. It takes an Anthropic Messages request for a model named
-// `<provider>/<model>`, asks that provider with lasso's own key for it, and
+// `<provider>/<model>`, asks that provider with throne's own key for it, and
 // answers in Anthropic's format, streaming. It is mounted on the local
-// listener only, and a caller's own credentials never leave lasso.
-import type { Db } from "@lasso/chat-server/pg"
+// listener only, and a caller's own credentials never leave throne.
+import type { Db } from "@throne/chat-server/pg"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { Provider, ProviderModel } from "@lasso/protocol"
+import type { Provider, ProviderModel } from "@throne/protocol"
 import {
   errorBody,
   errorResponse,
@@ -52,13 +52,14 @@ import {
 } from "./providers.ts"
 import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
 import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
+import { headerOf } from "@throne/protocol"
 
 /** Everything here has a default; tests pass them. */
 export interface LlmOptions {
   readonly fetch?: typeof fetch
   /** Reads a secret reference. `resolveRef` when not given. */
   readonly resolve?: (ref: string) => Promise<string>
-  /** Where an access-log line goes when `LASSO_LLM_LOG=1`. */
+  /** Where an access-log line goes when `THRONE_LLM_LOG=1`. */
   readonly log?: (line: string) => void
   /** A `ping` goes out when a stream has been silent this long. */
   readonly pingMs?: number
@@ -112,14 +113,14 @@ interface Entry {
 let captured = 0
 
 /**
- * A debugging aid, off unless `LASSO_LLM_CAPTURE` names a folder: each request
- * leaves two files there, the Anthropic body lasso received (`.received.json`)
+ * A debugging aid, off unless `THRONE_LLM_CAPTURE` names a folder: each request
+ * leaves two files there, the Anthropic body throne received (`.received.json`)
  * and the body it sent the provider (`.sent.json`), readable by the owner
  * only. They hold whole prompts, so the folder is for a short investigation
  * and is deleted after it. No header is written and the key is never in one.
  */
 async function capture(entry: Entry, which: "received" | "sent", body: unknown, key = "") {
-  const dir = process.env.LASSO_LLM_CAPTURE
+  const dir = process.env.THRONE_LLM_CAPTURE
   if (!dir) return
   try {
     await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -139,7 +140,7 @@ const logLine = (
   status: number | string,
   usage?: Usage | undefined,
 ): void => {
-  if (process.env.LASSO_LLM_LOG !== "1") return
+  if (process.env.THRONE_LLM_LOG !== "1") return
   ;(options.log ?? console.log)(
     `llm provider=${entry.provider} model=${entry.model} status=${status} ms=${Date.now() - entry.startedMs} stream=${entry.stream ? 1 : 0} in=${shown(usage?.input_tokens)} out=${shown(usage?.output_tokens)} cached=${shown(usage?.cache_read_input_tokens)}`,
   )
@@ -270,7 +271,7 @@ async function viaOpenAi(
       throw new CallFailed({
         status: 529,
         type: "overloaded_error",
-        message: `${provider.name} sent an answer lasso could not read`,
+        message: `${provider.name} sent an answer throne could not read`,
       })
     }
     if (answer.error !== undefined && answer.error !== null) {
@@ -450,7 +451,7 @@ async function viaCodex(
         : {
             status: 502,
             type: "authentication_error",
-            message: "lasso could not read Codex's login",
+            message: "throne could not read Codex's login",
           },
     )
   }
@@ -592,7 +593,7 @@ async function viaAnthropic(
     logLine(options, entry, response.status)
     return passThroughResponse(response, text)
   }
-  if (process.env.LASSO_LLM_LOG !== "1" || !response.body) {
+  if (process.env.THRONE_LLM_LOG !== "1" || !response.body) {
     return passThroughResponse(response, response.body)
   }
   const seen: { usage?: Usage } = {}
@@ -624,7 +625,7 @@ async function viaAnthropic(
   return passThroughResponse(response, out)
 }
 
-/** Anthropic's model shape, with the two limits lasso knows beside it. */
+/** Anthropic's model shape, with the two limits throne knows beside it. */
 const modelEntry = (id: string, model: ProviderModel): Json => ({
   type: "model",
   id,
@@ -650,7 +651,7 @@ const threadRefusal = (): Response =>
       error: {
         type: "invalid_request_error",
         message:
-          "thread: lasso's model gateway keeps no message threads (thread_unsupported_request); send the whole conversation",
+          "thread: throne's model gateway keeps no message threads (thread_unsupported_request); send the whole conversation",
         details: { error_code: "thread_unsupported_request" },
       },
     },
@@ -660,7 +661,7 @@ const threadRefusal = (): Response =>
 /**
  * The subscription's models by their name in the pool (`claude/opus`), as
  * Anthropic's API names them. The gateway never holds the subscription's
- * login: a session with the lasso mod sends these to Anthropic itself.
+ * login: a session with the throne mod sends these to Anthropic itself.
  */
 export const claudeModels: Readonly<Record<string, string>> = {
   opus: "claude-opus-5-5",
@@ -711,7 +712,7 @@ export const subscriptionProvider: Provider = {
  */
 export async function listedProviders(db: Db, options: LlmOptions = {}): Promise<Array<Provider>> {
   const off = await unavailableModels(db)
-  // Lists older than an hour are read again, in the background, while lasso is in use.
+  // Lists older than an hour are read again, in the background, while throne is in use.
   if (options.fetch === undefined) await refreshStale(db)
   const status = await refreshStatus(db)
   return [subscriptionProvider, ...(await everyProvider(db, options))].map((provider) => ({
@@ -747,7 +748,7 @@ export async function serveLlm(
   if (route === "/v1/fallbacks") {
     if (request.method !== "GET")
       return refusal(405, "invalid_request_error", "fallbacks are read with GET")
-    // What a session with the lasso mod needs to leave a subscription model it was refused on.
+    // What a session with the throne mod needs to leave a subscription model it was refused on.
     const { chains, policy } = await readFallbacks(db)
     return Response.json({ chains, triggers: policy.triggers, models: claudeModels })
   }
@@ -769,7 +770,7 @@ export async function serveLlm(
     const entry = entries.find((one) => one.id === id)
     return entry
       ? Response.json(entry)
-      : refusal(404, "not_found_error", `lasso's model gateway has no model ${id.slice(0, 200)}`)
+      : refusal(404, "not_found_error", `throne's model gateway has no model ${id.slice(0, 200)}`)
   }
 
   const counting = route === "/v1/messages/count_tokens"
@@ -804,13 +805,13 @@ export async function serveLlm(
     return refusal(
       404,
       "not_found_error",
-      `lasso's model gateway has no model ${requested.slice(0, 200)}`,
+      `throne's model gateway has no model ${requested.slice(0, 200)}`,
     )
   }
   if (counting) {
     return Response.json(
       { input_tokens: estimateRequest(body) },
-      { headers: { "x-lasso-token-count": "estimate" } },
+      { headers: { "x-throne-token-count": "estimate" } },
     )
   }
   return answerWithFallbacks(request, body, requested, providers, db, options)
@@ -949,7 +950,7 @@ async function tryModel(
           failure: {
             status: 502,
             type: "authentication_error",
-            message: `lasso could not read its key for ${provider.name}`,
+            message: `throne could not read its key for ${provider.name}`,
           },
         }
       }
@@ -987,12 +988,12 @@ const handOff = (id: string, anthropicId: string): Response =>
     JSON.stringify(
       errorBody(
         "invalid_request_error",
-        `lasso: ${id} is the subscription's; the session asks Anthropic for it itself`,
+        `throne: ${id} is the subscription's; the session asks Anthropic for it itself`,
       ),
     ),
     {
       status: 409,
-      headers: { "content-type": "application/json", "x-lasso-fallback-to": anthropicId },
+      headers: { "content-type": "application/json", "x-throne-fallback-to": anthropicId },
     },
   )
 
@@ -1001,9 +1002,9 @@ const handOff = (id: string, anthropicId: string): Response =>
  * chain, resting ones left out), each tried again on a failure that may pass,
  * then left for the next one when the policy names the failure. A
  * subscription model in a chain is handed back to a session that can take it
- * there (the lasso mod says so in `x-lasso-can-hand-off`), and skipped for one
+ * there (the throne mod says so in `x-throne-can-hand-off`), and skipped for one
  * that cannot. A session whose subscription model already failed says so in
- * `x-lasso-failed` (its trigger), and its chain starts there.
+ * `x-throne-failed` (its trigger), and its chain starts there.
  */
 async function answerWithFallbacks(
   request: Request,
@@ -1015,10 +1016,10 @@ async function answerWithFallbacks(
 ): Promise<Response> {
   const state = new FallbackState(db)
   const { policy, chains } = await state.settings()
-  const canHandOff = request.headers.get("x-lasso-can-hand-off") === "1"
+  const canHandOff = headerOf(request.headers, "x-throne-can-hand-off") === "1"
   let first: { failed: string; reason: Trigger } | undefined
   let last: Failure | undefined
-  const said = request.headers.get("x-lasso-failed")
+  const said = headerOf(request.headers, "x-throne-failed")
   if (said !== null && claudeModelOf(requested) !== undefined) {
     const reason = (Triggers as ReadonlyArray<string>).includes(said)
       ? (said as Trigger)
@@ -1028,7 +1029,7 @@ async function answerWithFallbacks(
       type: "rate_limit_error",
       message: `${requested} failed`,
     }
-    const retryAfter = request.headers.get("x-lasso-retry-after")
+    const retryAfter = headerOf(request.headers, "x-throne-retry-after")
     await state.rest(requested, reason, retryAfter ? { ...failure, retryAfter } : failure, policy)
     first = { failed: requested, reason }
     last = failure

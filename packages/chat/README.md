@@ -1,39 +1,39 @@
-# chat, inside lasso
+# chat, inside throne
 
 Chat gives a long-running Claude Code agent (a bot) an inbox and one
 conversation with each person: people, grants, devices, conversations, messages, asks, the
-delivery of its jobs and watches, attachments, Web Push, and the way into a bot's session: lasso
+delivery of its jobs and watches, attachments, Web Push, and the way into a bot's session: throne
 types each event into the bot's terminal, and the bot answers with chat's
-tools over MCP. It runs inside lasso's server (`packages/server/src/chat.ts`): one
-process, lasso's own database, lasso's own listeners. This file is its
+tools over MCP. It runs inside throne's server (`packages/server/src/chat.ts`): one
+process, throne's own database, throne's own listeners. This file is its
 architecture and the rules its code keeps.
 
-## How lasso serves it
+## How throne serves it
 
-- `Chat` (lasso's `chat.ts`) makes chat's tables in lasso's database and runs the
+- `Chat` (throne's `chat.ts`) makes chat's tables in throne's database and runs the
   store, the notifier and the runner's loops.
 - `/api/chat/<path>` is the People API (`/v1/<path>` of a standalone chat)
-  as lasso's administrator, through `app.person(req, auth, path)`. The
+  as throne's administrator, through `app.person(req, auth, path)`. The
   administrator is one chat person: recorded as `lasso_admin_person` in
   `chat_settings`, found as the one person who owns bots (or named by
-  Settings › Agents › Advanced's Administrator in chat, `LASSO_ADMIN_PERSON`, when several do), else made. Lasso calls in on a device
-  of theirs labelled `lasso` (`lasso_admin_device`), whose token nobody holds.
+  Settings › Agents › Advanced's Administrator in chat, `THRONE_ADMIN_PERSON`, when several do), else made. Throne calls in on a device
+  of theirs labelled `throne` (`lasso_admin_device`), whose token nobody holds.
 - What a bot reaches with its own token (`/bot/v1`, `/hooks/bots/<bot>`, and `/mcp` when the bearer is a bot token) is served on
-  lasso's local listener and on its bots listener (`LASSO_LISTEN_BOTS`), the
+  throne's local listener and on its bots listener (`THRONE_LISTEN_BOTS`), the
   only port forwarded into a bot's sandbox, which serves nothing else. `/mcp`
-  with any other credential is lasso's own agent tools.
-- Provisioning (`connectBot`, lasso's `provision.ts`) calls `Chat.inbox`: the
+  with any other credential is throne's own agent tools.
+- Provisioning (`connectBot`, throne's `provision.ts`) calls `Chat.inbox`: the
   bot's inbox, granted to the administrator as owner, and the token its
-  session presents. The bot's `.mcp.json` gets a `lasso-chat` entry
-  `{type: "http", url: "<lasso>/mcp", headers: {Authorization: "Bearer pb_…"}}`;
+  session presents. The bot's `.mcp.json` gets a `throne-chat` entry
+  `{type: "http", url: "<throne>/mcp", headers: {Authorization: "Bearer pb_…"}}`;
   a bot on another machine reaches the bots listener at 127.0.0.1 there,
   through its ssh connection's RemoteForward.
-- Lasso tells chat where each bot runs (`reach`, in lasso's `main.ts`, from
+- Throne tells chat where each bot runs (`reach`, in throne's `main.ts`, from
   `Bots.whereRuns`) and implements `BotPlace` for it (`bot-place.ts`):
   typing into its terminal, its inbox and outbox, its watches. Tool-use
-  approvals are lasso's `bot-permissions.ts`.
+  approvals are throne's `bot-permissions.ts`.
 - The device-token People API (`/v1`) and the Admin API are not served by
-  lasso. Both stay in the library (`createApp`, `createAdmin`, `serve`), which
+  throne. Both stay in the library (`createApp`, `createAdmin`, `serve`), which
   the tests here run standalone.
 
 ## Actions
@@ -41,7 +41,7 @@ architecture and the rules its code keeps.
 `actions.ts` holds what a person (`personActions`) and the administrator
 (`adminActions`) can do: each a name, a description, the HTTP route, the
 query parameters it reads, its body's schema and a plain function. `/v1`,
-lasso's `/api/chat` and the Admin API dispatch through these tables and add
+throne's `/api/chat` and the Admin API dispatch through these tables and add
 nothing of their own, so an MCP tool serving an action does exactly what the
 route does. Streams and file bytes are routes of their own in `app.ts`. A new
 owner-side operation is a new action, never logic in a handler.
@@ -52,9 +52,9 @@ From the repository root, in its isb sandbox like everything else: `mise run tes
 runs these tests (`bun test packages/chat`, the end-to-end suite included);
 `mise run check` typechecks (`packages/chat/tsconfig.json`) and lints.
 `bun packages/chat/cli/src/main.ts` is the
-admin CLI against lasso's database (`LASSO_DATABASE_URL`, else the one
-`/etc/lasso.env` names). The tests need a Postgres server:
-`LASSO_TEST_DATABASE_URL` (`infra/verify/postgres.ts` starts one in the sandbox).
+admin CLI against throne's database (`THRONE_DATABASE_URL`, else the one
+`/etc/throne.env` names). The tests need a Postgres server:
+`THRONE_TEST_DATABASE_URL` (`infra/verify/postgres.ts` starts one in the sandbox).
 
 TypeScript is strict with `exactOptionalPropertyTypes`: an optional field with
 no value is omitted, never `undefined` or `""`, in types and on the wire.
@@ -71,7 +71,7 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   - `ids.ts`: ids, tokens, hashing, text cleaning.
   - `store.ts` (`Store`): people, bots, grants, devices, conversations, messages,
     delivery to the bot, asks, tool-use approvals, the push outbox, locks.
-  - `jobs.ts` (`Jobs`, `store.jobs`): the bot's `job_*` tools over lasso's
+  - `jobs.ts` (`Jobs`, `store.jobs`): the bot's `job_*` tools over throne's
     Jobs (its `backend`), and the queue that hands a firing to the bot.
     `cron.ts` (the five-field parser and next fire), `tz.ts` (wall clocks in
     IANA zones, from `Intl`).
@@ -82,22 +82,22 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
     (`createAdmin`), `serve.ts` (`serve`: a standalone server, which the tests
     start), `main.ts` (env → `serve`).
   - `bot-door.ts` (`createBotDoor`): the way in and out of a bot's session.
-    A pump per bot claims its events and has lasso type each into the bot's
+    A pump per bot claims its events and has throne type each into the bot's
     terminal as one line (`chatLine`), and `/mcp` serves the bot's tools.
-    `BotPlace` is what it asks of the place the bot runs; lasso implements
+    `BotPlace` is what it asks of the place the bot runs; throne implements
     it. `instructions.ts` is what the bot is told, in `server/discover`;
-    lasso's `botTrustNote` (`bots.ts`) says the same of the lines in the
+    throne's `botTrustNote` (`bots.ts`) says the same of the lines in the
     session's system prompt.
   - Depends on `effect` and the protocol package; no HTTP framework, no ORM, no
     push or cron library.
 - `e2e`: the end-to-end suite. `spawn.ts` stands in for Claude Code in the
-  bot's terminal: it reads back the lines lasso types, answers with the tools
-  of `/mcp` over HTTP, and reaches the bot's folder through lasso's real
-  `botPlace` with herdr-core's `machine.exec` run in place. Lasso's
+  bot's terminal: it reads back the lines throne types, answers with the tools
+  of `/mcp` over HTTP, and reaches the bot's folder through throne's real
+  `botPlace` with herdr-core's `machine.exec` run in place. Throne's
   `packages/server/test/chat.test.ts` and `bot-place.test.ts` cover the same
-  through lasso's own routing and scripts.
-- `cli`: `chat`, which connects to the socket lasso serves its database on
-  and calls `Store`: whoever can reach that socket (lasso's user alone) is an
+  through throne's own routing and scripts.
+- `cli`: `chat`, which connects to the socket throne serves its database on
+  and calls `Store`: whoever can reach that socket (throne's user alone) is an
   administrator.
 
 ## Model
@@ -112,7 +112,7 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   bot: a `chat_threads` row of kind `main` (a partial unique index; made when
   the grant is). Its id (`t_…`) is Chat's own key and is never on the wire: the
   People API names a conversation by its bot, and the Bot API by a reply token.
-  To take a topic aside, the person forks the bot into an agent in lasso
+  To take a topic aside, the person forks the bot into an agent in throne
   (`create_agent` with `fork`), not a second conversation.
 - A **message** (`m_…`) is the person's or the bot's. A person's message has a
   `state`: `queued`, `delivered`, `failed`. A bot's has `done` (false for an
@@ -126,8 +126,8 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
   mailto: or https:, which the option opens as it answers), `allow_other`, `why`, a
   `category` (`money`, `people`, `other`, and Chat's own `permission`), an
   optional deadline, and a resolution the bot records.
-- A bot's **job** is one of lasso's Jobs whose spec names the bot (`spec.bot`,
-  lasso's `jobs/bot-target.ts`), owned by the bot: a name, a prompt, a cron
+- A bot's **job** is one of throne's Jobs whose spec names the bot (`spec.bot`,
+  throne's `jobs/bot-target.ts`), owned by the bot: a name, a prompt, a cron
   expression in an IANA time zone or a one-off's `once_at`, and its triggers
   (a schedule, webhooks). With a `command` it is a **watch**: the prompt is
   optional, and it has `timeout_seconds`. Every firing is a run of that Job,
@@ -136,50 +136,50 @@ no value is omitted, never `undefined` or `""`, in types and on the wire.
 - An **attachment** (`att_…`) is a file: a person's upload until a message of
   theirs takes it, or a bot's for one conversation until its reply takes it. Its
   bytes are in `<data dir>/attachments/<id>`.
-- A bot is **connected** while lasso reached its terminal within the last
+- A bot is **connected** while throne reached its terminal within the last
   minute (`channel_seen_at`, stamped by every claim; the pump claims only
-  while lasso knows the terminal the bot runs in).
+  while throne knows the terminal the bot runs in).
 - `bot_events` is the delivery queue to a bot (`message`, `ask_answered`,
   `ask_expired`, `ask_dropped`, `job`, `permission`); `events` is the
   per-person stream log behind `GET /v1/stream`; `notifications` is the push
   outbox; `push_subscriptions` holds one subscription per device.
 
-Storage is lasso's Postgres database (the server at `LASSO_DATABASE_URL`, `pg.ts`),
-in tables named `chat_…` beside lasso's own, plus the attachments directory
-(`<lasso state>/attachments`). `migrateChat` runs at every start: `steps` in
+Storage is throne's Postgres database (the server at `THRONE_DATABASE_URL`, `pg.ts`),
+in tables named `chat_…` beside throne's own, plus the attachments directory
+(`<throne state>/attachments`). `migrateChat` runs at every start: `steps` in
 `db.ts` is an ordered list, each step applied once in its own transaction and
 recorded in `chat_schema_migrations`. Add a step; never edit one. Chat on its
-own (`server/src/main.ts`) takes `LASSO_DATABASE_URL` too, and keeps
-attachments in `LASSO_CHAT_DATA`.
+own (`server/src/main.ts`) takes `THRONE_DATABASE_URL` too, and keeps
+attachments in `THRONE_CHAT_DATA`.
 
 ## Request flow
 
 1. `POST /v1/bots/:bot/messages` stores the message (`queued`), a
    `bot_events` row and a `message` stream event in one transaction, then wakes
    the bot's pump.
-2. The pump (`bot-door.ts`: on a wake, on lasso's `kick()` when a terminal
-   changes, and on a sweep of every bot each 2 s) asks lasso where the bot
+2. The pump (`bot-door.ts`: on a wake, on throne's `kick()` when a terminal
+   changes, and on a sweep of every bot each 2 s) asks throne where the bot
    runs (`reach`). Nowhere: its events wait. Somewhere: it **claims** the
    event. `Store.claim` re-reads the person, the grant and the device, builds
    `meta` from those records, mints the message's reply token, and marks the
    event `claimed` by this process's session. Every claim also stamps the
    bot's `channel_seen_at`: that is what "connected" means.
-3. Lasso **types** it: a message's files, and a body of several lines or over
-   600 characters, are saved first under `.lasso-chat/inbox/<id>/` in the
+3. Throne **types** it: a message's files, and a body of several lines or over
+   600 characters, are saved first under `.throne-chat/inbox/<id>/` in the
    bot's folder, and the line points there (`attachments`, `attachment_1`,
    …, or "the whole text is in …"). Then the line goes into the bot's
    terminal through herdr-core's `terminal.send`:
    `[chat "<person>" <message_id> reply_token=… is_owner=… person_id=… event_id=… …] <text>`,
    `[chat <event> …] <text>` for an ask's outcome, a job or an external
    event, and `[webhook <job> <run_id> …] <text>` for a job a webhook started.
-   An omp bot on this machine takes the same line through lasso's extension
-   in its omp (`injectOmp`, lasso's `omp-bots.ts`).
+   An omp bot on this machine takes the same line through throne's extension
+   in its omp (`injectOmp`, throne's `omp-bots.ts`).
 4. Once the terminal took the line the event is **acked**; the message reads
    `delivered`. Not taken (the terminal is blocked, just started, or gone):
    the claim is released, ahead of every later event, and the bot is tried
    again after 0.5 s, doubling to 30 s, or at once on a `kick`.
-5. The bot calls `reply` on `/mcp`. Lasso reads any files the bot named from
-   `.lasso-chat/outbox/` in its folder, chat stores the bot's message and a
+5. The bot calls `reply` on `/mcp`. Throne reads any files the bot named from
+   `.throne-chat/outbox/` in its folder, chat stores the bot's message and a
    stream event, and wakes the person's stream.
 
 `POST /mcp` with a bot token serves the bot's tools over MCP 2026-07-28.
@@ -193,7 +193,7 @@ over plain HTTP (`GET events/next` to claim, `POST events/ack`, the tools as
 routes) for a program that takes its events itself.
 
 An event claimed and not acked goes back to the queue when a claim arrives
-from another session (a restarted lasso), or after `leaseMs` (60 s) for the
+from another session (a restarted throne), or after `leaseMs` (60 s) for the
 same one. A final reply also acks its message's event, so an answered message
 is never delivered twice. Events of a stopped bot wait in the queue, except a
 job's.
@@ -206,7 +206,7 @@ new events, and skips events about a bot the person no longer holds. It sends
 **The runner** (`runner.ts`) ticks every 5 s: it expires asks past their
 deadline, tells bots of drops past the undo window, drops job
 events of bots that went away, sweeps uploads nobody used within a day,
-announces bots lasso no longer reaches, flushes the push outbox, and about once
+announces bots throne no longer reaches, flushes the push outbox, and about once
 an hour prunes (`Store.prune`) the stream log, closed asks, events the bot took
 or never will and pushes that went out, older than `retentionMs` (30 days; 0
 keeps everything). Each pass first takes or renews the `runner` row in
@@ -216,13 +216,13 @@ call `runner.tick()` themselves.
 
 ## Invariants
 
-Each has tests under `server/test`, `e2e/test` (through lasso's real
-`botPlace` scripts) or lasso's `packages/server/test/chat.test.ts` and
+Each has tests under `server/test`, `e2e/test` (through throne's real
+`botPlace` scripts) or throne's `packages/server/test/chat.test.ts` and
 `bot-place.test.ts`. Keep them when changing the code they name.
 
 - **The token is the only identity.** `Authorization: Bearer` is the one place
   a caller is read from (`bearer` in `app.ts`): no query parameter, no other
-  header, no body field. The one exception is lasso's `/api/chat`, where the
+  header, no body field. The one exception is throne's `/api/chat`, where the
   listener that admitted the request (loopback, or a verified Access
   assertion) is the proof and `app.person` is handed the administrator. A request body is decoded to its schema's own fields,
   so a claimed `person_id`, `is_owner` or `bot` is dropped before the store
@@ -275,18 +275,18 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   and nothing in `cron.ts` or `tz.ts` assumes UTC. Quiet hours need the
   person's zone the same way. On a zone's wall clock a skipped time does not
   fire and a repeated one fires once (`nextFire`).
-- **Lasso's Jobs fire a bot's jobs.** Its clock fires a schedule once however
-  many lassos look, Run now and webhooks start runs, and each run
-  hands the firing to Chat in lasso's process (`Jobs.queue` for a prompt,
-  `Jobs.watched` for a watch's result). A firing for a bot lasso has not
+- **Throne's Jobs fire a bot's jobs.** Its clock fires a schedule once however
+  many thrones look, Run now and webhooks start runs, and each run
+  hands the firing to Chat in throne's process (`Jobs.queue` for a prompt,
+  `Jobs.watched` for a watch's result). A firing for a bot throne has not
   reached within `jobOfflineMs` is refused, and its run fails as
   `dropped_offline`; a one-off waits for its bot through its hour's grace.
 - **A job's firings merge and do not pile up.** A firing joins the job's
   `queued` event (`count` goes up, a run id is taken once); one already
   handed to the bot is left alone. The runner drops a job event still
   waiting for a bot that went away.
-- **Lasso runs a watch where the bot runs.** A watch's run hands its command
-  to `BotPlace.runWatch`, never to the session: lasso has herdr-core run it
+- **Throne runs a watch where the bot runs.** A watch's run hands its command
+  to `BotPlace.runWatch`, never to the session: throne has herdr-core run it
   in the bot's folder on the bot's machine (`machine.exec`). Chat itself never
   executes a command. A watch has one run at a time (the Job's one at a time).
 - **What a watch says is decided in `Jobs.watched`.** Exit 0 with no output
@@ -301,15 +301,15 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
 - **A watch's command gets a minimal environment and a bounded life.** `sh -c`
   in the bot's folder, stdin `/dev/null`, stderr with stdout, under `env -i`
   with `PATH` (a default when the machine's shell has none), `HOME`, `LANG`,
-  `TZ`, `LASSO_JOB` and `LASSO_BOT` only (`watchScript` in lasso's
-  `bot-place.ts`: never the bot's token or anything of lasso's). herdr-core
+  `TZ`, `THRONE_JOB` and `THRONE_BOT` only (`watchScript` in throne's
+  `bot-place.ts`: never the bot's token or anything of throne's). herdr-core
   ends it and everything it started at its timeout (TERM, then KILL), held
   to 600 s; a timeout reports exit 124. Output is cut at 64 KiB with a
   marker.
 - **A bot touches only its own jobs.** `job_*` take the bot from its token and
   see only the Jobs owned by it. A bot cannot read a webhook key.
 - **A webhook's body is data.** A bot job's webhooks are its Job's triggers
-  (lasso's `jobs/hook.ts`), each answering `202 {run_id}`. Addresses made by
+  (throne's `jobs/hook.ts`), each answering `202 {run_id}`. Addresses made by
   Chat keep working, bearer only: `/hooks/jobs/<j_id>` with its `pwh_…` key
   and `/hooks/bots/<bot>/<job>` (bearer or `?key=`), each kept as a SHA-256
   hash. The body is saved in the bot's inbox (`webhook.md` under the run's
@@ -318,13 +318,13 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   that says it is not from Chat or the owner, and passes `neutralizeBody`.
 - **Tool-use approvals are opt-in per bot and the owner's alone.** When
   herdr-core reports the bot's terminal blocked on a permission dialog,
-  lasso (`bot-permissions.ts`) files it once, under a request id hashed from
+  throne (`bot-permissions.ts`) files it once, under a request id hashed from
   the dialog, with `permissionRequest`, which is refused while the bot's
   `permission_relay` is off. The ask goes to the bot's one owner (no owner,
   or several: refused), is hidden from every other grant (`ASK_VISIBLE` in
   `personAsk` and `listAsks`), takes only `allow` or `deny`, and its verdict
   is delivered only if the answerer is still the owner and `permission_relay`
-  still on. Lasso presses it only while that same dialog is still on screen. It
+  still on. Throne presses it only while that same dialog is still on screen. It
   expires after `permissionTtlMs`, once the dialog it was filed for is gone
   (answered in the terminal, or another came up), and when the bot calls a
   tool on `/bot/v1` (`expirePermissionAsks`). Only the administrator turns
@@ -336,33 +336,33 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   is `text/plain`. Downloads carry that type, `nosniff`, a sandbox CSP, and
   `attachment` disposition for everything but images. Size is capped while the
   body is read, and each person has a quota in bytes and files.
-- **Lasso does three things in the bot's folder, and no other.** Each is a
-  small `sh` script lasso's `bot-place.ts` runs there through herdr-core's
+- **Throne does three things in the bot's folder, and no other.** Each is a
+  small `sh` script throne's `bot-place.ts` runs there through herdr-core's
   `machine.exec`, its paths passed as arguments, never in its text. An
-  incoming file is saved only under `.lasso-chat/inbox/<id>/` (an id that
+  incoming file is saved only under `.throne-chat/inbox/<id>/` (an id that
   matches `INBOX_DIR`), made one folder at a time and never through a link,
   never over another file (noclobber; a taken name gets a numbered one), and
-  removed when it did not arrive whole; lasso also checks that the path the
+  removed when it did not arrive whole; throne also checks that the path the
   script reports is inside that folder. An outgoing file is read only when,
   every link followed (at most 40) and judged, it is a regular file inside
-  `.lasso-chat/outbox/`, under the size limit. A watch runs as above. Every
+  `.throne-chat/outbox/`, under the size limit. A watch runs as above. Every
   refusal is a `PlaceError` in words the bot may read, naming no more of a
   path than its last segment.
 - **Chat defines the tools.** `bot-door.ts` answers discovery, `tools/list`
   and `tools/call` and supplies the instructions.
-- **An event is acked only once the bot's terminal took it.** Lasso types
+- **An event is acked only once the bot's terminal took it.** Throne types
   into a terminal only while it is live, at least 3 s old, reporting a
   status to herdr-core and not blocked (`canType`); a `terminal.send` that
   fails is not taken. An event not taken is released ahead of every later
   one (`releaseClaims`) and its files are not saved twice. A permission
   verdict is acked whether or not its dialog was still there to press.
 - **Only the bot's own terminal is handed its events.** `reach` answers the
-  newest live terminal lasso started for the bot, on its machine; none, and
+  newest live terminal throne started for the bot, on its machine; none, and
   the events wait; herdr-core not reached yet, and nothing is tried. Another
   Claude Code session in the bot's folder, such as a fork started by hand,
   is typed nothing, though it can call the tools with the token in the
-  folder's `.mcp.json`. Only the process that holds lasso's runner lease
-  hands anything over (`active`), so two lassos on one database type a line
+  folder's `.mcp.json`. Only the process that holds throne's runner lease
+  hands anything over (`active`), so two thrones on one database type a line
   once.
 - **What the bot's other servers push reaches it once.** `POST
   /hooks/bots/<bot>` with the bot's token takes `{content, source, id, meta}`
@@ -389,11 +389,11 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   `<`, `>`, `"`, backslash, backtick, control or invisible characters), names
   holding such characters are refused when made, and a body string that reads
   as a `<channel>` tag has its `<` replaced (`neutralizeBody`). A line's mark
-  is lasso's alone (`chatLine`): a `meta` key that is not letters, digits and
+  is throne's alone (`chatLine`): a `meta` key that is not letters, digits and
   underscores is dropped, a value that is not a plain word is quoted with any
   `"`, `]` or backslash replaced, and the body passes `lineText`: one line,
   control and invisible characters stripped, and any `[chat`, `[webhook` or
-  `[lasso inbox]` at its start stripped, again until none is left, so nobody's
+  `[throne inbox]` at its start stripped, again until none is left, so nobody's
   words can pass as another sender's.
 - **The bot's tools are always loaded.** Each carries
   `_meta: {"anthropic/alwaysLoad": true}`. Claude Code otherwise defers MCP
@@ -401,7 +401,7 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   its terminal, where nobody reads it. The instructions open with the same
   rule for that reason. A tool with no input still declares
   `type: "object"`: an MCP client rejects the whole list otherwise.
-- **The Admin API is a door of its own.** Lasso never serves it: its
+- **The Admin API is a door of its own.** Throne never serves it: its
   provisioning calls the store. Where the library serves it (`serve` with
   `adminPort`), it is only on its own loopback listener, which serves nothing
   else, and `createAdmin` checks, in order and before any route: `Host` is a
@@ -414,7 +414,7 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
   snapshots the source with `VACUUM INTO`, migrates the snapshot, copies
   every row in one transaction (ids, token hashes and AUTOINCREMENT counters
   as they were; the old process's `admin_token_hash` stays behind), records
-  `imported_from`, and refuses a lasso that holds chat people or bots of
+  `imported_from`, and refuses a throne that holds chat people or bots of
   its own.
 - **Presence is announced once per change.** `bots.presence` is what was last
   told: `claim` sets it and emits `bot_presence` (connected) to everyone who
@@ -427,10 +427,10 @@ Each has tests under `server/test`, `e2e/test` (through lasso's real
 - **Deleting a bot deletes what was its.** `deleteBot` removes its files from
   disk and its row; tokens, grants, conversations, messages, asks, jobs and events
   follow by `ON DELETE CASCADE`.
-- **Loopback only.** `serve` refuses a hostname that is not loopback, as lasso's listeners do.
+- **Loopback only.** `serve` refuses a hostname that is not loopback, as throne's listeners do.
 
 ## Out of scope
 
 Voice, bridges to other chat systems, pairing codes, snoozing an ask, rate
 limits and push transports other than Web Push are not part of chat. Its UI
-is lasso's.
+is throne's.

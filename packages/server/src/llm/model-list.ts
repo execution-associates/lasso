@@ -7,14 +7,14 @@
 // a profile, a fallback chain or a subagent may name it and a silent removal
 // would break them without a word. The key is resolved for the request only and
 // never logged, stored or put into an error.
-import type { Db } from "@lasso/chat-server/pg"
-import type { Provider, ProviderModel } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Provider, ProviderModel } from "@throne/protocol"
 import { resolveRef } from "../secrets.ts"
 import { forgetKeys, listProviders, providerKey, saveProviders } from "./providers.ts"
 
 export class ModelListError extends Error {}
 
-/** A model id lasso can carry: no spaces, 200 characters at most. */
+/** A model id throne can carry: no spaces, 200 characters at most. */
 const isModelId = (id: unknown): id is string =>
   typeof id === "string" && id !== "" && id.length <= 200 && !/\s/.test(id)
 
@@ -157,7 +157,7 @@ export async function fetchModels(
 
 /**
  * What the saved list becomes once the endpoint has answered: kept models keep
- * what lasso knew of them (window, reasoning) and lose `gone`; new ones are
+ * what throne knew of them (window, reasoning) and lose `gone`; new ones are
  * added with when they were found; missing ones stay, marked gone.
  */
 export function mergeModels(
@@ -265,7 +265,7 @@ export function refreshProvider(
 /**
  * Starts a refresh, in the background, of every saved provider whose list is
  * older than an hour (or was never read). Called whenever the providers are
- * listed, so the lists stay current while lasso is in use. Failures are noted.
+ * listed, so the lists stay current while throne is in use. Failures are noted.
  */
 export async function refreshStale(db: Db, now: number = Date.now()): Promise<void> {
   const status = await refreshStatus(db)

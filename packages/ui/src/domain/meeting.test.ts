@@ -1,4 +1,4 @@
-import type { Meeting } from "@lasso/protocol"
+import type { Meeting } from "@throne/protocol"
 import { describe, expect, it } from "vitest"
 import { isSoon, linkHost, linkPieces, meetingSpan, meetingWhen, upcoming } from "./meeting.ts"
 import { clock } from "./time.ts"

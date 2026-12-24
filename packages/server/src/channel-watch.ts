@@ -1,12 +1,12 @@
-// Whether each channel of a bot can reach lasso: the half of a bot's health
-// lasso-chat's relay polls cannot show. A bot's other channel servers (its
-// WhatsApp, Gmail, Mattermost) push their events to lasso (`pushViaLasso`,
+// Whether each channel of a bot can reach throne: the half of a bot's health
+// throne-chat's relay polls cannot show. A bot's other channel servers (its
+// WhatsApp, Gmail, Mattermost) push their events to throne (`pushViaThrone`,
 // and every omp bot); one pushing to the wrong address, or not running, loses
 // every event it gets while the bot itself looks well. So for each channel
-// its launch names lasso checks, on the bot's own machine:
+// its launch names throne checks, on the bot's own machine:
 //
 //   running   a process of it runs under the bot's session (botchannels.ts probe)
-//   address   that process's LASSO_URL is lasso's own address for the bot
+//   address   that process's THRONE_URL is throne's own address for the bot
 //   check-in  it checked in (`POST /hooks/bots/<bot>` with `beat`) or pushed
 //             recently: once a server is seen to check in, a silent one is
 //             a failure; one that never does is judged on the two above
@@ -18,7 +18,7 @@
 // the post-change check: `check_bot_channels` waits until every channel has
 // landed (each checking-in server's first check-in is its test event) or
 // one has failed.
-import type { BotConnection, BotMcpServer, BotSpec } from "@lasso/protocol"
+import type { BotConnection, BotMcpServer, BotSpec } from "@throne/protocol"
 import { channelsOf } from "./bots.ts"
 import { probe, runsIn, sourcesOf, type ChildProcess, type Probe } from "./botchannels.ts"
 import { listHarnessServers } from "./botmcp.ts"
@@ -38,7 +38,7 @@ export const checksInWithinMs = 24 * 3_600_000
 /** How often a bot's machine is looked at for its health. */
 export const lookEveryMs = 60_000
 
-/** A server's last word with lasso (chat_channel_seen). */
+/** A server's last word with throne (chat_channel_seen). */
 export interface SeenRow {
   readonly source: string
   readonly pid: number
@@ -50,7 +50,7 @@ export interface SeenRow {
 
 export interface ChannelVerdict {
   readonly name: string
-  /** ok: reaches lasso; checking: not yet, within the settle after a launch; failed; unknown: lasso cannot tell. */
+  /** ok: reaches throne; checking: not yet, within the settle after a launch; failed; unknown: throne cannot tell. */
   readonly state: "ok" | "checking" | "failed" | "unknown"
   readonly detail: string
 }
@@ -58,9 +58,9 @@ export interface ChannelVerdict {
 export interface ChannelCheck {
   readonly bot: string
   /**
-   * none: no channel of it pushes through lasso; passed: every one landed;
+   * none: no channel of it pushes through throne; passed: every one landed;
    * checking: one is still starting; failed; unverified: none failed, but
-   * lasso could not see one of them (a remote server, a machine without /proc).
+   * throne could not see one of them (a remote server, a machine without /proc).
    */
   readonly state: "none" | "passed" | "checking" | "failed" | "unverified"
   /** Why the whole check stands where it does, when no channel says it. */
@@ -76,13 +76,13 @@ export type Backlogs = ReadonlyMap<string, ReadonlyArray<{ at: number; pending: 
 
 export interface JudgeInput {
   readonly bot: string
-  /** Its channel servers push through lasso. */
+  /** Its channel servers push through throne. */
   readonly pushing: boolean
   readonly running: boolean
   readonly launchedChannels: ReadonlyArray<string>
   readonly servers: ReadonlyArray<BotMcpServer>
   readonly processes: ReadonlyArray<ChildProcess> | null
-  /** Lasso's address for the bot's channel servers, or undefined when it has none. */
+  /** Throne's address for the bot's channel servers, or undefined when it has none. */
   readonly expected: string | undefined
   readonly seen: ReadonlyArray<SeenRow>
   readonly backlogs?: Backlogs
@@ -114,12 +114,12 @@ export function judge(input: JudgeInput): ChannelCheck {
     if (!server)
       return failed(`${name} is launched as a channel, but no MCP file the bot reads has it`)
     if (server.kind === "http" || server.kind === "sse")
-      return { name, state: "unknown", detail: `${name} is a remote server: lasso cannot see it` }
+      return { name, state: "unknown", detail: `${name} is a remote server: throne cannot see it` }
     if (input.processes === null)
       return {
         name,
         state: "unknown",
-        detail: `lasso cannot see the processes on the bot's machine`,
+        detail: `throne cannot see the processes on the bot's machine`,
       }
     // Only its own session's: another claude or omp run in its folder by hand is not the bot.
     const own = input.processes.some((one) => one.session === input.bot)
@@ -133,10 +133,10 @@ export function judge(input: JudgeInput): ChannelCheck {
     if (input.expected !== undefined) {
       for (const one of mine) {
         if (one.pushUrl === null)
-          return failed(`${name} (pid ${one.pid}) has no LASSO_URL: it cannot push to lasso`)
+          return failed(`${name} (pid ${one.pid}) has no THRONE_URL: it cannot push to throne`)
         if (bare(one.pushUrl) !== bare(input.expected))
           return failed(
-            `${name} (pid ${one.pid}) pushes to ${one.pushUrl}, but lasso is at ${input.expected}`,
+            `${name} (pid ${one.pid}) pushes to ${one.pushUrl}, but throne is at ${input.expected}`,
           )
       }
     }
@@ -157,7 +157,7 @@ export function judge(input: JudgeInput): ChannelCheck {
     )
     if (beats.length > 0) {
       if (now - lastWord > beatFreshMs)
-        return failed(`${name} last checked in with lasso ${minutes(now - lastWord)} ago`)
+        return failed(`${name} last checked in with throne ${minutes(now - lastWord)} ago`)
       const latest = beats.toSorted((a, b) => (b.beat_at ?? 0) - (a.beat_at ?? 0))[0]!
       if (latest.pending && latest.oldest_ms !== null && latest.oldest_ms >= backlogMs)
         return failed(
@@ -190,13 +190,13 @@ export function judge(input: JudgeInput): ChannelCheck {
     if (before)
       return settling
         ? { name, state: "checking", detail: `${name} has not checked in since it started` }
-        : failed(`${name} has not checked in with lasso since the bot started`)
+        : failed(`${name} has not checked in with throne since the bot started`)
     if (lastWord > 0)
       return { name, state: "ok", detail: `${name} pushed an event ${minutes(now - lastWord)} ago` }
     return {
       name,
       state: "ok",
-      detail: `${name} runs and pushes to lasso's address; it does not check in, so lasso cannot see what it delivers`,
+      detail: `${name} runs and pushes to throne's address; it does not check in, so throne cannot see what it delivers`,
     }
   })
   const state = channels.some((one) => one.state === "failed")
@@ -221,9 +221,9 @@ export interface ChannelWatchDeps {
   readonly probe?: (folder: BotFolder, files: ReadonlyArray<string>) => Promise<Probe>
 }
 
-/** Pushes through lasso: what bots.ts hands push settings to. */
-export const pushesThroughLasso = (spec: BotSpec): boolean =>
-  (spec.pushViaLasso === true || spec.harness === "omp") && channelsOf(spec).includes(chatServer)
+/** Pushes through throne: what bots.ts hands push settings to. */
+export const pushesThroughThrone = (spec: BotSpec): boolean =>
+  (spec.pushViaThrone === true || spec.harness === "omp") && channelsOf(spec).includes(chatServer)
 
 export class ChannelWatch {
   private readonly now: () => number
@@ -275,7 +275,7 @@ export class ChannelWatch {
     const now = this.now()
     const spec = await this.deps.bot(bot)
     if (!spec) throw new Error(`no bot ${bot}`)
-    const pushing = pushesThroughLasso(spec)
+    const pushing = pushesThroughThrone(spec)
     const launchedChannels = channelsOf(spec)
     let servers: ReadonlyArray<BotMcpServer> = []
     let processes: ReadonlyArray<ChildProcess> | null = null

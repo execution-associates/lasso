@@ -87,7 +87,7 @@ export const AppRoute = Route.union({
   /** The old editor, kept so its links still parse: it opens the Code tab. */
   JobEdit: Route.make("/jobs/:name/edit", { params: { name: Schema.String } }),
   JobAt: Route.make("/jobs/:name/:tab", { params: { name: Schema.String, tab: JobTab } }),
-  /** What passed through lasso. */
+  /** What passed through throne. */
   Log: Route.make("/log"),
   /** The old Pushes tab, kept so its links still parse: it opens Webhooks. */
   Pushes: Route.make("/log/pushes"),

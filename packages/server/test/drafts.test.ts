@@ -5,7 +5,7 @@ const bridge = (drafts = new Drafts()) => {
   return (path: string, body = {}, terminal = "t1", local = true, ready = true) => {
     const request = new Request(`http://localhost/api/draft/${path}`, {
       method: "POST",
-      headers: { "x-lasso-terminal": terminal },
+      headers: { "x-throne-terminal": terminal },
       body: JSON.stringify(body),
     })
     return drafts.serve(request, `/api/draft/${path}`, local, () => ready)
@@ -30,7 +30,7 @@ test("only the matching local editor can take and answer a draft request", async
 
 test("a known editor between polls gets time to rejoin and answer a new read", async () => {
   const call = bridge()
-  const text = "see /home/me/.lasso/uploads/dropped-files/shot.png here"
+  const text = "see /home/me/.throne/uploads/dropped-files/shot.png here"
   const response = { text, cursor: 4, status: "ok" }
   vi.useFakeTimers()
   try {

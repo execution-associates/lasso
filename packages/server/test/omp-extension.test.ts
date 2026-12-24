@@ -33,7 +33,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
   const before = {
     HOME: process.env.HOME,
     HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
-    LASSO_URL: process.env.LASSO_URL,
+    THRONE_URL: process.env.THRONE_URL,
   }
   const drafts = new Drafts()
   const hits: string[] = []
@@ -44,7 +44,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
   >()
   const arrived = Promise.withResolvers<void>()
   const disconnected = Promise.withResolvers<void>()
-  const lasso = Bun.serve({
+  const throne = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
@@ -55,7 +55,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
           path: path + new URL(request.url).search,
           method: request.method,
           body: request.method === "GET" ? null : await request.json(),
-          terminal: request.headers.get("x-lasso-terminal"),
+          terminal: request.headers.get("x-throne-terminal"),
         })
         return Response.json({ ok: true })
       }
@@ -63,8 +63,8 @@ const boot = async (editor: Editor, options: Options = {}) => {
         posts.push({
           path,
           body: await request.json(),
-          terminal: request.headers.get("x-lasso-terminal"),
-          session: request.headers.get("x-lasso-session"),
+          terminal: request.headers.get("x-throne-terminal"),
+          session: request.headers.get("x-throne-session"),
         })
         return Response.json({ ok: true })
       }
@@ -112,15 +112,15 @@ const boot = async (editor: Editor, options: Options = {}) => {
     for (const handler of handlers.get(name) ?? []) await handler(event, at)
   }
   const call = (body: object = {}) =>
-    fetch(`http://127.0.0.1:${lasso.port}/api/draft/t77`, {
+    fetch(`http://127.0.0.1:${throne.port}/api/draft/t77`, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-lasso-terminal": "t77" },
+      headers: { "content-type": "application/json", "x-throne-terminal": "t77" },
       body: JSON.stringify(body),
     })
   Object.assign(process.env, {
     HOME: home,
     HC_TERMINAL_ID: "t77",
-    LASSO_URL: `http://127.0.0.1:${lasso.port}`,
+    THRONE_URL: `http://127.0.0.1:${throne.port}`,
   })
   // The generated extension is a runtime path: load it as omp does, not as a source module.
   const install = (await import(await prepareOmpExtension(home))).default
@@ -140,7 +140,7 @@ const boot = async (editor: Editor, options: Options = {}) => {
   })
   cleanups.push(async () => {
     await emit("session_shutdown", {}, ctx)
-    lasso.stop(true)
+    throne.stop(true)
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
@@ -226,13 +226,13 @@ test("a subagent, a headless session, or an editor without the API is never poll
   // Absence is the assertion: give the loop's first turn real time to arrive.
   await Bun.sleep(30)
   expect(hits).toEqual([])
-  // The same fake lasso answers a supported context, so the absence above is not a broken probe.
+  // The same fake throne answers a supported context, so the absence above is not a broken probe.
   await emit("session_start", {}, context())
   await arrived
   expect(hits).toEqual(["/api/draft/mine"])
 })
 
-test("one loop serves every main session event, and a lasso without the route is not asked again", async () => {
+test("one loop serves every main session event, and a throne without the route is not asked again", async () => {
   const { arrived, context, emit, hits } = await boot({ text: "" })
   const ctx = context()
   await emit("session_start", {}, ctx)
@@ -253,9 +253,9 @@ test("one loop serves every main session event, and a lasso without the route is
   expect(gone.hits).toEqual(["/api/draft/mine"])
 })
 
-test("a failed poll backs off and the active editor rejoins when lasso returns", async () => {
+test("a failed poll backs off and the active editor rejoins when throne returns", async () => {
   const options: Options = { route: "broken" }
-  const text = "look /home/me/.lasso/uploads/dropped-files/shot.png"
+  const text = "look /home/me/.throne/uploads/dropped-files/shot.png"
   const { arrived, context, emit, hits, call } = await boot({ text }, options)
   await emit("session_start", {}, context())
   await arrived
@@ -347,7 +347,7 @@ test("the shipped omp extension routes each Docs tool and attributes writes to t
   }
 })
 
-test("the shipped omp extension asks lasso's log as the session's terminal", async () => {
+test("the shipped omp extension asks throne's log as the session's terminal", async () => {
   const { posts, tools, ctx } = await boot({ text: "" })
   for (const [name, args, path] of [
     ["search_log", { query: "a/b", kind: "push", limit: 5 }, "?query=a%2Fb&kind=push&limit=5"],

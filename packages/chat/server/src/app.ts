@@ -12,7 +12,7 @@ import {
   PermissionRequest,
   ReplyRequest,
   HistoryReadRequest,
-} from "@lasso/chat-protocol"
+} from "@throne/chat-protocol"
 import type { Schema } from "effect"
 import { match, personActions, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
@@ -20,6 +20,7 @@ import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
 import { type BotDoorOptions, createBotDoor } from "./bot-door.ts"
 import type { BotAuth, ChannelBeat, DeviceAuth, ExternalEvent, Store } from "./store.ts"
+import { headerOf } from "@throne/protocol"
 
 const MAX_BODY = 256 * 1024
 /** A pushed event's content, as the servers that push trim theirs (64 KB). */
@@ -97,7 +98,7 @@ export interface App {
   /**
    * The People API (`path` is what follows `/v1/`) as the person `auth`
    * names, for a caller that proved who they are some other way than a
-   * device token: lasso's own door for its administrator.
+   * device token: throne's own door for its administrator.
    */
   person(req: Request, auth: DeviceAuth, path: string[]): Promise<Response>
   /** Looks at a bot's queue now (its terminal came up, a dialog cleared), or every bot's. */
@@ -128,7 +129,7 @@ async function bytes(req: Request, max: number): Promise<Uint8Array> {
   if (!req.body) return new Uint8Array(0)
   const chunks: Uint8Array[] = []
   let size = 0
-  // A reader, not `for await`: lasso typechecks this with the DOM's stream types too.
+  // A reader, not `for await`: throne typechecks this with the DOM's stream types too.
   const reader = req.body.getReader()
   for (;;) {
     const { done, value: chunk } = await reader.read()
@@ -369,7 +370,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
       case "attachments": {
         // A reply's file, sent ahead of it. Its key rides in a header so
         // that the body is the file and nothing else.
-        const key = req.headers.get("x-lasso-chat-reply-token") ?? ""
+        const key = headerOf(req.headers, "x-throne-chat-reply-token") ?? ""
         if (!key) throw invalid()
         const data = await bytes(req, store.files.maxBytes)
         return json(201, {
@@ -439,7 +440,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
 
   /**
    * `POST /hooks/bots/<bot>`, the bot's own events. A job's webhook
-   * (`/hooks/jobs/…`, `/hooks/bots/<bot>/<job>`) is lasso's Jobs' to answer
+   * (`/hooks/jobs/…`, `/hooks/bots/<bot>/<job>`) is throne's Jobs' to answer
    * (its jobs/hook.ts); one that reaches here answers no job: 401.
    */
   async function hook(req: Request, _url: URL, path: string[]): Promise<Response> {
@@ -449,7 +450,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
 
   /**
    * `POST /hooks/bots/<bot>`: an event one of the bot's other MCP servers (its
-   * Gmail, Mattermost, hotline) hands lasso to pass on, with the bot's own
+   * Gmail, Mattermost, hotline) hands throne to pass on, with the bot's own
    * token. `{content, source, id, meta}`. Every session that loaded the
    * server pushes the same event; it is queued once and reaches the bot's
    * own session through its channel, never a second session in its folder.

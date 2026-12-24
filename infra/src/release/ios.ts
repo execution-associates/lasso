@@ -10,7 +10,7 @@ export const BUNDLE_ID = "com.orangecountyai.Lasso.ios"
  * The 1Password item holding the signing keychain's password and the App Store
  * Connect API key (the same key desktop/scripts/release-mac.ts notarizes with).
  */
-export const ITEM = process.env.LASSO_ASC_ITEM || "op://titan/a6a2t5ez6pao5zzwmvbea4tbyu"
+export const ITEM = process.env.THRONE_ASC_ITEM || "op://titan/a6a2t5ez6pao5zzwmvbea4tbyu"
 
 /** mobile/scripts/asc.py, read-only App Store Connect checks, with the API key from 1Password: its output and status. */
 export const asc = (
@@ -63,9 +63,9 @@ export const waitFor = async (root: string, build: string): Promise<void> => {
 
 /** The build number of a new upload: the UTC time (YYYYMMDDHHMM), so every upload is new and higher. */
 export const buildNumber = (): string =>
-  process.env.LASSO_BUILD_NUMBER || new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12)
+  process.env.THRONE_BUILD_NUMBER || new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12)
 
-/** Builds, signs and (unless `upload` is false) uploads Lasso <version> (<build>) from the Mac. */
+/** Builds, signs and (unless `upload` is false) uploads Throne <version> (<build>) from the Mac. */
 export const buildIos = async (
   root: string,
   version: string,

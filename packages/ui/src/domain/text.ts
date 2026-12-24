@@ -43,7 +43,7 @@ export const chatDefaults = {
 } as const
 
 /**
- * As today's lasso draws its terminals: JetBrainsMono Nerd Font at 14px,
+ * As today's throne draws its terminals: JetBrainsMono Nerd Font at 14px,
  * regular weight, bold at 700, line height 1, no extra tracking.
  */
 export const terminalDefaults = {
@@ -105,7 +105,7 @@ export const chatTextOf = (text: TextSettings | undefined, themeSans: string) =>
 
 /**
  * Terminal text resolved against its defaults. The default face is the Nerd
- * Font, as today's lasso has it, then the theme's mono; a face the person picks
+ * Font, as today's throne has it, then the theme's mono; a face the person picks
  * keeps the Nerd Font right behind it, so a TUI's icons never turn into boxes.
  */
 export const terminalTextOf = (

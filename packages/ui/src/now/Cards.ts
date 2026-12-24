@@ -1,6 +1,6 @@
 import { Html } from "@effect/ui/html"
 import type { View } from "@effect/ui"
-import type { Bot, Terminal } from "@lasso/protocol"
+import type { Bot, Terminal } from "@throne/protocol"
 import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
 import type { PermissionAsked } from "../domain/fleet.ts"
 import {
@@ -37,7 +37,7 @@ import { areaClass } from "../ui/Field.ts"
 import { Prose } from "../ui/Prose.ts"
 import { pendingPlan } from "../domain/turns.ts"
 import { isPlanAsk } from "../domain/agentAsks.ts"
-import { groupArrived, groupMembers } from "@lasso/protocol"
+import { groupArrived, groupMembers } from "@throne/protocol"
 
 /** One ref per card place, so j/k can move focus onto a card. */
 export const cardRefs = Array.from({ length: 12 }, (_, index) =>
@@ -320,7 +320,7 @@ const Plan = (h: Html.H<AppMessage>, plan: string) =>
 /**
  * What a permission dialog would allow, in full: the person answers on it.
  * Read off the screen, a dialog's body (a description, a command, a diff)
- * shows whole, scrolling inside the card when long. When lasso knows nothing
+ * shows whole, scrolling inside the card when long. When throne knows nothing
  * of it, the card says so rather than ask for a blind answer.
  */
 const Permission = (
@@ -336,7 +336,7 @@ const Permission = (
         h.p
           .class("text-sm text-muted")
           .children(
-            "Lasso couldn’t read this dialog. Open the agent’s terminal to see what it would do before you answer.",
+            "Throne couldn’t read this dialog. Open the agent’s terminal to see what it would do before you answer.",
           ),
       )
     : asked.what === ""
@@ -423,7 +423,7 @@ export const AgentCard = (
             ? Body(h, CardTitle(h, "Answer in the agent’s terminal."))
             : !permission
               ? [
-                  // A dialog lasso cannot read, such as a notice that holds the
+                  // A dialog throne cannot read, such as a notice that holds the
                   // session until Enter: its keys, so a phone can answer it too.
                   Body(
                     h,
@@ -603,7 +603,7 @@ export const AskCard = (
   const minimized = minimizable && model.expanded[askMinimizedKey(ask.id)] === true
   const who = askerOf(ask)
   const agent = ask.agent
-  // A hook's ask for a dialog outside lasso's terminals: shown, answered there.
+  // A hook's ask for a dialog outside throne's terminals: shown, answered there.
   const terminalOnly = agent?.terminal_only === true
   const keys = (index: number) =>
     ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
@@ -697,7 +697,7 @@ export const AskCard = (
           terminalOnly &&
             CardDetail(
               h,
-              "Answer it in the agent's own terminal: this session is not one lasso can type into.",
+              "Answer it in the agent's own terminal: this session is not one throne can type into.",
             ),
         ),
       !minimized &&
@@ -756,7 +756,7 @@ export const BotDownCard = (
         where: bot.machine ?? "this machine",
         link: href(botRoute(bot.name)),
         age: Number.isNaN(since) ? "" : elapsed(model.now - since),
-        // Out of the Inbox without a restart: lasso still judges it, and a new outage shows again.
+        // Out of the Inbox without a restart: throne still judges it, and a new outage shows again.
         aside: Button(h, {
           kind: "link",
           label: "Dismiss",

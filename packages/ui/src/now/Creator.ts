@@ -2,7 +2,7 @@ import { Command, Component, Mount, Subscription, UiSchema, type View } from "@e
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
-import { ModelProfile, Project, Provider } from "@lasso/protocol"
+import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
 import * as client from "../client.ts"
 import { ToggleGroup } from "@effect/ui-kit"
@@ -109,7 +109,7 @@ export const LoadHarnesses = Command.make(
     }),
 )
 
-/** Reads lasso's defaults as the dialog opens, so one set over MCP shows here too. */
+/** Reads throne's defaults as the dialog opens, so one set over MCP shows here too. */
 export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadAgentDefaults()
@@ -121,7 +121,7 @@ export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, (
 
 const DraftAnswer = Schema.Struct({ draft: Schema.optionalKey(Schema.String) })
 
-/** The prompt typed last and not yet sent, which lasso keeps for every browser and device. */
+/** The prompt typed last and not yet sent, which throne keeps for every browser and device. */
 export const LoadDraft = Command.make("creator/LoadDraft", {}, () =>
   Effect.promise(async () => {
     const answer = await request("GET", "/api/ui-state")
@@ -186,12 +186,12 @@ const CreatorProps = Schema.Struct({
   /** Open while the App says so; closing hands focus back to the opener. */
   open: Schema.Boolean,
   kind: AgentKind,
-  /** A project the opener asked for ("New agent in lasso"); empty for the default one. */
+  /** A project the opener asked for ("New agent in throne"); empty for the default one. */
   preset: Schema.String,
-  /** The opener asked for the kind picked last: lasso's default kind wins once it is read. */
+  /** The opener asked for the kind picked last: throne's default kind wins once it is read. */
   lastKind: Schema.Boolean,
   projects: Schema.Array(Project),
-  /** Whether lasso has answered for the projects yet (absent: it has). */
+  /** Whether throne has answered for the projects yet (absent: it has). */
   projectsLoaded: Schema.optionalKey(Schema.Boolean),
   machines: Schema.Array(Machine),
   profiles: Schema.Record(Schema.String, ModelProfile),
@@ -242,7 +242,7 @@ const CreatorModel = Schema.Struct({
   folder: Schema.String,
   /** Set after a Create that could not go: what is missing. */
   problem: Schema.NullOr(Schema.String),
-  /** Each project's saved base and prefix, by repository path, from lasso's defaults. */
+  /** Each project's saved base and prefix, by repository path, from throne's defaults. */
   projectDefaults: ProjectDefaults,
   /** The picked project's branches, newest first, and the one it is on. */
   branches: Schema.Array(Schema.String),
@@ -261,11 +261,11 @@ const CreatorModel = Schema.Struct({
   pasteNote: Schema.NullOr(Schema.String),
   /** Files on their way to the agent's machine: shown with a spinner, and Create waits for them. */
   uploading: Schema.Number,
-  /** Advanced, as today's lasso: start in plan mode (claude, omp), one agent only. */
+  /** Advanced, as today's throne: start in plan mode (claude, omp), one agent only. */
   planMode: Schema.Boolean,
   /** Tell it to archive itself once its task is done (Claude Code on this machine). Every opening starts off. */
   archiveWhenFinished: Schema.Boolean,
-  /** Name it from its prompt with lasso's titling model; starts at Settings' value. */
+  /** Name it from its prompt with throne's titling model; starts at Settings' value. */
   autoTitle: Schema.Boolean,
   /** Settings' value, so only a change is sent. */
   autoTitleSetting: Schema.Boolean,
@@ -279,8 +279,8 @@ const CreatorModel = Schema.Struct({
   /** Files uploaded to the agent's machine for it, by path; named to it after the prompt. */
   attachments: Schema.Array(Schema.String),
   /**
-   * The draft lasso keeps of the prompt: whether it has been read yet (nothing
-   * is saved before, so an empty opening cannot wipe it), what lasso holds now,
+   * The draft throne keeps of the prompt: whether it has been read yet (nothing
+   * is saved before, so an empty opening cannot wipe it), what throne holds now,
    * and a count of the prompt's edits, which restarts the pause before a save.
    */
   draftLoaded: Schema.Boolean,
@@ -359,7 +359,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
 export const CreatorEvents = UiSchema.TaggedEnum({
   /** The person asked for the other kind: the opener holds the kind, as ⌘O and ⌘⇧O set it too. */
   ChoseKind: { kind: AgentKind },
-  /** What the person changed in this opening, to keep as lasso's defaults. */
+  /** What the person changed in this opening, to keep as throne's defaults. */
   Changed: { change: client.AgentDefaultsChange },
   Closed: {},
   Created: {
@@ -453,7 +453,7 @@ export const AttachPicker = Mount.makeStream(
 )
 
 /**
- * The prompt takes a pasted or dropped file as today's lasso does: it goes to
+ * The prompt takes a pasted or dropped file as today's throne does: it goes to
  * the agent's machine (/api/paste-file) and its path is put where the paste
  * landed. Pasted text stays the textarea's own.
  */
@@ -580,7 +580,7 @@ const launchProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => 
   return null
 }
 
-/** Whether it can archive itself: archive_self is the lasso mod's, run by Claude Code on this machine. */
+/** Whether it can archive itself: archive_self is the throne mod's, run by Claude Code on this machine. */
 const archivable = (model: CreatorModel, machines: typeof CreatorProps.Type.machines): boolean =>
   model.harness === "claude" && isLocal(model, machines)
 
@@ -635,7 +635,7 @@ const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
 ]
 
 /**
- * What this opening changed, as a change to lasso's defaults: only those
+ * What this opening changed, as a change to throne's defaults: only those
  * fields, so a pick made before the defaults came never clears the rest.
  * Null when nothing was.
  */
@@ -704,7 +704,7 @@ const agentCreated = (
   })
 }
 
-/** Whether the prompt has changed since lasso last kept it as the draft. */
+/** Whether the prompt has changed since throne last kept it as the draft. */
 const draftOwed = (model: CreatorModel) => model.draftLoaded && model.prompt !== model.savedDraft
 
 /** Hands what this opening changed to the App to save, when it changed anything. */
@@ -930,7 +930,7 @@ export const Creator = Html.component({
       draftOwed($.model)
         ? $.evolve({ savedDraft: $.model.prompt }).run(SaveDraft.make({ draft: $.model.prompt }))
         : $.model,
-    // The path goes on its own line where the paste landed, as today's lasso puts it.
+    // The path goes on its own line where the paste landed, as today's throne puts it.
     PastedFile: ($, { state, text, start, end }) => {
       if (state === "sending") return $.evolve({ uploading: (n) => n + 1, pasteNote: null })
       const uploading = Math.max(0, $.model.uploading - 1)
@@ -1433,7 +1433,7 @@ export const Creator = Html.component({
           model.profile !== ""
             ? "The profile sets the endpoint and default models."
             : gatewayModel
-              ? "Uses lasso’s gateway without a saved profile."
+              ? "Uses throne’s gateway without a saved profile."
               : "Runs on your Claude Code subscription.",
         ),
     )
@@ -1499,8 +1499,8 @@ export const Creator = Html.component({
                     : model.profile
                       ? `Override the main model for ${model.profile} for this session.`
                       : local
-                        ? "Choose a Claude Code model or a provider from lasso’s gateway."
-                        : "Gateway models are only available on lasso’s machine.",
+                        ? "Choose a Claude Code model or a provider from throne’s gateway."
+                        : "Gateway models are only available on throne’s machine.",
                 },
         },
         onEmit: { Chose: ({ value }) => CreatorMessage.PickedModel({ value }) },
@@ -1836,7 +1836,7 @@ export const Creator = Html.component({
                 .class("creator-paste text-12 text-bad")
                 .attr("role", "alert")
                 .children(model.pasteNote),
-            // The pictures it will see, as today's lasso shows them: each image the
+            // The pictures it will see, as today's throne shows them: each image the
             // prompt names or that is attached, read from the agent's machine,
             // opening full size in a tab of its own.
             pictures.length > 0 &&
@@ -1917,8 +1917,8 @@ export const Creator = Html.component({
                 .class("creator-hint text-12 text-muted")
                 .children(
                   local
-                    ? "Uses lasso’s gateway. Claude.ai connectors won’t load; MCP servers configured in Claude Code still work."
-                    : "Choose this machine or a different model. The gateway is local to lasso.",
+                    ? "Uses throne’s gateway. Claude.ai connectors won’t load; MCP servers configured in Claude Code still work."
+                    : "Choose this machine or a different model. The gateway is local to throne.",
                 ),
             presetRow &&
               h.div
@@ -2042,7 +2042,7 @@ export const Creator = Html.component({
                     .attr("role", "alert")
                     .children(`Could not start it: ${h.props.refused}`),
                 h.div.class("ml-auto flex flex-wrap items-center justify-end gap-3").children(
-                  // ⌘Enter still creates; the switch says whether lasso goes to it.
+                  // ⌘Enter still creates; the switch says whether throne goes to it.
                   Switch(h, {
                     on: model.openAfter,
                     label: terminal ? "Go to terminal" : "Go to agent",

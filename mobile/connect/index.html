@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#1b0a2c" />
-    <title>Lasso</title>
+    <title>Throne</title>
     <style>
       :root {
         color-scheme: dark;
@@ -160,10 +160,10 @@
   <body class="loading">
     <main>
       <header>
-        <img src="lasso-icon.png" alt="" />
-        <h1>Which lasso?</h1>
+        <img src="throne-icon.png" alt="" />
+        <h1>Which throne?</h1>
       </header>
-      <p>The address of the lasso to open: its Cloudflare Access name, or one on your tailnet.</p>
+      <p>The address of the throne to open: its Cloudflare Access name, or one on your tailnet.</p>
       <form id="connect">
         <input
           id="address"
@@ -172,8 +172,8 @@
           autocomplete="url"
           autocapitalize="off"
           spellcheck="false"
-          placeholder="lasso.example.com"
-          aria-label="Lasso address"
+          placeholder="throne.example.com"
+          aria-label="Throne address"
           required
         />
         <button class="go" type="submit">Open</button>
@@ -185,10 +185,10 @@
       </section>
     </main>
     <script>
-      // The app's own commands (mobile/ios/App/App/LassoShellPlugin.swift):
+      // The app's own commands (mobile/ios/App/App/ThroneShellPlugin.swift):
       // servers, connect, forget. This page is the only one that may call them.
       const invoke = (command, args = {}) =>
-        window.Capacitor.nativePromise("LassoShell", command, args)
+        window.Capacitor.nativePromise("ThroneShell", command, args)
       const form = document.getElementById("connect")
       const address = document.getElementById("address")
       const error = document.getElementById("error")
@@ -240,7 +240,7 @@
       })
       invoke("servers").then(
         (saved) => {
-          // Straight to the last lasso, unless the person asked to pick another
+          // Straight to the last throne, unless the person asked to pick another
           // (the icon's Switch Server) or it would not load.
           const failed = query.get("failed")
           const pick = query.has("pick") || saved.pick
@@ -250,7 +250,7 @@
           }
           show(saved)
           if (failed !== null) {
-            error.textContent = `${failed || "That lasso"} did not answer. Check the address and your connection, then open it again.`
+            error.textContent = `${failed || "That throne"} did not answer. Check the address and your connection, then open it again.`
           }
           if (saved.current) address.value = saved.current.replace(/\/$/, "")
           document.body.classList.remove("loading")

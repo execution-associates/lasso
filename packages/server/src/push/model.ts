@@ -1,5 +1,5 @@
-// What is pushed into lasso and where it goes (docs/development.md, "Pushes").
-// A source is where it comes in: a webhook, which lasso's jobs push to and which
+// What is pushed into throne and where it goes (docs/development.md, "Pushes").
+// A source is where it comes in: a webhook, which throne's jobs push to and which
 // may be open to outside services too, or an MCP event.
 // A route takes a source's items to a bot, an agent or Duet, or only looks at
 // them. An item is one thing that came in, a delivery that item on one route.
@@ -68,12 +68,12 @@ export interface Route {
   readonly enabled: boolean
   readonly created: number
   /**
-   * Set while lasso holds it, another model having come behind its decision:
+   * Set while throne holds it, another model having come behind its decision:
    * what waited up to this delivery waits on, and what comes after is only
    * watched, until the person lets it send.
    */
   readonly held_to: number | null
-  /** Why lasso turned it off or holds it, such as an agent that is gone. */
+  /** Why throne turned it off or holds it, such as an agent that is gone. */
   readonly problem: string | null
 }
 

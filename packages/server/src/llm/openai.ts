@@ -1,7 +1,7 @@
 // The translation between Anthropic's Messages API and OpenAI's chat
 // completions, both ways: a request going out, an answer coming back whole,
 // and an answer coming back as a stream.
-import type { ProviderModel } from "@lasso/protocol"
+import type { ProviderModel } from "@throne/protocol"
 import { isObject, type Json, list, streamFailure } from "./anthropic.ts"
 
 const str = (value: unknown): string => (typeof value === "string" ? value : "")

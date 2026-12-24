@@ -7,8 +7,8 @@
 // Repeating events come back expanded by the server (one event per date), so
 // this reads each event as it is and does not expand RRULEs itself.
 
-import type { Db } from "@lasso/chat-server/pg"
-import type { Meeting } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { Meeting } from "@throne/protocol"
 import { readSecret, resolveRef, writeSecret } from "./secrets.ts"
 
 /** An event as read: a meeting, and whether it takes whole days (no time of day). */

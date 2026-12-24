@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Fleet, Terminal } from "@lasso/protocol"
-import { action, actionTools, type LassoAction } from "../src/actions.ts"
+import type { Fleet, Terminal } from "@throne/protocol"
+import { action, actionTools, type ThroneAction } from "../src/actions.ts"
 import { findAgent, plainScreen } from "../src/agents-find.ts"
 import { handleRpc } from "./mcp-client.ts"
 import { replyFooter, ReplyInbox } from "../src/replies.ts"
@@ -32,7 +32,7 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   status: null,
   statusMs: null,
   turn: 1,
-  labels: { "lasso.kind": "agent" },
+  labels: { "throne.kind": "agent" },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -80,23 +80,23 @@ const localExec =
   }
 
 test("a reply appended to its file is read once, a stretch at a time, and the tool answers too", async () => {
-  const home = mkdtempSync(join(tmpdir(), "lasso-replies-"))
+  const home = mkdtempSync(join(tmpdir(), "throne-replies-"))
   const inbox = new ReplyInbox(await fresh(), localExec(home))
   const { id, token } = await inbox.open({
     machine: "macmini",
     terminal: "macmini/t2",
     title: "hello",
   })
-  expect(replyFooter(token)).toContain(`~/.lasso-replies/${token}`)
+  expect(replyFooter(token)).toContain(`~/.throne-replies/${token}`)
   expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
-  mkdirSync(join(home, ".lasso-replies"))
-  writeFileSync(join(home, ".lasso-replies", token), "four\n")
+  mkdirSync(join(home, ".throne-replies"))
+  writeFileSync(join(home, ".throne-replies", token), "four\n")
   const first = await inbox.wait({ messageId: id, seconds: 0 })
   expect(first.map((one) => one.text)).toEqual(["four"])
   expect(first[0]?.to).toBe("hello (macmini/t2)")
   // Read once; what is appended after is the next reply.
   expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
-  writeFileSync(join(home, ".lasso-replies", token), "four\nfive, line one\nline two\n")
+  writeFileSync(join(home, ".throne-replies", token), "four\nfive, line one\nline two\n")
   expect((await inbox.wait({ messageId: id, seconds: 0 })).map((one) => one.text)).toEqual([
     "five, line one\nline two",
   ])
@@ -104,11 +104,11 @@ test("a reply appended to its file is read once, a stretch at a time, and the to
   await expect(inbox.answer("not-a-token-at-all-really", "x")).rejects.toThrow("no message")
   expect((await inbox.wait({ seconds: 0 })).map((one) => one.via)).toEqual(["tool"])
   expect((await inbox.wait({ messageId: id, includeRead: true, seconds: 0 })).length).toBe(3)
-  expect(readFileSync(join(home, ".lasso-replies", token), "utf8")).toContain("five")
+  expect(readFileSync(join(home, ".throne-replies", token), "utf8")).toContain("five")
 })
 
 test("get_replies waits for an answer that comes", async () => {
-  const home = mkdtempSync(join(tmpdir(), "lasso-replies-"))
+  const home = mkdtempSync(join(tmpdir(), "throne-replies-"))
   const inbox = new ReplyInbox(await fresh(), localExec(home))
   const { id, token } = await inbox.open({ machine: null, terminal: "t1", title: "" })
   setTimeout(() => void inbox.answer(token, "done"), 300)
@@ -174,7 +174,7 @@ async function voiceWorld(holdRead?: Promise<void>) {
     return Response.json({ ok: true, message: { id: "m1", cursor: "1" } })
   }
   const settingsCalls: Array<string> = []
-  const other: Array<LassoAction> = [
+  const other: Array<ThroneAction> = [
     action({
       name: "get_naming",
       description: "x",
@@ -195,10 +195,10 @@ async function voiceWorld(holdRead?: Promise<void>) {
       description: "x",
       method: "GET",
       path: "projects",
-      run: () => ({ projects: [{ name: "exa/lasso", path: "/p/lasso" }] }),
+      run: () => ({ projects: [{ name: "exa/throne", path: "/p/throne" }] }),
     }),
   ]
-  const home = mkdtempSync(join(tmpdir(), "lasso-voice-"))
+  const home = mkdtempSync(join(tmpdir(), "throne-voice-"))
   const replies = new ReplyInbox(await fresh(), localExec(home))
   const voice = voiceActions({
     fleet,
@@ -246,7 +246,7 @@ test("list_hosts names this machine and the others; list_repos is list_projects"
     "devbox",
     "macmini",
   ])
-  expect((await tool("list_repos")).json().repos).toEqual([{ name: "exa/lasso", path: "/p/lasso" }])
+  expect((await tool("list_repos")).json().repos).toEqual([{ name: "exa/throne", path: "/p/throne" }])
   expect((await tool("list_repos", { host: "macmini" })).json().repos).toEqual([])
 })
 

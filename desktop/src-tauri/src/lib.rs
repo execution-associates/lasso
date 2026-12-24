@@ -1,7 +1,7 @@
-// Lasso, the desktop app: one window on a lasso server. The server serves the
+// Throne, the desktop app: one window on a throne server. The server serves the
 // whole UI; the app adds what a browser tab cannot: it stays running in the
 // tray with its window closed, raises the Inbox as native notifications,
-// opens lasso:// links, and updates itself.
+// opens throne:// links, and updates itself.
 //
 // The page the window shows is remote, so what it may ask of the app is held
 // to the server the person chose: a capability added at runtime for that one
@@ -67,13 +67,13 @@ impl State {
     }
 }
 
-/// A server's origin from what the person typed: `lasso.example.com`,
+/// A server's origin from what the person typed: `throne.example.com`,
 /// `http://127.0.0.1:8390/agent/t1`. Plain http only for a loopback or
 /// tailnet address; anything else must be https.
 fn origin_of(input: &str) -> Result<Url, String> {
     let input = input.trim();
     if input.is_empty() {
-        return Err("Type the address of a lasso.".into());
+        return Err("Type the address of a throne.".into());
     }
     let with_scheme = if input.contains("://") {
         input.to_string()
@@ -87,7 +87,7 @@ fn origin_of(input: &str) -> Result<Url, String> {
     match url.scheme() {
         "https" => {}
         "http" if plain_http_ok(host) => {}
-        "http" => return Err("Use https:// for a lasso that is not on this machine.".into()),
+        "http" => return Err("Use https:// for a throne that is not on this machine.".into()),
         other => return Err(format!("{other}:// is not a web address.")),
     }
     let mut origin = Url::parse(&url.origin().ascii_serialization())
@@ -176,8 +176,8 @@ pub(crate) fn open_path(app: &AppHandle, path: &str) {
     show(app);
 }
 
-/// `path` on `origin`, never anywhere else: a link (`lasso:https://…`,
-/// `lasso:/\\host`, `lasso:javascript:…`) must not take the window, which has
+/// `path` on `origin`, never anywhere else: a link (`throne:https://…`,
+/// `throne:/\\host`, `throne:javascript:…`) must not take the window, which has
 /// no address bar, to another site. Anything that is not a plain path on the
 /// server opens the server's root.
 fn on_server(origin: &Url, path: &str) -> Url {
@@ -203,7 +203,7 @@ fn servers(state: tauri::State<State>) -> Saved {
     state.saved.lock().unwrap().clone()
 }
 
-/// Opens a lasso: checks the address, remembers it, lets its page talk to the
+/// Opens a throne: checks the address, remembers it, lets its page talk to the
 /// app, and takes the window there.
 #[tauri::command]
 fn connect(app: AppHandle, address: String) -> Result<String, String> {
@@ -247,7 +247,7 @@ struct Info {
     platform: &'static str,
 }
 
-/// Tells the lasso page it runs in the desktop app, and which.
+/// Tells the throne page it runs in the desktop app, and which.
 #[tauri::command]
 fn desktop_info(app: AppHandle) -> Info {
     Info {
@@ -323,7 +323,7 @@ fn settings_url(_app: &AppHandle) -> Option<String> {
     None
 }
 
-/// Back to the connect page, to pick another lasso.
+/// Back to the connect page, to pick another throne.
 #[tauri::command]
 fn switch_server(app: AppHandle) {
     if let Some(window) = main_window(&app) {
@@ -342,7 +342,7 @@ fn user_agent(version: &str) -> String {
     } else {
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     };
-    format!("{browser} Lasso/{version}")
+    format!("{browser} Throne/{version}")
 }
 
 fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
@@ -350,7 +350,7 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let start = match current.as_deref().map(origin_of) {
         Some(Ok(origin)) => {
             if let Err(error) = grant(app, &origin) {
-                eprintln!("lasso: {error}");
+                eprintln!("throne: {error}");
             }
             WebviewUrl::External(origin)
         }
@@ -359,12 +359,12 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let opener = app.clone();
     let version = app.package_info().version.to_string();
     let window = tauri::WebviewWindowBuilder::new(app, MAIN, start)
-        .title("Lasso")
+        .title("Throne")
         .inner_size(1280.0, 820.0)
         .min_inner_size(420.0, 480.0)
         .user_agent(&user_agent(&version))
         // window.open goes to the person's browser; the window itself stays on
-        // lasso. macOS's webview never asks about a clicked target=_blank
+        // throne. macOS's webview never asks about a clicked target=_blank
         // link, so the page turns those into window.open (linksToBrowser in
         // packages/ui/src/desktop.ts).
         .on_new_window(move |url, _features| {
@@ -373,14 +373,14 @@ fn build_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         })
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Finished {
-                let _ = window.emit("lasso://loaded", payload.url().as_str());
+                let _ = window.emit("throne://loaded", payload.url().as_str());
             }
         })
         // Ctrl +/- and Ctrl 0 zoom on Windows and Linux; macOS zooms from the
         // View menu, whose ⌘ keys reach the menu before the page.
         .zoom_hotkeys_enabled(!cfg!(target_os = "macos"))
         .build()?;
-    // A two-finger swipe goes back and forward through lasso's pages, as it
+    // A two-finger swipe goes back and forward through throne's pages, as it
     // does in a browser. Tauri's builder has no setting for it (wry has one,
     // which Tauri does not pass on), so it is set on the WKWebView itself.
     #[cfg(target_os = "macos")]
@@ -472,13 +472,13 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let tray_menu = MenuBuilder::new(app)
-        .text("show", "Show Lasso")
+        .text("show", "Show Throne")
         .text("switch", "Switch Server…")
         .separator()
-        .text("quit", "Quit Lasso")
+        .text("quit", "Quit Throne")
         .build()?;
-    let mut builder = TrayIconBuilder::with_id("lasso")
-        .tooltip("Lasso")
+    let mut builder = TrayIconBuilder::with_id("throne")
+        .tooltip("Throne")
         .menu(&tray_menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -515,9 +515,10 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
 }
 
-/// `lasso://agent/t7` opens /agent/t7 on the current server.
+/// `throne://agent/t7` opens /agent/t7 on the current server.
 fn on_deep_link(app: &AppHandle, urls: &[Url]) {
-    if let Some(url) = urls.iter().find(|url| url.scheme() == "lasso") {
+    if let Some(url) = urls.iter().find(|url| matches!(url.scheme(), "throne" | "lasso")) // former-name
+    {
         let path = format!(
             "{}{}{}",
             url.host_str().unwrap_or(""),
@@ -551,7 +552,7 @@ fn install_waiting(app: &AppHandle) {
     let waiting = app.state::<Waiting>().0.lock().unwrap().take();
     if let Some((update, bytes)) = waiting {
         if let Err(error) = update.install(bytes) {
-            eprintln!("lasso: update {}: {error}", update.version);
+            eprintln!("throne: update {}: {error}", update.version);
         }
     }
 }
@@ -599,20 +600,20 @@ fn updates(app: &AppHandle) {
                         let version = update.version.clone();
                         match take_update(&app, update).await {
                             Ok(()) => {
-                                let _ = app.emit("lasso://updated", version);
+                                let _ = app.emit("throne://updated", version);
                                 // macOS keeps looking: a newer one replaces what waits.
                                 if !cfg!(target_os = "macos") {
                                     return;
                                 }
                             }
-                            Err(error) => eprintln!("lasso: update {version}: {error}"),
+                            Err(error) => eprintln!("throne: update {version}: {error}"),
                         }
                     }
                     Ok(None) => {}
-                    Err(error) => eprintln!("lasso: update check: {error}"),
+                    Err(error) => eprintln!("throne: update check: {error}"),
                 },
                 Err(error) => {
-                    eprintln!("lasso: no updater: {error}");
+                    eprintln!("throne: no updater: {error}");
                     return;
                 }
             }
@@ -630,7 +631,7 @@ pub fn run() {
         return;
     }
     let app = tauri::Builder::default()
-        // A second launch (or a lasso:// link while running) shows this one.
+        // A second launch (or a throne:// link while running) shows this one.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let urls: Vec<Url> = argv.iter().filter_map(|arg| Url::parse(arg).ok()).collect();
             on_deep_link(app, &urls);
@@ -696,7 +697,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps lasso running in the tray, so the
+            // Closing the window keeps throne running in the tray, so the
             // Inbox still reaches the person; Quit ends it.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == MAIN {
@@ -706,7 +707,7 @@ pub fn run() {
             }
         })
         .build(context)
-        .expect("lasso: could not start");
+        .expect("throne: could not start");
 
     app.run(|app, event| {
         // The Dock icon brings the hidden window back; quitting installs an update.
@@ -749,14 +750,14 @@ mod tests {
     #[test]
     fn origins() {
         assert_eq!(
-            origin_of("lasso.example.com").unwrap().as_str(),
-            "https://lasso.example.com/"
+            origin_of("throne.example.com").unwrap().as_str(),
+            "https://throne.example.com/"
         );
         assert_eq!(
-            origin_of("https://lasso.example.com/agent/t1?x=1")
+            origin_of("https://throne.example.com/agent/t1?x=1")
                 .unwrap()
                 .as_str(),
-            "https://lasso.example.com/"
+            "https://throne.example.com/"
         );
         assert_eq!(
             origin_of("http://127.0.0.1:8390/").unwrap().as_str(),
@@ -770,7 +771,7 @@ mod tests {
             origin_of("http://titan.tail1234.ts.net").unwrap().as_str(),
             "http://titan.tail1234.ts.net/"
         );
-        assert!(origin_of("http://lasso.example.com").is_err());
+        assert!(origin_of("http://throne.example.com").is_err());
         assert!(origin_of("http://100.200.1.1").is_err());
         assert!(origin_of("file:///etc/passwd").is_err());
         assert!(origin_of("").is_err());
@@ -778,12 +779,12 @@ mod tests {
 
     #[test]
     fn links_stay_on_the_server() {
-        let server = Url::parse("https://lasso.example.com/").unwrap();
+        let server = Url::parse("https://throne.example.com/").unwrap();
         let on = |path: &str| on_server(&server, path).to_string();
-        assert_eq!(on("agent/t7"), "https://lasso.example.com/agent/t7");
+        assert_eq!(on("agent/t7"), "https://throne.example.com/agent/t7");
         assert_eq!(
             on("/settings/notifications?x=a:b"),
-            "https://lasso.example.com/settings/notifications?x=a:b"
+            "https://throne.example.com/settings/notifications?x=a:b"
         );
         for evil in [
             "https://evil.example/login",

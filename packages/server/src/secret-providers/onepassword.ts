@@ -1,5 +1,5 @@
 // 1Password as a secret provider, over the `op` CLI. Every call asks
-// 1Password itself (OP_NO_CACHE=1 to titan's caching `op` wrapper): lasso
+// 1Password itself (OP_NO_CACHE=1 to titan's caching `op` wrapper): throne
 // keeps its own cache (secret-links.ts), and a list it compares versions in
 // must be the vault as it is now. A value written goes in a 0600 template
 // file, never on a command line, where any process could read it.
@@ -76,12 +76,12 @@ export class OnePassword implements SecretProvider {
   readonly label = "1Password"
 
   constructor(
-    /** Where a template is written for a moment: a directory only lasso reads. */
+    /** Where a template is written for a moment: a directory only throne reads. */
     private readonly scratch: string,
     private readonly op: OpRunner = runOp,
   ) {}
 
-  /** Templates left by a lasso that stopped mid-write: each holds a whole item's values. */
+  /** Templates left by a throne that stopped mid-write: each holds a whole item's values. */
   async clean(): Promise<void> {
     await rm(this.scratch, { recursive: true, force: true })
   }

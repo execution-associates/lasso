@@ -1,10 +1,10 @@
-// The kinds of notification lasso sends, as lasso's notifications.md keeps
+// The kinds of notification throne sends, as throne's notifications.md keeps
 // them, by the ids the server stores: a closed catalog, chosen per device. A choice never hides anything
 // from Now; it only decides what interrupts that device. Every one stands for
 // something in the Inbox (a finished turn is not, so it is never pushed), and
 // goes from the device when that thing leaves the Inbox.
 
-import { inboxTagPrefixes } from "@lasso/protocol"
+import { inboxTagPrefixes } from "@throne/protocol"
 
 export type NotifyKind =
   | "agent_question"
@@ -31,7 +31,7 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     blurb: "An agent asks you something (AskUserQuestion).",
     byDefault: true,
     preview: {
-      title: "lasso · Per-tab host for the file viewer",
+      title: "throne · Per-tab host for the file viewer",
       body: "Which host should a tab with none follow? · 2 questions",
     },
   },
@@ -61,7 +61,7 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     blurb:
       "A bot that should be running is gone, stuck, or not hearing its channel. It is in the Inbox until it is back.",
     byDefault: true,
-    preview: { title: "olivia is deaf", body: "lasso-chat last reached its terminal 3m ago" },
+    preview: { title: "olivia is deaf", body: "throne-chat last reached its terminal 3m ago" },
   },
   {
     id: "bot_recovered",
@@ -75,7 +75,7 @@ export const notifyKinds: ReadonlyArray<KindDef> = [
     id: "agent_notify",
     label: "Agent notifications",
     blurb:
-      "An agent, or Claude on claude.ai, sends you a notification with lasso's notify tool: once, as it was sent.",
+      "An agent, or Claude on claude.ai, sends you a notification with throne's notify tool: once, as it was sent.",
     byDefault: true,
     preview: {
       title: "Per-tab host for the file viewer",
@@ -92,7 +92,7 @@ export const defaultKinds = (): Record<NotifyKind, boolean> =>
 
 /**
  * Closes the notifications showing on this device whose thing has left the
- * Inbox: lasso's own tags (`inboxTagPrefixes`) not among `tags`. Lasso
+ * Inbox: throne's own tags (`inboxTagPrefixes`) not among `tags`. Throne
  * closes them with a push too, but not on Apple's service, where a push that
  * shows nothing costs the permission: there the page does it when it opens.
  */

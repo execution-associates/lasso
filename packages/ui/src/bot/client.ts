@@ -3,7 +3,7 @@
 // sections the server does not serve yet. Functions marked OWED call an
 // endpoint the server will have; until it does they answer `absent` (a 404)
 // and the section says "not available yet".
-import { BotConnection, BotEnvEntry, BotMcpServer, BotSpec } from "@lasso/protocol"
+import { BotConnection, BotEnvEntry, BotMcpServer, BotSpec } from "@throne/protocol"
 
 export { BotConnection, BotEnvEntry, BotMcpServer }
 import { Schema } from "effect"
@@ -15,7 +15,7 @@ export type Reply<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly absent: boolean; readonly reason: string }
 
-const nonsense = "lasso's answer made no sense"
+const nonsense = "throne's answer made no sense"
 
 const refused = (answer: Answer & { readonly ok: false }) => ({
   ok: false as const,
@@ -57,7 +57,7 @@ export const specOf = (listed: BotSpec): BotSpec => {
 /** POST /api/bots/:name/start. */
 export const startBot = (name: string) => call(ignore)("POST", `${bot(name)}/start`)
 
-/** POST /api/bots/:name/restart (restart_bot); a lasso without it stops and starts the bot instead. */
+/** POST /api/bots/:name/restart (restart_bot); a throne without it stops and starts the bot instead. */
 export const restartBot = async (name: string): Promise<Reply<undefined>> => {
   const restarted = await call(ignore)("POST", `${bot(name)}/restart`)
   if (restarted.ok || !restarted.absent) return restarted
@@ -65,7 +65,7 @@ export const restartBot = async (name: string): Promise<Reply<undefined>> => {
   return stopped.ok ? startBot(name) : stopped
 }
 
-/** POST /api/bots/:name/stop: stops it, and lasso leaves it stopped until it is started. */
+/** POST /api/bots/:name/stop: stops it, and throne leaves it stopped until it is started. */
 export const stopBot = (name: string) => call(ignore)("POST", `${bot(name)}/stop`)
 
 const Connected = Schema.Struct({
@@ -73,7 +73,7 @@ const Connected = Schema.Struct({
 })
 
 /**
- * POST /api/bots/:name/connect -> {connected: {chat, tools}}: lasso makes
+ * POST /api/bots/:name/connect -> {connected: {chat, tools}}: throne makes
  * the bot's chat inbox and writes it into the folder's `.mcp.json`.
  */
 export const connectBot = (name: string) =>
@@ -82,7 +82,7 @@ export const connectBot = (name: string) =>
     `${bot(name)}/connect`,
   )
 
-/** GET /api/chat/bots -> {bots: [{name, connected, last_seen_at?}]}: the bots with an inbox. 404 when lasso has no chat. */
+/** GET /api/chat/bots -> {bots: [{name, connected, last_seen_at?}]}: the bots with an inbox. 404 when throne has no chat. */
 export const loadChatBots = () =>
   call((body) => Schema.decodeUnknownSync(BotsAnswer)(body).bots)("GET", "/api/chat/bots")
 
@@ -130,7 +130,7 @@ export type People = typeof People.Type
 export const loadPeople = (name: string) =>
   call(Schema.decodeUnknownSync(People))("GET", `${bot(name)}/people`)
 
-/** OWED. POST /api/bots/:name/people {email}: invites someone; lasso adds them to the bot's Access app. */
+/** OWED. POST /api/bots/:name/people {email}: invites someone; throne adds them to the bot's Access app. */
 export const invitePerson = (name: string, email: string) =>
   call(ignore)("POST", `${bot(name)}/people`, { email })
 

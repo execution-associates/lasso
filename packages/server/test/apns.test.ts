@@ -3,8 +3,8 @@ import { generateKeyPairSync, verify } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Subscription, Transport } from "@lasso/chat-server"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Subscription, Transport } from "@throne/chat-server"
+import type { Db } from "@throne/chat-server/pg"
 import { serveAction } from "../src/actions.ts"
 import { Apns, apnsRequest, pemOf } from "../src/apns.ts"
 import { settingsActions } from "../src/api-settings.ts"
@@ -16,7 +16,7 @@ import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
 
 const token = "a1".repeat(32)
-const sub: Subscription = { endpoint: token, p256dh: "production", auth: "https://lasso.example" }
+const sub: Subscription = { endpoint: token, p256dh: "production", auth: "https://throne.example" }
 
 const made: Array<{ chat: Chat; dir: string; db: Db }> = []
 afterEach(async () => {
@@ -30,7 +30,7 @@ afterEach(async () => {
 test("a notice, a bot's ask and a close, as APNs requests", () => {
   const notice = apnsRequest(
     JSON.stringify({ title: "t3 asks", body: "Ship it?", tag: "ask:a1", url: "/agent/t3" }),
-    "https://lasso.example",
+    "https://throne.example",
   )
   expect(notice).toEqual({
     type: "alert",
@@ -42,14 +42,14 @@ test("a notice, a bot's ask and a close, as APNs requests", () => {
         "thread-id": "ask:a1",
       },
       url: "/agent/t3",
-      origin: "https://lasso.example",
+      origin: "https://throne.example",
       tag: "ask:a1",
     },
   })
-  // chat's notifier sends a bot's ask in its own shape, read as lasso's service worker reads it.
+  // chat's notifier sends a bot's ask in its own shape, read as throne's service worker reads it.
   const ask = apnsRequest(
     JSON.stringify({ type: "ask", bot: "jessica", ask_id: "q9", title: "jessica", body: "Which?" }),
-    "https://lasso.example",
+    "https://throne.example",
   )
   expect(ask).toMatchObject({ type: "alert", tag: "ask:q9", body: { url: "/now?ask=q9" } })
   expect(apnsRequest(JSON.stringify({ close: ["ask:a1", 3] }), "")).toEqual({
@@ -130,17 +130,17 @@ test("a key pasted on one line, or with literal \\n, is a usable key again", () 
 
 test("send: a reference is read once, not on every push", async () => {
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" })
-  process.env.LASSO_APNS_TEST_KEY = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+  process.env.THRONE_APNS_TEST_KEY = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
   const apns = new Apns({
-    settings: () => ({ keyId: "KEY1234567", teamId: "TEAM123456", key: "env:LASSO_APNS_TEST_KEY" }),
+    settings: () => ({ keyId: "KEY1234567", teamId: "TEAM123456", key: "env:THRONE_APNS_TEST_KEY" }),
     request: async () => ({ status: 200 }),
   })
   const notice = JSON.stringify({ title: "a", body: "b", tag: "t", url: "/" })
   expect(await apns.send(sub, notice, { ttl: 60, urgent: true })).toBe("sent")
   // Read again, this would sign with a broken key and fail: it is not, until the token is due.
-  process.env.LASSO_APNS_TEST_KEY = "not a key"
+  process.env.THRONE_APNS_TEST_KEY = "not a key"
   expect(await apns.send(sub, notice, { ttl: 60, urgent: true })).toBe("sent")
-  delete process.env.LASSO_APNS_TEST_KEY
+  delete process.env.THRONE_APNS_TEST_KEY
 })
 
 test("send: nothing goes while the key is not set", async () => {
@@ -158,7 +158,7 @@ test("send: nothing goes while the key is not set", async () => {
 })
 
 test("the iPhone app: added from its token, the same token is the same device, pushed and closed through APNs", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-apns-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
   const db = await memoryStore()
   const sent: Array<{ sub: Subscription; payload: string }> = []
   const fake: Transport = {
@@ -182,7 +182,7 @@ test("the iPhone app: added from its token, the same token is the same device, p
     ),
   })
   const http = async (method: string, path: string, body?: unknown) => {
-    const url = new URL(`http://lasso.test/api/${path}`)
+    const url = new URL(`http://throne.test/api/${path}`)
     const answer = await serveAction(
       new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
       url,
@@ -195,7 +195,7 @@ test("the iPhone app: added from its token, the same token is the same device, p
   const register = {
     token: token.toUpperCase(),
     environment: "production",
-    origin: "https://lasso.example/now",
+    origin: "https://throne.example/now",
     name: "iPhone",
   }
   const added = await http("POST", "push/apns", register)
@@ -218,7 +218,7 @@ test("the iPhone app: added from its token, the same token is the same device, p
   expect(sent[0]?.sub).toMatchObject({
     endpoint: token,
     p256dh: "production",
-    auth: "https://lasso.example",
+    auth: "https://throne.example",
   })
   expect(JSON.parse(sent[0]?.payload ?? "{}")).toEqual(notice)
   expect(await push.close(["ask:a1"])).toBe(1)

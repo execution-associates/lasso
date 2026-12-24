@@ -1,14 +1,14 @@
-import { mirror, modernParams as requestParams, prefix, RpcError } from "@lasso/protocol"
-import { lassoVersion } from "../version.ts"
+import { mirror, modernParams as requestParams, prefix, RpcError } from "@throne/protocol"
+import { throneVersion } from "../version.ts"
 
-export { mirror, mirrors, modern, prefix, RpcError } from "@lasso/protocol"
+export { mirror, mirrors, modern, prefix, RpcError } from "@throne/protocol"
 export type Fields = Record<string, unknown>
 export type Progress = (message: Fields) => void
 export const object = (v: unknown): Fields =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Fields) : {}
 // Only the upstream client negotiates older versions.
 export const legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-export const identity = { name: "lasso-gateway", version: lassoVersion }
+export const identity = { name: "throne-gateway", version: throneVersion }
 export const eventsExtension = prefix + "events"
 export function modernParams(params: Fields) {
   const capabilities = object(object(params._meta)[prefix + "clientCapabilities"])

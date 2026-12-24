@@ -8,7 +8,7 @@ describe("generateName", () => {
 
   it("skips a dropped file's path at the start of the prompt", () => {
     const title =
-      "/home/stephan/.lasso/uploads/dropped-files/2026-11-30-021048-BetterShot_2026-11-29-18-10-45.png fix the fact that spotifast"
+      "/home/stephan/.throne/uploads/dropped-files/2026-11-30-021048-BetterShot_2026-11-29-18-10-45.png fix the fact that spotifast"
     expect(generateName(title, "ab12")).toBe("fix-the-fact-that-ab12")
   })
 

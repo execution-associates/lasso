@@ -69,7 +69,7 @@ export const RepoRootsPanel = Html.component({
     SucceededLoadRoots: ($, { roots }) =>
       $.evolve({ roots: roots.join("\n"), savedRoots: [...roots], rootsError: null }),
     EditedRoots: ($, { value }) => $.evolve({ roots: value }),
-    // Saved when the field is left, as today's lasso does, and only when it changed.
+    // Saved when the field is left, as today's throne does, and only when it changed.
     BlurredRoots: ($) => {
       const lines = linesOf($.model.roots ?? "")
       return $.model.roots === null || lines.join("\n") === $.model.savedRoots.join("\n")

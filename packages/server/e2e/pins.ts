@@ -120,8 +120,8 @@ export async function run(s: System) {
   expect(await refused({ agent: "ada", parent: survey.address })).toContain("no agent matches")
 
   // An older agent moves under a newer one, with its own beneath it: two levels
-  // under a top-level agent. Lasso's watcher, which takes a parent started after
-  // its child for a reused address, keeps this one (lasso.parentMs).
+  // under a top-level agent. Throne's watcher, which takes a parent started after
+  // its child for a reused address, keeps this one (throne.parentMs).
   await s.tool("move_agent", { agent: survey.address, parent: tide.address })
   await page.waitForSelector(
     'li.row:has(a[title="Tide log"]) + .row-child:has(a[title="Reef survey"]) + .row-grandchild a[title="Reef samples"]',

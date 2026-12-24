@@ -72,11 +72,11 @@ export const uploadable = async (file: File): Promise<File> => {
 /**
  * Why an upload failed, said so a person can act on it. A fetch that never
  * got an answer (Safari's "Load failed", Chrome's "Failed to fetch") means the
- * bytes did not reach lasso: the connection dropped, or the sign-in lapsed.
+ * bytes did not reach throne: the connection dropped, or the sign-in lapsed.
  */
 export const uploadFailure = (error: unknown): string => {
   if (error instanceof TypeError) {
-    return `it did not reach lasso (${error.message}): check the connection, or reload to sign in again`
+    return `it did not reach throne (${error.message}): check the connection, or reload to sign in again`
   }
   return error instanceof Error ? error.message : String(error)
 }

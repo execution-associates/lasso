@@ -1,4 +1,4 @@
-// lasso's GitHub release, as the Mac app's resources read and change it with
+// throne's GitHub release, as the Mac app's resources read and change it with
 // `gh`. The release workflow (.github/workflows/release.yml) creates release
 // v<version> from its tag, with the Windows and Linux apps and a latest.json
 // naming them, without marking it Latest; the Mac app is added from titan.
@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { attempt, must, output } from "../checkout.ts"
 import { lock } from "../lock.ts"
 
-export const REPO = "execution-associates/lasso"
+export const REPO = "execution-associates/throne"
 
 const gh = (args: Array<string>) => attempt(["gh", ...args, "--repo", REPO])
 
@@ -30,9 +30,9 @@ export const macMissing = (version: string): Array<string> | undefined => {
   const names = assets(tag)
   if (names === undefined) return undefined
   const missing = [
-    `Lasso-${version}.dmg`,
-    "Lasso.dmg",
-    `Lasso-${version}.app.tar.gz`,
+    `Throne-${version}.dmg`,
+    "Throne.dmg",
+    `Throne-${version}.app.tar.gz`,
     "latest.json",
   ].filter((name) => !names.includes(name))
   if (missing.length === 0) {
@@ -75,11 +75,15 @@ export const waitForRelease = async (version: string, minutes = 20): Promise<voi
 export const attachMac = async (version: string, dist: string): Promise<void> => {
   const tag = `v${version}`
   await waitForRelease(version)
-  const files = [join(dist, `Lasso-${version}.dmg`), join(dist, "Lasso.dmg")]
-  const archive = Bun.file(join(dist, "Lasso.app.tar.gz"))
+  const files = [join(dist, `Throne-${version}.dmg`), join(dist, "Throne.dmg")]
+  // Links to the newest download under the former name still reach it.
+  const formerDmg = join(dist, "Lasso.dmg") // former-name
+  await Bun.write(formerDmg, Bun.file(join(dist, "Throne.dmg")))
+  files.push(formerDmg)
+  const archive = Bun.file(join(dist, "Throne.app.tar.gz"))
   if (await archive.exists()) {
     // Versioned, so an older release's latest.json still names its own archive.
-    const versioned = join(dist, `Lasso-${version}.app.tar.gz`)
+    const versioned = join(dist, `Throne-${version}.app.tar.gz`)
     await Bun.write(versioned, archive)
     files.push(versioned)
     // The updater-json job writes latest.json once, after Windows and Linux are built: wait for it to name both.
@@ -104,8 +108,8 @@ export const attachMac = async (version: string, dist: string): Promise<void> =>
         platforms: {},
       }
     }
-    const url = `https://github.com/${REPO}/releases/download/${tag}/Lasso-${version}.app.tar.gz`
-    const signature = (await Bun.file(join(dist, "Lasso.app.tar.gz.sig")).text()).trim()
+    const url = `https://github.com/${REPO}/releases/download/${tag}/Throne-${version}.app.tar.gz`
+    const signature = (await Bun.file(join(dist, "Throne.app.tar.gz.sig")).text()).trim()
     // One universal app: the same archive serves both Mac architectures.
     for (const platform of [
       "darwin-aarch64",
@@ -135,10 +139,10 @@ export const markLatest = async (version: string): Promise<boolean> => {
   const names = assets(tag)
   if (names === undefined) throw new Error(`no release ${tag} on ${REPO}`)
   const missing = [
-    "Lasso.dmg",
-    "Lasso-windows-x64-setup.exe",
-    "Lasso-linux-x86_64.AppImage",
-    "Lasso-linux-amd64.deb",
+    "Throne.dmg",
+    "Throne-windows-x64-setup.exe",
+    "Throne-linux-x86_64.AppImage",
+    "Throne-linux-amd64.deb",
     "latest.json",
   ].filter((name) => !names.includes(name))
   if (missing.length === 0) {

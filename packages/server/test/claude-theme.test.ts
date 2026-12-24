@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, chmodSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { exampleTheme, ocaiTheme, type ThemeFile } from "@lasso/protocol"
-import { ClaudeTheme, followArgs, lassoTheme } from "../src/claude-theme.ts"
+import { exampleTheme, ocaiTheme, type ThemeFile } from "@throne/protocol"
+import { ClaudeTheme, followArgs, throneTheme } from "../src/claude-theme.ts"
 import { memoryStore } from "../src/store.ts"
 
 const opened: Array<Db> = []
@@ -26,7 +26,7 @@ const setup = async (
     )
   }
   await keep(appearance)
-  const home = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+  const home = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
   if (settings !== undefined) writeFileSync(join(home, "settings.json"), JSON.stringify(settings))
   const written: Array<{ machine: string; body: string }> = []
   const theme = new ClaudeTheme({
@@ -39,20 +39,20 @@ const setup = async (
   })
   const settingsNow = () =>
     JSON.parse(readFileSync(join(home, "settings.json"), "utf8")) as Record<string, unknown>
-  const themeNow = () => JSON.parse(readFileSync(join(home, "themes", "lasso.json"), "utf8"))
+  const themeNow = () => JSON.parse(readFileSync(join(home, "themes", "throne.json"), "utf8"))
   return { theme, home, written, keep, settingsNow, themeNow }
 }
 
-test("follow: lasso's theme file follows the reported scheme, and the global theme points at it", async () => {
+test("follow: throne's theme file follows the reported scheme, and the global theme points at it", async () => {
   const { theme, settingsNow, themeNow } = await setup(
     { mode: "system" },
     { theme: "custom:herdr", env: { A: "1" } },
   )
   await theme.sync()
   expect(themeNow().base).toBe("dark-ansi")
-  expect(settingsNow()).toEqual({ theme: "custom:lasso", env: { A: "1" } })
+  expect(settingsNow()).toEqual({ theme: "custom:throne", env: { A: "1" } })
   await theme.report("light")
-  expect(themeNow()).toEqual(JSON.parse(lassoTheme("light", ocaiTheme)))
+  expect(themeNow()).toEqual(JSON.parse(throneTheme("light", ocaiTheme)))
   expect(themeNow().overrides.promptBorder).toBe(ocaiTheme.ui.accent)
   await theme.report("dark")
   expect(themeNow().base).toBe("dark-ansi")
@@ -74,7 +74,7 @@ test("launch puts the person's own theme back, or none when they had none", asyn
 
   const none = await setup({ mode: "system" }, { model: "opus" })
   await none.theme.sync()
-  expect(none.settingsNow().theme).toBe("custom:lasso")
+  expect(none.settingsNow().theme).toBe("custom:throne")
   await none.keep({ mode: "system", claude: "launch" })
   await none.theme.sync()
   expect(none.settingsNow()).toEqual({ model: "opus" })
@@ -97,7 +97,7 @@ test("a linked settings file stays a link, its target rewritten with its mode", 
   symlinkSync(target, join(home, "settings.json"))
   await theme.sync()
   expect(statSync(join(home, "settings.json")).isFile()).toBe(true)
-  expect(JSON.parse(readFileSync(target, "utf8")).theme).toBe("custom:lasso")
+  expect(JSON.parse(readFileSync(target, "utf8")).theme).toBe("custom:throne")
   expect(statSync(target).mode & 0o777).toBe(0o664)
 })
 
@@ -111,9 +111,9 @@ test("an unreadable settings file is left alone", async () => {
 test("follow: a session on another machine gets the file written there, rewritten as the scheme changes", async () => {
   const { theme, written } = await setup({ mode: "system" }, {})
   expect(await theme.argsFor("minime")).toEqual(followArgs)
-  expect(written).toEqual([{ machine: "minime", body: lassoTheme("dark", exampleTheme) }])
+  expect(written).toEqual([{ machine: "minime", body: throneTheme("dark", exampleTheme) }])
   await theme.report("light")
-  expect(written.at(-1)).toEqual({ machine: "minime", body: lassoTheme("light", ocaiTheme) })
+  expect(written.at(-1)).toEqual({ machine: "minime", body: throneTheme("light", ocaiTheme) })
   expect(await theme.shellEnv(followArgs)).toEqual({})
 })
 
@@ -127,7 +127,7 @@ test("launch: no follow arguments, and a shell gets a claude function with the l
   expect(await theme.shellEnv([])).toEqual({})
 })
 
-test("follow colours Claude Code from the lasso theme in use, never from the theme it replaced", async () => {
+test("follow colours Claude Code from the throne theme in use, never from the theme it replaced", async () => {
   const harbor: ThemeFile = {
     ...exampleTheme,
     id: "harbor",
@@ -157,7 +157,7 @@ test("follow colours Claude Code from the lasso theme in use, never from the the
   expect(now.overrides.userMessageBackground).toBeUndefined()
 })
 
-test("a theme that leaves Claude Code to the ANSI colours gets lasso's prompt border alone", async () => {
+test("a theme that leaves Claude Code to the ANSI colours gets throne's prompt border alone", async () => {
   const plain: ThemeFile = {
     ...exampleTheme,
     id: "plain",
@@ -169,7 +169,7 @@ test("a theme that leaves Claude Code to the ANSI colours gets lasso's prompt bo
   expect(themeNow().overrides).toEqual({ promptBorder: "#a23516", promptBorderShimmer: "#dc481f" })
 })
 
-test("a theme that is gone falls back to lasso's prompt border", async () => {
+test("a theme that is gone falls back to throne's prompt border", async () => {
   const { theme, themeNow } = await setup({ mode: "dark", dark: "gone" }, {})
   await theme.sync()
   expect(themeNow().overrides.promptBorder).toBe("#a23516")

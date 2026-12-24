@@ -9,7 +9,7 @@ import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
 import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
-import { NeedsMe, PlanSnapshot } from "@lasso/protocol"
+import { NeedsMe, PlanSnapshot } from "@throne/protocol"
 import { Availability } from "./domain/world.ts"
 import { RunSummary } from "./jobs/client.ts"
 import { TaskChange } from "./plan/client.ts"
@@ -76,7 +76,7 @@ export const Appearance = Schema.Struct({
   glass: Schema.optionalKey(Schema.Boolean),
   /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */
   text: Schema.optionalKey(TextSettings),
-  /** Claude Code's theme: follow (absent) repaints every session as lasso's scheme changes; launch sets it as each starts. */
+  /** Claude Code's theme: follow (absent) repaints every session as throne's scheme changes; launch sets it as each starts. */
   claude: Schema.optionalKey(Schema.Literals(["follow", "launch"])),
   /** How a chat's reply box sends (domain/sendKey.ts): Enter (absent) or ⌘/Ctrl+Enter. */
   send: Schema.optionalKey(Schema.Literals(["mod-enter", "enter"])),
@@ -204,7 +204,7 @@ export const AppModel = Schema.Struct({
   marking: Schema.Record(Schema.String, Schema.Number),
   /** How many marks this page has made, to tell an older answer from a newer one. */
   marks: Schema.Number,
-  /** What is pinned to the sidebar, in the person's order: terminals by address, bots as bot:<name>. Lasso's, shared by every device. */
+  /** What is pinned to the sidebar, in the person's order: terminals by address, bots as bot:<name>. Throne's, shared by every device. */
   pins: Schema.Array(Schema.String),
   /** How many pin changes this page has made, so a read from before the last one does not undo it. */
   pinRev: Schema.Number,
@@ -222,14 +222,14 @@ export const AppModel = Schema.Struct({
   chatOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** Files attached to a chat's next message, by agent id, in the order they were added. */
   chatFiles: Schema.Record(Schema.String, Schema.Array(ChatFile)),
-  /** The slash commands each session takes, by its terminal's address (the lasso mod's word). */
+  /** The slash commands each session takes, by its terminal's address (the throne mod's word). */
   sessionCommands: Schema.Record(Schema.String, Schema.Array(SessionCommand)),
   /** Visible until the terminal or the queue acknowledges this send. */
   chatSending: Schema.Record(
     Schema.String,
     Schema.Struct({ text: Schema.String, files: Schema.Array(ChatFile) }),
   ),
-  /** Agents whose view was just switched here and is still on its way to lasso: a poll leaves them be. */
+  /** Agents whose view was just switched here and is still on its way to throne: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
   /**
    * Chats scrolled up away from their newest message, by terminal address: how
@@ -258,7 +258,7 @@ export const AppModel = Schema.Struct({
   toasts: Schema.Array(Toast),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),
-  /** A terminal lasso just started or resumed, to open once the fleet lists it. */
+  /** A terminal throne just started or resumed, to open once the fleet lists it. */
   awaiting: Schema.NullOr(Schema.String),
   /**
    * The new-agent dialog: open or not, its kind, a project the opener asked
@@ -275,7 +275,7 @@ export const AppModel = Schema.Struct({
     busy: Schema.Boolean,
     /** The opener asked for the kind picked last. */
     last: Schema.Boolean,
-    /** The picks of the Create on its way, saved as lasso's defaults once it starts. */
+    /** The picks of the Create on its way, saved as throne's defaults once it starts. */
     picks: Schema.NullOr(AgentDefaultsChange),
     /** The Create on its way had "Go to" off: the dialog stays open for the next one. */
     stay: Schema.Boolean,
@@ -288,13 +288,13 @@ export const AppModel = Schema.Struct({
   focusCard: Schema.Number,
   /** Collapsed commands on cards that the person expanded, by card; `ask-min:<id>` is an ask minimized in its agent's Chat. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
-  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. Kept by lasso. */
+  /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. Kept by throne. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
   help: Schema.Boolean,
   /** What the shortcuts dialog's search field holds. */
   helpQuery: Schema.String,
-  /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by lasso. */
+  /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by throne. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
   /** Each bot's picture's revision, bumped when it is set or removed here. */
   pictureRev: Schema.Record(Schema.String, Schema.Number),
@@ -308,7 +308,7 @@ export const AppModel = Schema.Struct({
    * model catalog is the picker's own, read when that Chat shows.
    */
   ompCatalogs: Schema.optionalKey(Schema.Record(Schema.String, OmpCatalog)),
-  /** Whether lasso's kept UI state has been read once (seeding it from this browser if empty). */
+  /** Whether throne's kept UI state has been read once (seeding it from this browser if empty). */
   uiStateRead: Schema.Boolean,
   /** The tooltip that shows, by its id: one at a time. */
   tip: Schema.NullOr(Schema.String),
@@ -325,7 +325,7 @@ export const AppModel = Schema.Struct({
   /**
    * Each page's one pane, by an agent's id or `bot:<name>`: where its side area
    * sits, the agent's share, the side area's tabs and the one shown, the file
-   * its Files show. Read once from lasso as the page loads; each change kept there.
+   * its Files show. Read once from throne as the page loads; each change kept there.
    */
   panes: Schema.Record(Schema.String, Pane),
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
@@ -373,7 +373,7 @@ export const AppModel = Schema.Struct({
   systemDark: Schema.Boolean,
   /** Themes the person imported or duplicated; kept with the appearance. */
   customThemes: Schema.Array(ThemeDef),
-  /** The folder the person's own themes are files in (~/.config/lasso/themes). */
+  /** The folder the person's own themes are files in (~/.config/throne/themes). */
   themesDir: Schema.String,
   /** Files there that are not themes, with what is wrong with each. */
   themeProblems: Schema.Array(
@@ -417,13 +417,13 @@ export const AppModel = Schema.Struct({
   importProblems: Schema.Array(Schema.String),
   /** Plan's snapshot, every lens cut from it; null until read. */
   plan: Schema.NullOr(PlanSnapshot),
-  /** Whether lasso answers for Plan: unknown until it does, absent on one with no /api/plan. */
+  /** Whether throne answers for Plan: unknown until it does, absent on one with no /api/plan. */
   planState: Availability,
   /** What Now draws below the asks: the work only the person can do, what is slipping. */
   needsMe: Schema.NullOr(NeedsMe),
   /**
    * Jobs as the rail marks them: the runs going or waiting, and how many
-   * failed in the last day. Null until lasso has answered.
+   * failed in the last day. Null until throne has answered.
    */
   jobRuns: Schema.NullOr(Schema.Struct({ live: Schema.Array(RunSummary), failed: Schema.Number })),
   /** The task whose sheet is open over the page, by id. */
@@ -434,7 +434,7 @@ export const AppModel = Schema.Struct({
   made: Schema.Number,
   /** Tasks picked on the page on screen. */
   taskPicks: TaskPicks,
-  /** Tasks whose ring was just pressed: drawn done for a moment before lasso is told. */
+  /** Tasks whose ring was just pressed: drawn done for a moment before throne is told. */
   completing: Schema.Array(Schema.String),
   taskDialog: Schema.NullOr(TaskDialog),
   /** A rhythm's Edit… chosen from its menu: Plan opens its form in place, then says so. */
@@ -485,7 +485,7 @@ export const viewOf = (
   },
 ): "chat" | "terminal" =>
   // A phone shows an agent only as its Chat: a terminal does not work well there.
-  model.narrow && terminal.labels["lasso.kind"] !== "terminal" && agentLike(terminal)
+  model.narrow && terminal.labels["throne.kind"] !== "terminal" && agentLike(terminal)
     ? "chat"
     : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
       // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
@@ -493,7 +493,7 @@ export const viewOf = (
       // A phone opens a Claude Code or omp agent on its Chat; a desktop on what Settings › Agents says.
       ((model.narrow || model.newAgentView === "chat") &&
         chatPrograms.has(terminal.program ?? "") &&
-        terminal.labels["lasso.kind"] !== "terminal" &&
+        terminal.labels["throne.kind"] !== "terminal" &&
         model.world.transcripts[terminal.address]?.state !== "absent")
         ? "chat"
         : "terminal"))
@@ -505,32 +505,32 @@ export const botViewKey = (name: string) => `bot:${name}`
 export const botViewOf = (model: AppModel, name: string): "chat" | "terminal" =>
   !model.narrow && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
 
-/** The programs whose conversation lasso reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
+/** The programs whose conversation throne reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
 export const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
 
-/** An agent, not a plain terminal: claude or omp in it, or lasso started it as one (its shell after counts). */
+/** An agent, not a plain terminal: claude or omp in it, or throne started it as one (its shell after counts). */
 const agentLike = (terminal: {
   readonly program: string | null
   readonly labels: Readonly<Record<string, string>>
 }) =>
   chatPrograms.has(terminal.program ?? "") ||
-  terminal.labels["lasso.kind"] === "agent" ||
+  terminal.labels["throne.kind"] === "agent" ||
   isSdkAgent(terminal)
 
 /** An agent on the Claude Agent SDK, billed to the API credits: its runner, not `claude`, is its program. */
 export const isSdkAgent = (terminal: { readonly labels: Readonly<Record<string, string>> }) =>
-  terminal.labels["lasso.sdk"] !== undefined
+  terminal.labels["throne.sdk"] !== undefined
 
 /**
- * An agent whose reply streams into its Chat: an SDK agent, Claude Code lasso
- * started through its tap, or omp started through lasso's stream.
+ * An agent whose reply streams into its Chat: an SDK agent, Claude Code throne
+ * started through its tap, or omp started through throne's stream.
  */
 export const streamsLive = (terminal: { readonly labels: Readonly<Record<string, string>> }) =>
   isSdkAgent(terminal) ||
-  terminal.labels["lasso.tap"] === "1" ||
-  terminal.labels["lasso.ompStream"] === "1"
+  terminal.labels["throne.tap"] === "1" ||
+  terminal.labels["throne.ompStream"] === "1"
 
-/** A terminal whose conversation lasso can read as a chat: `claude`, `omp`, or an SDK agent. */
+/** A terminal whose conversation throne can read as a chat: `claude`, `omp`, or an SDK agent. */
 export const hasClaudeSession = (terminal: {
   readonly program: string | null
   readonly labels: Readonly<Record<string, string>>
@@ -571,7 +571,7 @@ export const shownWorld = (model: AppModel): World => {
     terminals,
     ...(answering.length > 0 ? { answering } : {}),
     // An agent being archived or closed takes its asks with it at once, as
-    // lasso will once the Undo runs out.
+    // throne will once the Undo runs out.
     asks: world.asks.filter(
       (ask) =>
         model.answeredAsks[ask.id] !== true &&

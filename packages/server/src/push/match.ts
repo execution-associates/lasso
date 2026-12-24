@@ -47,7 +47,7 @@ export function holds(item: PushItem, condition: Condition): boolean {
       const text = words(found).toLowerCase()
       return present && wanted.some((one) => text.includes(one.toLowerCase()))
     }
-    // Text with `*` for anything on its line. Not a regular expression: one could hold lasso up.
+    // Text with `*` for anything on its line. Not a regular expression: one could hold throne up.
     case "matches":
       return (
         present && wanted.some((one) => termTest({ kind: "pattern", value: one })(words(found)))
@@ -165,7 +165,7 @@ export interface Sent {
 const tag = (route: string) => `[push ${oneLine(route, 64)}]`
 const whyWord = ({ why }: Payload) => (why === undefined ? undefined : `why: ${oneLine(why, 80)}`)
 
-/** Lasso's own words about an item: nothing in them is the sender's. */
+/** Throne's own words about an item: nothing in them is the sender's. */
 const head = ({ entry, route, payload }: Sent): string =>
   [
     tag(route),

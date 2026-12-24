@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { saveProviders } from "../src/llm/providers.ts"
 import {
   gatewayEndpoint,
@@ -84,7 +84,7 @@ test("on the gateway: every empty slot takes the model, and a placeholder token 
     ANTHROPIC_DEFAULT_SONNET_MODEL: "refuseless/deepseek-v4.1-flash-abliterated",
     ANTHROPIC_DEFAULT_HAIKU_MODEL: "refuseless/deepseek-v4.1-flash-abliterated",
     CLAUDE_CODE_SUBAGENT_MODEL: "refuseless/deepseek-v4.1-flash-abliterated",
-    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_AUTH_TOKEN: "throne-gateway",
     CLAUDE_CODE_MAX_OUTPUT_TOKENS: "8192",
   })
   // Where the gateway is not reached, the launch is refused, not sent to Anthropic.

@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /**
- * `chat`: the admin CLI. It connects to lasso's database (chat's tables live
- * there): the Postgres server at `LASSO_DATABASE_URL`, else the one
- * `/etc/lasso.env` names, as lasso does. Whoever can reach the database,
- * which only lasso's user can, is the administrator; there is no admin route
+ * `chat`: the admin CLI. It connects to throne's database (chat's tables live
+ * there): the Postgres server at `THRONE_DATABASE_URL`, else the one
+ * `/etc/throne.env` names, as throne does. Whoever can reach the database,
+ * which only throne's user can, is the administrator; there is no admin route
  * to guard.
- * A running lasso sees every change on its next request.
+ * A running throne sees every change on its next request.
  *
  * A token is printed once, on stdout, when it is made. Nothing else ever
  * shows one.
@@ -13,15 +13,20 @@
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ApiError, connectDb, type Db, Store } from "@lasso/chat-server"
+import { ApiError, connectDb, type Db, Store } from "@throne/chat-server"
+import { adoptVariables, FORMER_NAME } from "@throne/protocol/former-name"
 
-/** Lasso's state folder: the same default lasso uses. */
+adoptVariables(process.env)
+
+/** Throne's state folder: the same default throne uses. */
 const STATE = (() => {
-  if (process.env.LASSO_STATE_DIR) return process.env.LASSO_STATE_DIR
-  const state = join(homedir(), ".lasso", "state")
-  // An install whose state is still in ~/.lasso/next (store.ts in lasso's server).
-  const earlier = join(homedir(), ".lasso", "next")
-  // What lasso keeps there, whichever database it is on (store.ts in lasso's server).
+  if (process.env.THRONE_STATE_DIR) return process.env.THRONE_STATE_DIR
+  const home = [".throne", `.${FORMER_NAME}`].map((name) => join(homedir(), name))
+  const kept = home.find((one) => existsSync(one)) ?? home[0]!
+  const state = join(kept, "state")
+  // An install whose state is still in ~/.throne/next (store.ts in throne's server).
+  const earlier = join(kept, "next")
+  // What throne keeps there, whichever database it is on (store.ts in throne's server).
   const holds = (d: string) =>
     ["lasso.db", "pg", "bot-keys", "attachments", "alert-secrets.key"].some((name) =>
       existsSync(join(d, name)),
@@ -29,17 +34,17 @@ const STATE = (() => {
   return !holds(state) && holds(earlier) ? earlier : state
 })()
 
-/** Lasso's database: `LASSO_DATABASE_URL`, else the line in /etc/lasso.env. */
+/** Throne's database: `THRONE_DATABASE_URL`, else the line in /etc/throne.env. */
 const databaseUrl = (): string | undefined => {
-  const given = process.env.LASSO_DATABASE_URL?.trim()
+  const given = process.env.THRONE_DATABASE_URL?.trim()
   if (given) return given
   try {
-    const line = readFileSync("/etc/lasso.env", "utf8")
+    const line = readFileSync("/etc/throne.env", "utf8")
       .split("\n")
-      .findLast((one) => one.startsWith("LASSO_DATABASE_URL="))
+      .findLast((one) => one.startsWith("THRONE_DATABASE_URL="))
     return (
       line
-        ?.slice("LASSO_DATABASE_URL=".length)
+        ?.slice("THRONE_DATABASE_URL=".length)
         .trim()
         .replace(/^"(.*)"$/, "$1") || undefined
     )
@@ -61,13 +66,13 @@ const USAGE = `usage: chat <command>
   device add <person> [label]           pair a device; prints its token ONCE
   device revoke <device-id>             sign a device out
   admin-token                           make or replace the Admin API's token; prints it ONCE
-                                        (lasso serves no Admin API: it calls chat in-process)
+                                        (throne serves no Admin API: it calls chat in-process)
   list                                  people, bots, grants and devices (never tokens)
 
 <person> is a person's id, or their name when it is unique.
-The database is lasso's: the Postgres server at $LASSO_DATABASE_URL, else the one /etc/lasso.env
-names (its password in ~/.pgpass). Attachments are in $LASSO_CHAT_DATA (default: lasso's state
-folder, $LASSO_STATE_DIR or ~/.lasso/state).`
+The database is throne's: the Postgres server at $THRONE_DATABASE_URL, else the one /etc/throne.env
+names (its password in ~/.pgpass). Attachments are in $THRONE_CHAT_DATA (default: throne's state
+folder, $THRONE_STATE_DIR or ~/.throne/state).`
 
 async function main(argv: string[]): Promise<number> {
   // These take the next argument; every other flag stands alone.
@@ -97,7 +102,7 @@ async function main(argv: string[]): Promise<number> {
   }
   const url = databaseUrl()
   if (!url) {
-    console.error("chat: LASSO_DATABASE_URL is not set, and /etc/lasso.env names no database")
+    console.error("chat: THRONE_DATABASE_URL is not set, and /etc/throne.env names no database")
     return 1
   }
   let db: Db
@@ -108,7 +113,7 @@ async function main(argv: string[]): Promise<number> {
     return 1
   }
   const store = new Store(db, {
-    dataDir: process.env.LASSO_CHAT_DATA || STATE,
+    dataDir: process.env.THRONE_CHAT_DATA || STATE,
   })
   try {
     switch (`${a} ${ONE_WORD.has(a) ? "" : (b ?? "")}`.trim()) {
@@ -125,13 +130,13 @@ async function main(argv: string[]): Promise<number> {
       case "bot add": {
         const bot = await store.addBot(need(c))
         console.log(`bot ${bot.id} ${bot.name}`)
-        console.log(`LASSO_CHAT_TOKEN=${bot.token}`)
+        console.log(`THRONE_CHAT_TOKEN=${bot.token}`)
         console.error("This token is shown once. Put it in the bot's environment.")
         return 0
       }
       case "bot token": {
         const { token } = await store.rotateBotToken(need(c))
-        console.log(`LASSO_CHAT_TOKEN=${token}`)
+        console.log(`THRONE_CHAT_TOKEN=${token}`)
         console.error("This token is shown once. The bot's old token no longer works.")
         return 0
       }
@@ -151,7 +156,7 @@ async function main(argv: string[]): Promise<number> {
         console.log(`bot ${c} deleted`)
         return 0
       case "admin-token": {
-        console.log(`LASSO_CHAT_ADMIN_TOKEN=${await store.setAdminToken()}`)
+        console.log(`THRONE_CHAT_ADMIN_TOKEN=${await store.setAdminToken()}`)
         console.error(
           "This token is shown once. Any earlier admin token no longer works. Whoever holds it administers Chat through the Admin API.",
         )
@@ -168,7 +173,7 @@ async function main(argv: string[]): Promise<number> {
       case "device add": {
         const dev = await store.addDevice(need(c), d)
         console.log(`device ${dev.id} person ${dev.person_id}`)
-        console.log(`LASSO_CHAT_DEVICE_TOKEN=${dev.token}`)
+        console.log(`THRONE_CHAT_DEVICE_TOKEN=${dev.token}`)
         console.error("This token is shown once. Give it to that person's client.")
         return 0
       }

@@ -1,4 +1,4 @@
-import { parseMarkdown, toMarkdown } from "@lasso/docs"
+import { parseMarkdown, toMarkdown } from "@throne/docs"
 import * as Y from "yjs"
 import { computeRevision, createReplica, type DocTask } from "./docs-merge.ts"
 

@@ -1,30 +1,33 @@
-// Where a bot's channel servers push: one address, lasso's own, handed to
-// them at every launch in the session's environment (LASSO_URL, LASSO_BOT,
-// LASSO_CHANNEL_TOKEN: bots.ts `pushEnv`), which every MCP server of the
+// Where a bot's channel servers push: one address, throne's own, handed to
+// them at every launch in the session's environment (THRONE_URL, THRONE_BOT,
+// THRONE_CHANNEL_TOKEN: bots.ts `pushEnv`), which every MCP server of the
 // session inherits.
 //
 // A server entry that sets one of those itself wins over what the session
-// hands it, and keeps the address it was written with after lasso moves: a
-// bot's channels then push into nothing while lasso shows it well. So at
-// every launch lasso takes them out of each MCP file the bot's harness reads
+// hands it, and keeps the address it was written with after throne moves: a
+// bot's channels then push into nothing while throne shows it well. So at
+// every launch throne takes them out of each MCP file the bot's harness reads
 // (`pinnedPushEnv`), and the inherited values are the only ones left. omp
 // reads `.omp/mcp.json` and `.omp/.mcp.json` before `.mcp.json`, first entry
 // wins, so a stale copy there shadows the right one.
 import type { BotFolder } from "./folder.ts"
+import { formerName, presentName } from "@throne/protocol"
 
-/** What lasso hands a channel server, and so what no MCP file may pin. */
-export const pushKeys = ["LASSO_URL", "LASSO_BOT", "LASSO_CHANNEL_TOKEN"] as const
+/** What throne hands a channel server, and so what no MCP file may pin. */
+const given = ["THRONE_URL", "THRONE_BOT", "THRONE_CHANNEL_TOKEN"]
+/** Under their former names too, which a server may read. */
+export const pushKeys: ReadonlyArray<string> = [...given, ...given.map(formerName)]
 
 /** The MCP files a harness reads in a bot's folder, in the order it reads them. */
 export const mcpFilesOf = (harness: "claude" | "omp"): ReadonlyArray<string> =>
   harness === "omp" ? [".omp/mcp.json", ".omp/.mcp.json", ".mcp.json"] : [".mcp.json"]
 
-/** One pinned value taken out: the file, the server, the key, and the address when it is LASSO_URL. */
+/** One pinned value taken out: the file, the server, the key, and the address when it is THRONE_URL. */
 export interface Unpinned {
   readonly file: string
   readonly server: string
   readonly key: string
-  /** The address it pinned (LASSO_URL only: the others are a name and a credential). */
+  /** The address it pinned (THRONE_URL only: the others are a name and a credential). */
   readonly was: string | null
 }
 
@@ -55,7 +58,7 @@ export function unpinText(
         file,
         server,
         key,
-        was: key === "LASSO_URL" && typeof values[key] === "string" ? values[key] : null,
+        was: presentName(key) === "THRONE_URL" && typeof values[key] === "string" ? values[key] : null,
       })
       delete values[key]
     }

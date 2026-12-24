@@ -1,4 +1,4 @@
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import type { Gateway } from "../catalog.ts"
 import type { EventLog } from "../../log/log.ts"
 import type { PushItem } from "../../push/model.ts"

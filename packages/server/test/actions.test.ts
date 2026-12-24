@@ -12,11 +12,11 @@ import {
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
-import { exampleTheme, type Fleet, ocaiTheme, type Terminal } from "@lasso/protocol"
-import { personActions } from "@lasso/chat-server"
+import { exampleTheme, type Fleet, ocaiTheme, type Terminal } from "@throne/protocol"
+import { personActions } from "@throne/chat-server"
 import {
   actionTools,
-  type LassoAction,
+  type ThroneAction,
   notActions,
   chatToolName,
   chatTools,
@@ -24,7 +24,7 @@ import {
 } from "../src/actions.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
-import { type ApiDeps, lassoActions } from "../src/api.ts"
+import { type ApiDeps, throneActions } from "../src/api.ts"
 import { botAccess, BotToolTokens, botTools, serveBotTools } from "../src/bot-tools.ts"
 import { Bots, type Core, type Environment } from "../src/bots.ts"
 import { saveProviders, setModelAvailable } from "../src/llm/providers.ts"
@@ -33,19 +33,19 @@ import { ParkedAgents, Seen } from "../src/parked.ts"
 import { Chat } from "../src/chat.ts"
 import { ReplyInbox } from "../src/replies.ts"
 import { memoryStore } from "../src/store.ts"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 
 const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   address,
   name: null,
   title: "",
-  cwd: "/p/exa/lasso",
+  cwd: "/p/exa/throne",
   program: "claude",
   live: true,
   status: null,
   statusMs: null,
   turn: 1,
-  labels: { "lasso.kind": "agent", "lasso.project": "lasso" },
+  labels: { "throne.kind": "agent", "throne.project": "throne" },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -81,7 +81,7 @@ async function eventually(check: () => unknown, ms = 2000): Promise<void> {
   }
 }
 
-/** Lasso's actions over fakes: herdr-core's calls are recorded, a bot's store is a map. */
+/** Throne's actions over fakes: herdr-core's calls are recorded, a bot's store is a map. */
 async function world(extra: Partial<ApiDeps> = {}) {
   const db = await database()
   const terminals: Array<Terminal> = [terminal("t1")]
@@ -93,10 +93,10 @@ async function world(extra: Partial<ApiDeps> = {}) {
     return {
       exists: async () => stores.has(name),
       list: async () =>
-        [...entries().keys()].map((key) => ({ name: key, secret: true, provider: "lasso" })),
+        [...entries().keys()].map((key) => ({ name: key, secret: true, provider: "throne" })),
       set: async (key, value) => {
         entries().set(key, value)
-        return { name: key, secret: true, provider: "lasso" }
+        return { name: key, secret: true, provider: "throne" }
       },
       get: async (key) => entries().get(key) ?? "",
       remove: async (key) => void entries().delete(key),
@@ -161,15 +161,15 @@ async function world(extra: Partial<ApiDeps> = {}) {
     store: db,
     provision: async () => ({}),
     projects: async () => [
-      { name: "exa/lasso", path: "/p/exa/lasso" },
+      { name: "exa/throne", path: "/p/exa/throne" },
       { name: "exa/gate", path: "/p/exa/gate" },
       { name: "ocai/gate", path: "/p/ocai/gate" },
     ],
     localBase: () => "http://127.0.0.1:8390",
-    agentStateDir: mkdtempSync(join(tmpdir(), "lasso-agent-state-")),
+    agentStateDir: mkdtempSync(join(tmpdir(), "throne-agent-state-")),
   }
   Object.assign(deps, extra)
-  const actions = lassoActions(deps)
+  const actions = throneActions(deps)
   const tools = actionTools(actions)
   const tool = async (name: string, args: Record<string, unknown> = {}) => {
     const answer = (await handleRpc(
@@ -180,7 +180,7 @@ async function world(extra: Partial<ApiDeps> = {}) {
     return { text, error: answer.result?.isError === true, json: () => JSON.parse(text) }
   }
   const http = async (method: string, path: string, body?: unknown) => {
-    const url = new URL(`http://lasso.test/api/${path}`)
+    const url = new URL(`http://throne.test/api/${path}`)
     const answer = await serveAction(
       new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
       url,
@@ -298,7 +298,7 @@ test("terminal actions tolerate a pending fleet event and reject an agent taking
       if (method === "terminal.get")
         return {
           address,
-          labels: { "lasso.kind": "terminal" },
+          labels: { "throne.kind": "terminal" },
           state: "live",
           foreground: { name: program },
         } as T
@@ -319,7 +319,7 @@ test("disconnected lists and failed removal of a finished shell report errors", 
     fleet: () => ({ connected: false, core: "test", terminals: [terminal("t1")] }),
     call: async <T>(method: string) => {
       if (method === "terminal.get")
-        return { address: "t1", state: "finished", labels: { "lasso.kind": "terminal" } } as T
+        return { address: "t1", state: "finished", labels: { "throne.kind": "terminal" } } as T
       throw new Error("removal failed")
     },
   })
@@ -375,7 +375,7 @@ test("every action is classified for bots, so none becomes a bot's by accident",
 
 test("a bot's tools are the agent tools and itself", async () => {
   const { actions, tool } = await world()
-  const folder = await mkdtemp(join(tmpdir(), "lasso-bot-tools-"))
+  const folder = await mkdtemp(join(tmpdir(), "throne-bot-tools-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await tool("create_bot", { name: "other", folder, autostart: false })
   const tools = botTools(actions, "jess")
@@ -416,7 +416,7 @@ test("a bot's tools are the agent tools and itself", async () => {
   expect(Object.keys(schema.properties)).not.toContain("name")
 })
 
-test("/bot-mcp answers only a token lasso gave, as that token's bot", async () => {
+test("/bot-mcp answers only a token throne gave, as that token's bot", async () => {
   const { actions } = await world()
   const tokens = new BotToolTokens(await database())
   const jess = await tokens.keep("jess")
@@ -452,7 +452,7 @@ test("each route is one action, and its path parameters are its arguments", asyn
   const { actions } = await world()
   const routes = actions.map((one) => `${one.method} ${one.path.replace(/:[a-z]+/g, ":")}`)
   expect(new Set(routes).size).toBe(routes.length)
-  for (const one of actions as ReadonlyArray<LassoAction>) {
+  for (const one of actions as ReadonlyArray<ThroneAction>) {
     const params = one.path.split("/").filter((part) => part.startsWith(":"))
     const schema = actionTools([one])[0]?.inputSchema as { properties?: object } | undefined
     const properties = Object.keys(schema?.properties ?? {})
@@ -488,7 +488,7 @@ test("no /api route is served by hand: each is an action, chat's, or named in no
 
 test("omp resolves its own preset while the overlay carries only plan mode", async () => {
   const { tool, runs } = await world()
-  const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
+  const home = mkdtempSync(join(tmpdir(), "throne-omp-home-"))
   const was = process.env.HOME
   process.env.HOME = home
   try {
@@ -505,7 +505,7 @@ modelPresets:
 `
     writeFileSync(join(home, ".omp", "agent", "config.yml"), config)
     const made = await tool("create_agent", {
-      project: "lasso",
+      project: "throne",
       prompt: "go",
       checkout: "none",
       harness: "omp",
@@ -519,11 +519,11 @@ modelPresets:
       plan: { enabled: true, defaultOnStartup: true },
     })
     expect(argv.slice(4, 6)).toEqual(["--preset", "cyber"])
-    expect(runs[0]).toMatchObject({ labels: { "lasso.preset": "cyber" } })
+    expect(runs[0]).toMatchObject({ labels: { "throne.preset": "cyber" } })
     // The person's own config is never written.
     expect(readFileSync(join(home, ".omp", "agent", "config.yml"), "utf8")).toBe(config)
     const plain = await tool("create_agent", {
-      project: "lasso",
+      project: "throne",
       prompt: "go",
       checkout: "none",
       harness: "omp",
@@ -532,7 +532,7 @@ modelPresets:
     expect(runs[1]?.argv).not.toContain("--preset")
     expect(runs[1]?.argv).not.toContain("--config")
     const missing = await tool("create_agent", {
-      project: "lasso",
+      project: "throne",
       prompt: "go",
       checkout: "none",
       harness: "omp",
@@ -548,7 +548,7 @@ modelPresets:
     rmSync(home, { recursive: true, force: true })
   }
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", preset: "cyber" })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", preset: "cyber" })).text,
   ).toContain("a model preset is omp's")
 })
 
@@ -562,15 +562,15 @@ test("local omp agents stream on creation and resume; a remote agent never calls
     await tool("create_agent", launch)
     const active = runs[0]!
     expect(active).toMatchObject({
-      labels: { "lasso.ompStream": "1" },
-      env: { LASSO_URL: "http://127.0.0.1:8290" },
+      labels: { "throne.ompStream": "1" },
+      env: { THRONE_URL: "http://127.0.0.1:8290" },
     })
     const argv = active.argv as string[]
     expect(argv).toContain("--extension")
     expect(statSync(argv[argv.indexOf("--extension") + 1]!).isFile()).toBe(true)
     await tool("create_agent", { ...launch, host: "mini" })
     expect(runs[1]?.argv).toEqual(["omp", "--yolo", "--", "hi"])
-    expect(runs[1]?.labels).not.toHaveProperty("lasso.ompStream")
+    expect(runs[1]?.labels).not.toHaveProperty("throne.ompStream")
     const ended = terminal("t5", { live: false, labels: active.labels as Record<string, string> })
     terminals.push(ended)
     await tool("resume_agent", { agent: "t5" })
@@ -614,7 +614,7 @@ test("a pasted profile token reaches the session but neither HTTP nor MCP reads"
   })
 })
 
-test("a model picked from the pool runs on lasso's gateway; aliases, custom ids and profiles stay off it", async () => {
+test("a model picked from the pool runs on throne's gateway; aliases, custom ids and profiles stay off it", async () => {
   const { tool, runs, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
   await saveProviders(deps.store, [
     {
@@ -625,7 +625,7 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
       models: [{ id: "glm-5" }, { id: "kimi-k3" }],
     },
   ])
-  const launch = { project: "lasso", prompt: "go", checkout: "none" }
+  const launch = { project: "throne", prompt: "go", checkout: "none" }
   const picked = await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
   expect(picked.error).toBeFalsy()
   const first = runs[0] as {
@@ -643,7 +643,7 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
   ])
   expect(first.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
-    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_AUTH_TOKEN: "throne-gateway",
     ANTHROPIC_MODEL: "refuseless/glm-5",
     ANTHROPIC_DEFAULT_OPUS_MODEL: "refuseless/glm-5",
     ANTHROPIC_DEFAULT_SONNET_MODEL: "refuseless/glm-5",
@@ -651,8 +651,8 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
     CLAUDE_CODE_SUBAGENT_MODEL: "refuseless/glm-5",
   })
   expect(first.labels).toMatchObject({
-    "lasso.model": "refuseless/glm-5",
-    "lasso.gateway": "1",
+    "throne.model": "refuseless/glm-5",
+    "throne.gateway": "1",
   })
   // The subscription's models are Claude Code's own aliases, not the gateway's.
   await tool("create_agent", { ...launch, prompt: "x", model: "claude/opus" })
@@ -663,12 +663,12 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
   }
   expect(aliased.argv).toEqual(["claude", "--model", "opus", "x"])
   expect(aliased.env).not.toHaveProperty("ANTHROPIC_BASE_URL")
-  expect(aliased.labels).not.toHaveProperty("lasso.gateway")
+  expect(aliased.labels).not.toHaveProperty("throne.gateway")
   // An id no provider serves is Claude Code's own, passed on as typed.
   await tool("create_agent", { ...launch, prompt: "x", model: "openai/gpt-5" })
   const custom = runs.at(-1) as { argv: Array<string>; labels: Record<string, string> }
   expect(custom.argv).toEqual(["claude", "--model", "openai/gpt-5", "x"])
-  expect(custom.labels).not.toHaveProperty("lasso.gateway")
+  expect(custom.labels).not.toHaveProperty("throne.gateway")
   // A provider's model switched off, or one it does not offer, is refused, not sent to Anthropic.
   await setModelAvailable(deps.store, "refuseless/kimi-k3", false)
   expect((await tool("create_agent", { ...launch, model: "refuseless/kimi-k3" })).text).toContain(
@@ -699,11 +699,11 @@ test("a model picked from the pool runs on lasso's gateway; aliases, custom ids 
     ANTHROPIC_BASE_URL: "http://127.0.0.1:7777",
     ANTHROPIC_MODEL: "m1",
   })
-  expect(profiled.labels).toMatchObject({ "lasso.profile": "elsewhere" })
-  expect(profiled.labels).not.toHaveProperty("lasso.gateway")
+  expect(profiled.labels).toMatchObject({ "throne.profile": "elsewhere" })
+  expect(profiled.labels).not.toHaveProperty("throne.gateway")
 })
 
-test("while lasso llm answers, a gateway session and the mod are pointed at it, still in bypass mode", async () => {
+test("while throne llm answers, a gateway session and the mod are pointed at it, still in bypass mode", async () => {
   const { tool, runs, deps } = await world({
     gatewayUrl: "http://127.0.0.1:8290/llm",
     llmService: { url: "http://127.0.0.1:8381", current: () => "http://127.0.0.1:8381" },
@@ -718,7 +718,7 @@ test("while lasso llm answers, a gateway session and the mod are pointed at it, 
     },
   ])
   await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     checkout: "none",
     model: "refuseless/glm-5",
@@ -726,13 +726,13 @@ test("while lasso llm answers, a gateway session and the mod are pointed at it, 
   const run = runs[0] as { argv: Array<string>; env: Record<string, string> }
   expect(run.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8381/llm",
-    LASSO_URL: "http://127.0.0.1:8290",
-    LASSO_LLM_URL: "http://127.0.0.1:8381",
+    THRONE_URL: "http://127.0.0.1:8290",
+    THRONE_LLM_URL: "http://127.0.0.1:8381",
   })
   expect(run.argv.slice(0, 3)).toEqual(["claude", "--permission-mode", "bypassPermissions"])
 })
 
-test("a resume keeps a picked model on lasso's gateway after the pool changes, archived or not", async () => {
+test("a resume keeps a picked model on throne's gateway after the pool changes, archived or not", async () => {
   const { tool, runs, terminals, deps } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
   await saveProviders(deps.store, [
     {
@@ -744,7 +744,7 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
     },
   ])
   await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     checkout: "none",
     model: "refuseless/glm-5",
@@ -771,11 +771,11 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
   ])
   expect(resumed.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
-    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_AUTH_TOKEN: "throne-gateway",
     ANTHROPIC_MODEL: "refuseless/glm-5",
     CLAUDE_CODE_SUBAGENT_MODEL: "refuseless/glm-5",
   })
-  expect(resumed.labels).toMatchObject({ "lasso.gateway": "1", "lasso.model": "refuseless/glm-5" })
+  expect(resumed.labels).toMatchObject({ "throne.gateway": "1", "throne.model": "refuseless/glm-5" })
   // Archived is the same: its model, on the gateway, again.
   const parked = (await deps.parked.park(ended, {
     id: "abc",
@@ -796,7 +796,7 @@ test("a resume keeps a picked model on lasso's gateway after the pool changes, a
   ])
   expect(archived.env).toMatchObject({
     ANTHROPIC_BASE_URL: "http://127.0.0.1:8290/llm",
-    ANTHROPIC_AUTH_TOKEN: "lasso-gateway",
+    ANTHROPIC_AUTH_TOKEN: "throne-gateway",
     ANTHROPIC_MODEL: "refuseless/glm-5",
   })
 })
@@ -819,7 +819,7 @@ test("a gateway session on a translated model starts in bypass permissions mode"
       models: [{ id: "claude-sonnet-5" }],
     },
   ])
-  const launch = { project: "lasso", prompt: "go", checkout: "none" }
+  const launch = { project: "throne", prompt: "go", checkout: "none" }
   type Run = { argv: Array<string>; labels: Record<string, string> }
   const bypass = ["--permission-mode", "bypassPermissions"]
   await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
@@ -855,8 +855,8 @@ test("a gateway session on a translated model starts in bypass permissions mode"
   expect((runs.at(-1) as Run).argv).toEqual(["claude", ...bypass, "--resume", "abc", "again"])
 })
 
-test("a Codex model picked from the pool runs on lasso's gateway too", async () => {
-  const home = mkdtempSync(join(tmpdir(), "lasso-codex-home-"))
+test("a Codex model picked from the pool runs on throne's gateway too", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-codex-home-"))
   const was = process.env.CODEX_HOME
   process.env.CODEX_HOME = home
   try {
@@ -878,7 +878,7 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
     )
     const { tool, runs } = await world({ gatewayUrl: "http://127.0.0.1:8290/llm" })
     const made = await tool("create_agent", {
-      project: "lasso",
+      project: "throne",
       prompt: "go",
       checkout: "none",
       model: "codex/gpt-6.3-astra",
@@ -899,7 +899,7 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: "872000",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "codex/gpt-6.3-astra",
       },
-      labels: { "lasso.gateway": "1", "lasso.model": "codex/gpt-6.3-astra" },
+      labels: { "throne.gateway": "1", "throne.model": "codex/gpt-6.3-astra" },
     })
   } finally {
     if (was === undefined) delete process.env.CODEX_HOME
@@ -910,12 +910,12 @@ test("a Codex model picked from the pool runs on lasso's gateway too", async () 
 
 test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => {
   const { tool, runs } = await world()
-  const home = mkdtempSync(join(tmpdir(), "lasso-omp-home-"))
+  const home = mkdtempSync(join(tmpdir(), "throne-omp-home-"))
   const was = process.env.HOME
   process.env.HOME = home
   try {
     const made = await tool("create_agent", {
-      project: "lasso",
+      project: "throne",
       prompt: "say hi",
       checkout: "none",
       harness: "omp",
@@ -931,7 +931,7 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     })
     expect(argv.slice(4)).toEqual(["--model", "@slow", "--thinking", "high", "--", "say hi"])
     expect(runs[0]).toMatchObject({
-      labels: { "lasso.harness": "omp", "lasso.model": "@slow", "lasso.effort": "high" },
+      labels: { "throne.harness": "omp", "throne.model": "@slow", "throne.effort": "high" },
       stay: true,
     })
   } finally {
@@ -940,7 +940,7 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   }
   // A profile is Claude Code's; omp's levels are its own; omp's options are not claude's.
   const profiled = await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "x",
     checkout: "none",
     harness: "omp",
@@ -948,12 +948,12 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   })
   expect(profiled.text).toContain("omp uses its own providers")
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", harness: "omp", effort: "ultra" }))
+    (await tool("create_agent", { project: "throne", prompt: "x", harness: "omp", effort: "ultra" }))
       .text,
   ).toContain("omp's thinking levels")
   // Claude Code takes its own --model and --effort, kept on the terminal for a resume.
   const sized = await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "x",
     checkout: "none",
     model: "opus",
@@ -962,23 +962,23 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   expect(sized.error).toBeFalsy()
   expect(runs.at(-1)).toMatchObject({
     argv: ["claude", "--model", "opus", "--effort", "xhigh", "x"],
-    labels: { "lasso.model": "opus", "lasso.effort": "xhigh" },
+    labels: { "throne.model": "opus", "throne.effort": "xhigh" },
   })
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", effort: "ultra" })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", effort: "ultra" })).text,
   ).toContain("claude's effort")
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", model: "--dangerous" })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", model: "--dangerous" })).text,
   ).toContain("claude's model")
-  // Advanced, as today's lasso: plan mode, extra flags as words before the prompt,
+  // Advanced, as today's throne: plan mode, extra flags as words before the prompt,
   // the files it was handed named after the prompt.
   const advanced = await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "look",
     checkout: "none",
     planMode: true,
     extraArgs: `--add-dir "/srv/a b" --verbose`,
-    attachments: ["/home/u/.lasso/uploads/dropped-files/a.png"],
+    attachments: ["/home/u/.throne/uploads/dropped-files/a.png"],
   })
   expect(advanced.error).toBeFalsy()
   expect(runs.at(-1)?.argv).toEqual([
@@ -989,45 +989,45 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     "--add-dir",
     "/srv/a b",
     "--verbose",
-    "look\n\nAttachments (absolute paths): /home/u/.lasso/uploads/dropped-files/a.png",
+    "look\n\nAttachments (absolute paths): /home/u/.throne/uploads/dropped-files/a.png",
   ])
   // The scheme it is created in picks Claude Code's theme for that session only:
-  // on a light one lasso's look, written on its machine (light-ansi, the prompt's border in red).
-  const lookHome = mkdtempSync(join(tmpdir(), "lasso-look-home-"))
-  const look = join(lookHome, ".lasso/claude-look")
+  // on a light one throne's look, written on its machine (light-ansi, the prompt's border in red).
+  const lookHome = mkdtempSync(join(tmpdir(), "throne-look-home-"))
+  const look = join(lookHome, ".throne/claude-look")
   process.env.HOME = lookHome
   try {
-    await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
+    await tool("create_agent", { project: "throne", prompt: "y", checkout: "none", scheme: "light" })
     expect(runs.at(-1)).toMatchObject({
       argv: [
         "claude",
         "--plugin-dir",
         look,
         "--settings",
-        '{"theme":"custom:lasso-look:light"}',
+        '{"theme":"custom:throne-look:light"}',
         "y",
       ],
-      labels: { "lasso.scheme": "light" },
+      labels: { "throne.scheme": "light" },
     })
     expect(JSON.parse(readFileSync(join(look, "themes/light.json"), "utf8"))).toEqual({
-      name: "Lasso light",
+      name: "Throne light",
       base: "light-ansi",
       overrides: { promptBorder: "ansi:red", promptBorderShimmer: "ansi:redBright" },
     })
     expect(JSON.parse(readFileSync(join(look, ".claude-plugin/plugin.json"), "utf8")).name).toBe(
-      "lasso-look",
+      "throne-look",
     )
-    await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
+    await tool("create_agent", { project: "throne", prompt: "y", checkout: "none", scheme: "dark" })
     expect(runs.at(-1)?.argv).toEqual([
       "claude",
       "--plugin-dir",
       look,
       "--settings",
-      '{"theme":"custom:lasso-look:dark"}',
+      '{"theme":"custom:throne-look:dark"}',
       "y",
     ])
     expect(JSON.parse(readFileSync(join(look, "themes/dark.json"), "utf8"))).toEqual({
-      name: "Lasso dark",
+      name: "Throne dark",
       base: "dark-ansi",
       overrides: { promptBorder: "#a23516", promptBorderShimmer: "#dc481f" },
     })
@@ -1035,17 +1035,17 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     process.env.HOME = was
   }
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", extraArgs: `--x "open` })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", extraArgs: `--x "open` })).text,
   ).toContain("not closed")
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", attachments: ["rel/path"] })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", attachments: ["rel/path"] })).text,
   ).toContain("absolute paths")
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "x", advisor: true })).text,
+    (await tool("create_agent", { project: "throne", prompt: "x", advisor: true })).text,
   ).toContain("omp's")
   // Archive when finished: told so in its system prompt, and marked so a resume tells it again.
   const archiving = await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "tidy",
     checkout: "none",
     archive_when_finished: true,
@@ -1054,11 +1054,11 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
   expect(runs.at(-1)?.argv.slice(0, 2)).toEqual(["claude", "--append-system-prompt"])
   expect(runs.at(-1)?.argv[2]).toContain("call archive_self")
   expect(runs.at(-1)?.argv.at(-1)).toBe("tidy")
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.archive-when-finished": "1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.archive-when-finished": "1" })
   expect(
     (
       await tool("create_agent", {
-        project: "lasso",
+        project: "throne",
         prompt: "x",
         harness: "omp",
         archiveWhenFinished: true,
@@ -1102,14 +1102,14 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
 test("the agent tools keep their arguments and bounds", async () => {
   const { tool, calls, runs } = await world()
   expect(
-    (await tool("create_agent", { project: "lasso", prompt: "fix it", checkout: "none" })).json(),
-  ).toEqual({ address: "t9", checkout: "/p/exa/lasso" })
-  expect(runs[0]).toMatchObject({ argv: ["claude", "fix it"], cwd: "/p/exa/lasso" })
+    (await tool("create_agent", { project: "throne", prompt: "fix it", checkout: "none" })).json(),
+  ).toEqual({ address: "t9", checkout: "/p/exa/throne" })
+  expect(runs[0]).toMatchObject({ argv: ["claude", "fix it"], cwd: "/p/exa/throne" })
   const vague = await tool("create_agent", { project: "gate", prompt: "x" })
   expect(vague).toMatchObject({ error: true })
   expect(vague.text).toContain("names 2 projects")
   expect((await tool("create_agent", { project: "missing", prompt: "x" })).error).toBe(true)
-  expect((await tool("create_agent", { project: "lasso" })).error).toBe(true)
+  expect((await tool("create_agent", { project: "throne" })).error).toBe(true)
   expect((await tool("send_agent", { agent: "t1", message: "hi" })).json()).toMatchObject({
     sent: true,
     agent: "t1",
@@ -1120,41 +1120,41 @@ test("the agent tools keep their arguments and bounds", async () => {
     text: "screen",
   })
   expect(calls.at(-1)).toBe('terminal.read {"terminal":"t1","lines":400}')
-  expect((await tool("list_agents")).json()[0]).toMatchObject({ address: "t1", project: "lasso" })
+  expect((await tool("list_agents")).json()[0]).toMatchObject({ address: "t1", project: "throne" })
   expect((await tool("list_projects")).json().projects.length).toBe(3)
 })
 
-test("agent tools link to each page at lasso's public hostname, and to none without one", async () => {
+test("agent tools link to each page at throne's public hostname, and to none without one", async () => {
   const { tool, terminals } = await world()
   terminals.push(
     terminal("macmini/t2"),
-    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
-    terminal("t4", { labels: { "lasso.kind": "bot", "lasso.bot": "fitty" } }),
+    terminal("t3", { program: "bash", labels: { "throne.kind": "terminal" } }),
+    terminal("t4", { labels: { "throne.kind": "bot", "throne.bot": "fitty" } }),
   )
-  const kept = [process.env.LASSO_PUBLIC_HOSTNAME, process.env.LASSO_HOSTNAMES]
+  const kept = [process.env.THRONE_PUBLIC_HOSTNAME, process.env.THRONE_HOSTNAMES]
   try {
-    delete process.env.LASSO_PUBLIC_HOSTNAME
-    delete process.env.LASSO_HOSTNAMES
-    const create = { project: "lasso", prompt: "x", checkout: "none" }
+    delete process.env.THRONE_PUBLIC_HOSTNAME
+    delete process.env.THRONE_HOSTNAMES
+    const create = { project: "throne", prompt: "x", checkout: "none" }
     for (const one of (await tool("list_agents")).json()) expect(one).not.toHaveProperty("url")
     expect((await tool("create_agent", create)).json()).not.toHaveProperty("url")
 
     // With no public host name, the first host name is the one, as for get_access.
-    process.env.LASSO_HOSTNAMES = "first.example.test,second.example.test"
+    process.env.THRONE_HOSTNAMES = "first.example.test,second.example.test"
     expect((await tool("list_agents")).json()[0].url).toBe("https://first.example.test/agent/t1")
-    process.env.LASSO_PUBLIC_HOSTNAME = "lasso.example.test"
+    process.env.THRONE_PUBLIC_HOSTNAME = "throne.example.test"
     const listed = (await tool("list_agents")).json() as Array<{ address: string; url: string }>
     expect(Object.fromEntries(listed.map((one) => [one.address, one.url]))).toMatchObject({
-      t1: "https://lasso.example.test/agent/t1",
-      "macmini/t2": "https://lasso.example.test/agent/macmini~t2",
-      t3: "https://lasso.example.test/agent/t3",
-      t4: "https://lasso.example.test/bot/fitty",
+      t1: "https://throne.example.test/agent/t1",
+      "macmini/t2": "https://throne.example.test/agent/macmini~t2",
+      t3: "https://throne.example.test/agent/t3",
+      t4: "https://throne.example.test/bot/fitty",
     })
     expect((await tool("create_agent", create)).json().url).toBe(
-      "https://lasso.example.test/agent/t9",
+      "https://throne.example.test/agent/t9",
     )
   } finally {
-    for (const [at, name] of ["LASSO_PUBLIC_HOSTNAME", "LASSO_HOSTNAMES"].entries()) {
+    for (const [at, name] of ["THRONE_PUBLIC_HOSTNAME", "THRONE_HOSTNAMES"].entries()) {
       if (kept[at] === undefined) delete process.env[name]
       else process.env[name] = kept[at]
     }
@@ -1163,7 +1163,7 @@ test("agent tools link to each page at lasso's public hostname, and to none with
 
 test("list_branches names the current branch first, then local, then remote ones", async () => {
   const { tool } = await world()
-  const repo = await mkdtemp(join(tmpdir(), "lasso-branches-"))
+  const repo = await mkdtemp(join(tmpdir(), "throne-branches-"))
   const git = (...args: Array<string>) =>
     Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
       cwd: repo,
@@ -1180,33 +1180,33 @@ test("list_branches names the current branch first, then local, then remote ones
   expect((await tool("list_branches", { project: "/nonexistent-repo" })).error).toBe(true)
 })
 
-test("an agent started with a parent nests under that agent by lasso's label alone, on its machine", async () => {
+test("an agent started with a parent nests under that agent by throne's label alone, on its machine", async () => {
   const { tool, runs, terminals } = await world()
   terminals.push(
-    terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
-    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+    terminal("t2", { labels: { "throne.kind": "agent", "throne.parent": "t1" } }),
+    terminal("t3", { program: "bash", labels: { "throne.kind": "terminal" } }),
     terminal("macmini/t4"),
-    terminal("t5", { labels: { "lasso.kind": "agent", "lasso.parent": "t2" } }),
+    terminal("t5", { labels: { "throne.kind": "agent", "throne.parent": "t2" } }),
   )
   const made = await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "t1" })
   expect(made.error).toBeFalsy()
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t1" })
   // Never herdr-core's parent, which would end it with its parent.
   expect(runs.at(-1)?.parent).toBeUndefined()
   expect(runs.at(-1)?.on).toBeUndefined()
   // A child's child nests under the child, the sidebar's second level, and records when it started.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent_agent: "t2" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2", "lasso.parentMs": "0" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t2", "throne.parentMs": "0" })
   // Deeper than two levels goes under the deepest agent's own parent.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent_agent: "t5" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t2" })
   // On its parent's machine by default; machine puts it on another, still nested.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "macmini/t4" })
   expect(runs.at(-1)?.on).toBe("macmini")
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "macmini/t4" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "macmini/t4" })
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", parent: "t1", machine: "macmini" })
   expect(runs.at(-1)?.on).toBe("macmini")
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t1" })
   // Only an agent takes children: not a plain terminal, not one that is gone.
   expect((await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "t3" })).text).toContain(
     "no such agent",
@@ -1221,36 +1221,36 @@ test("an agent started with a parent nests under that agent by lasso's label alo
 test("an agent that calls create_agent is the new one's parent unless it says otherwise", async () => {
   const { tool, runs, terminals } = await world()
   terminals.push(
-    terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }),
-    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+    terminal("t2", { labels: { "throne.kind": "agent", "throne.parent": "t1" } }),
+    terminal("t3", { program: "bash", labels: { "throne.kind": "terminal" } }),
   )
   // The mod's caller is the parent by default, a nested caller too (the second level).
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t1" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t1" })
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t2" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t2" })
   // parent: null opts out.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "t1", parent: null })
-  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
   // A caller that is no live agent (a shell, one gone) starts one at the top, never an error.
   for (const caller of ["t3", "t99"]) {
     const made = await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller })
     expect(made.error).toBeFalsy()
-    expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+    expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
   }
   // The mod names its machine: this one's hostname, or another machine herdr-core knows.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: `${hostname()}/t1` })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t1" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t1" })
   terminals.push(terminal("macmini/t4"))
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "macmini.lan/t4" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "macmini/t4" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "macmini/t4" })
   expect(runs.at(-1)?.on).toBe("macmini")
   // A machine it does not know is never read as one of its own terminals.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help", caller: "elsewhere/t1" })
-  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
   // Without the mod's caller nothing changes: the top level.
   await tool("create_agent", { cwd: "/srv/x", prompt: "help" })
-  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
 })
 
 // ---- forks ----------------------------------------------------------------------
@@ -1265,15 +1265,15 @@ const forkWorld = (sessions: Record<string, Record<string, unknown>>) =>
 
 test("a Claude Code fork resumes its parent's session under a new id, nested under it, in its folder", async () => {
   const { tool, runs, terminals } = await forkWorld({
-    t1: { id: "s-parent", path: "/h/.claude/projects/-p-exa-lasso/s-parent.jsonl", machine: null },
+    t1: { id: "s-parent", path: "/h/.claude/projects/-p-exa-throne/s-parent.jsonl", machine: null },
   })
   terminals[0] = terminal("t1", {
     title: "the parent",
     labels: {
-      "lasso.kind": "agent",
-      "lasso.project": "lasso",
-      "lasso.model": "opus",
-      "lasso.effort": "high",
+      "throne.kind": "agent",
+      "throne.project": "throne",
+      "throne.model": "opus",
+      "throne.effort": "high",
     },
   })
   const made = await tool("create_agent", { fork: true, caller: "t1", prompt: "go on" })
@@ -1286,17 +1286,17 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
   expect(own).toMatch(/^[0-9a-f-]{36}$/)
   // Its parent's model and effort, its folder, nested under it, and what it was forked from.
   expect(argv.slice(0, 5)).toEqual(["claude", "--model", "opus", "--effort", "high"])
-  expect(run.cwd).toBe("/p/exa/lasso")
+  expect(run.cwd).toBe("/p/exa/throne")
   expect(run.on).toBeUndefined()
   expect(run.labels).toMatchObject({
-    "lasso.parent": "t1",
-    "lasso.forkOf": "s-parent",
-    "lasso.forkFrom": "t1",
-    "lasso.forkSession": own,
+    "throne.parent": "t1",
+    "throne.forkOf": "s-parent",
+    "throne.forkFrom": "t1",
+    "throne.forkSession": own,
   })
   // Its first turn says it is a fork, then the prompt.
   const told = argv.at(-1)!
-  expect(told.startsWith("[lasso] You are a fork.")).toBe(true)
+  expect(told.startsWith("[throne] You are a fork.")).toBe(true)
   expect(told).toContain('"the parent" (t1)')
   expect(told.endsWith("\n\ngo on")).toBe(true)
   // A folder given wins; parent names the source as well as the nest.
@@ -1308,15 +1308,15 @@ test("a Claude Code fork resumes its parent's session under a new id, nested und
   expect(given.at(-1)).toContain("wait for your task")
   // parent: null forks the caller and nests nowhere.
   await tool("create_agent", { fork: true, caller: "t1", parent: null, prompt: "x" })
-  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.forkOf": "s-parent" })
+  expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.forkOf": "s-parent" })
   // A child's fork is of the child's session, nested under the child.
-  terminals.push(terminal("t2", { labels: { "lasso.kind": "agent", "lasso.parent": "t1" } }))
+  terminals.push(terminal("t2", { labels: { "throne.kind": "agent", "throne.parent": "t1" } }))
   const child = await forkWorld({ t2: { id: "s-child", path: "/h/c.jsonl", machine: null } })
   child.terminals.push(...terminals.slice(1))
   await child.tool("create_agent", { fork: true, caller: "t2", prompt: "x" })
   expect(child.runs.at(-1)?.argv).toContain("s-child")
-  expect(child.runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t2", "lasso.forkFrom": "t2" })
+  expect(child.runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t2", "throne.forkFrom": "t2" })
   // get_agent and list_agents say what it was forked from.
   terminals.push(terminal("t3", { labels: run.labels as Record<string, string> }))
   const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
@@ -1338,11 +1338,11 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
       program: "omp",
       cwd: "/srv/x",
       labels: {
-        "lasso.kind": "agent",
-        "lasso.harness": "omp",
-        "lasso.model": "@slow",
-        "lasso.screen": "screen-a",
-        "lasso.scheme": "light",
+        "throne.kind": "agent",
+        "throne.harness": "omp",
+        "throne.model": "@slow",
+        "throne.screen": "screen-a",
+        "throne.scheme": "light",
       },
     }),
   )
@@ -1353,19 +1353,19 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
   expect(argv.slice(0, 4)).toEqual(["omp", "--yolo", "--model", "@slow"])
   expect(argv.slice(-4, -1)).toEqual(["--fork", path, "--"])
   expect(argv).not.toContain("--resume")
-  expect(argv.at(-1)?.startsWith("[lasso] You are a fork.")).toBe(true)
+  expect(argv.at(-1)?.startsWith("[throne] You are a fork.")).toBe(true)
   expect(run.on).toBe("macmini")
   expect(run.cwd).toBe("/srv/x")
   expect(run.labels).toMatchObject({
-    "lasso.harness": "omp",
-    "lasso.parent": "macmini/t4",
-    "lasso.forkOf": "2026-12-15_abc",
-    "lasso.forkFrom": "macmini/t4",
-    "lasso.screen": "screen-a",
-    "lasso.scheme": "light",
+    "throne.harness": "omp",
+    "throne.parent": "macmini/t4",
+    "throne.forkOf": "2026-12-15_abc",
+    "throne.forkFrom": "macmini/t4",
+    "throne.screen": "screen-a",
+    "throne.scheme": "light",
   })
-  // omp names its own session: lasso records none for it.
-  expect(run.labels).not.toHaveProperty("lasso.forkSession")
+  // omp names its own session: throne records none for it.
+  expect(run.labels).not.toHaveProperty("throne.forkSession")
   // The harness is the session's: another is refused, as is another machine.
   expect(
     (await tool("create_agent", { fork: true, parent: "macmini/t4", harness: "claude" })).text,
@@ -1378,14 +1378,14 @@ test("an omp fork copies its parent's session file with --fork, on the parent's 
 test("a fork is refused when there is no session to fork, never started fresh", async () => {
   const { tool, runs, terminals } = await forkWorld({})
   terminals.push(
-    terminal("t3", { program: "bash", labels: { "lasso.kind": "terminal" } }),
+    terminal("t3", { program: "bash", labels: { "throne.kind": "terminal" } }),
     terminal("t6", {
-      program: "lasso",
-      labels: { "lasso.kind": "agent", "lasso.harness": "claude-sdk", "lasso.sdk": "x" },
+      program: "throne",
+      labels: { "throne.kind": "agent", "throne.harness": "claude-sdk", "throne.sdk": "x" },
     }),
   )
   const before = runs.length
-  // No parent and no caller; a shell; an API-credits agent; one whose session lasso cannot find.
+  // No parent and no caller; a shell; an API-credits agent; one whose session throne cannot find.
   expect((await tool("create_agent", { fork: true, prompt: "x" })).text).toContain("name the agent")
   expect((await tool("create_agent", { fork: true, parent: "t3" })).text).toContain(
     "only an agent or a bot",
@@ -1402,14 +1402,14 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
     t7: { id: "s-bot", path: "/h/.claude/projects/-bots-stub/s-bot.jsonl", machine: null },
     t8: { id: "s-kid", path: "/h/k.jsonl", machine: null },
   })
-  const folder = await mkdtemp(join(tmpdir(), "lasso-bot-fork-"))
+  const folder = await mkdtemp(join(tmpdir(), "throne-bot-fork-"))
   await tool("create_bot", { name: "stub", folder, autostart: false })
   terminals.push(
-    terminal("t7", { cwd: folder, labels: { "lasso.kind": "bot", "lasso.bot": "stub" } }),
+    terminal("t7", { cwd: folder, labels: { "throne.kind": "bot", "throne.bot": "stub" } }),
   )
   writeFileSync(
     join(folder, ".mcp.json"),
-    JSON.stringify({ mcpServers: { "lasso-chat": { type: "http", url: "http://x" }, mail: {} } }),
+    JSON.stringify({ mcpServers: { "throne-chat": { type: "http", url: "http://x" }, mail: {} } }),
   )
   await tool("create_agent", { fork: true, caller: "t7", prompt: "x" })
   const run = runs.at(-1)!
@@ -1421,17 +1421,17 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   expect(settings.disabledMcpjsonServers).toEqual(
     Object.keys(JSON.parse(readFileSync(join(folder, ".mcp.json"), "utf8")).mcpServers),
   )
-  expect(run.labels).toMatchObject({ "lasso.parent": "bot:stub", "lasso.forkFrom": "t7" })
+  expect(run.labels).toMatchObject({ "throne.parent": "bot:stub", "throne.forkFrom": "t7" })
   // Named by the bot's name, as parent, a child (fork or not) goes under it too.
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", parent: "stub" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "bot:stub" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "bot:stub" })
   // Elsewhere nothing is turned off.
   await tool("create_agent", { fork: true, caller: "t7", cwd: "/srv/x", prompt: "x" })
   expect(runs.at(-1)?.argv).not.toContain("--settings")
   // A bot forks only itself and its own agents, never another bot or anyone's agent.
   await tool("create_bot", { name: "other", folder, autostart: false })
   terminals.push(
-    terminal("t9", { cwd: folder, labels: { "lasso.kind": "bot", "lasso.bot": "other" } }),
+    terminal("t9", { cwd: folder, labels: { "throne.kind": "bot", "throne.bot": "other" } }),
   )
   const before = runs.length
   for (const parent of ["other", "t1"]) {
@@ -1447,17 +1447,17 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   expect(runs.length).toBe(before + 1)
   // A bot calling create_agent without fork starts one at the top, as before.
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t7" })
-  expect(runs.at(-1)?.labels?.["lasso.parent"]).toBeUndefined()
+  expect(runs.at(-1)?.labels?.["throne.parent"]).toBeUndefined()
   // The bot's agents' own children and forks nest under them, the sidebar's second level.
-  terminals.push(terminal("t8", { labels: { "lasso.kind": "agent", "lasso.parent": "bot:stub" } }))
+  terminals.push(terminal("t8", { labels: { "throne.kind": "agent", "throne.parent": "bot:stub" } }))
   await tool("create_agent", { fork: true, caller: "t8", prompt: "x" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t8", "lasso.forkOf": "s-kid" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t8", "throne.forkOf": "s-kid" })
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t8" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t8" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t8" })
   // One at the second level starts its agents beside it, under its own parent.
-  terminals.push(terminal("t6", { labels: { "lasso.kind": "agent", "lasso.parent": "t8" } }))
+  terminals.push(terminal("t6", { labels: { "throne.kind": "agent", "throne.parent": "t8" } }))
   await tool("create_agent", { cwd: "/srv/x", prompt: "x", caller: "t6" })
-  expect(runs.at(-1)?.labels).toMatchObject({ "lasso.parent": "t8" })
+  expect(runs.at(-1)?.labels).toMatchObject({ "throne.parent": "t8" })
   const listed = (await tool("list_agents")).json() as Array<Record<string, unknown>>
   expect(listed.find((one) => one.address === "t8")).toMatchObject({
     parent: "bot:stub",
@@ -1465,11 +1465,11 @@ test("a bot's fork nests under the bot by name; a bot's plain create_agent stays
   })
 })
 
-test("a Claude Code agent here starts with the lasso mod first; omp does not", async () => {
-  const { tool, runs } = await world({ agentMod: async () => "/opt/lasso-mod" })
-  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none" })
-  expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/lasso-mod", "x"])
-  await tool("create_agent", { project: "lasso", prompt: "x", checkout: "none", harness: "omp" })
+test("a Claude Code agent here starts with the throne mod first; omp does not", async () => {
+  const { tool, runs } = await world({ agentMod: async () => "/opt/throne-mod" })
+  await tool("create_agent", { project: "throne", prompt: "x", checkout: "none" })
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--plugin-dir", "/opt/throne-mod", "x"])
+  await tool("create_agent", { project: "throne", prompt: "x", checkout: "none", harness: "omp" })
   expect(runs.at(-1)?.argv).not.toContain("--plugin-dir")
 })
 
@@ -1496,7 +1496,7 @@ test("create, fork and both resumes check the mod with the launch folder and pro
     prompt: "hi",
     profile: "custom",
   })
-  const labels = { "lasso.kind": "agent", "lasso.profile": "custom" }
+  const labels = { "throne.kind": "agent", "throne.profile": "custom" }
   terminals.push(terminal("mini/t4", { cwd: "/parent", labels }))
   await tool("create_agent", { fork: true, parent: "mini/t4", cwd: "/fork", prompt: "go" })
   const ended = terminal("mini/t5", { live: false, cwd: "/finished", labels })
@@ -1519,20 +1519,20 @@ test("create, fork and both resumes check the mod with the launch folder and pro
   }
 })
 
-test("with Claude Code's home given, its theme follows lasso's: agents, the reported scheme, and launch mode", async () => {
-  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
+test("with Claude Code's home given, its theme follows throne's: agents, the reported scheme, and launch mode", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
   writeFileSync(join(claudeHome, "settings.json"), JSON.stringify({ theme: "custom:mine" }))
   const { tool, runs } = await world({ claudeHome })
   const themeFile = () =>
-    JSON.parse(readFileSync(join(claudeHome, "themes", "lasso.json"), "utf8")) as { base: string }
+    JSON.parse(readFileSync(join(claudeHome, "themes", "throne.json"), "utf8")) as { base: string }
   const globalTheme = () =>
     (JSON.parse(readFileSync(join(claudeHome, "settings.json"), "utf8")) as { theme?: string })
       .theme
-  // Follow, the default: lasso's theme, whatever the scheme it is created in.
-  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "light" })
-  expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"custom:lasso"}', "y"])
+  // Follow, the default: throne's theme, whatever the scheme it is created in.
+  await tool("create_agent", { project: "throne", prompt: "y", checkout: "none", scheme: "light" })
+  expect(runs.at(-1)?.argv).toEqual(["claude", "--settings", '{"theme":"custom:throne"}', "y"])
   expect(themeFile().base).toBe("light-ansi")
-  expect(globalTheme()).toBe("custom:lasso")
+  expect(globalTheme()).toBe("custom:throne")
   expect((await tool("report_scheme", { scheme: "dark" })).json()).toEqual({ scheme: "dark" })
   expect(themeFile().base).toBe("dark-ansi")
   // Launch: the ANSI theme for the scheme, a claude function in its shell, the person's theme back.
@@ -1540,32 +1540,32 @@ test("with Claude Code's home given, its theme follows lasso's: agents, the repo
   expect((await tool("update_appearance", { appearance, themes: [] })).error).toBe(false)
   // The setting answers without waiting for Claude Code's files.
   await eventually(() => expect(globalTheme()).toBe("custom:mine"))
-  await tool("create_agent", { project: "lasso", prompt: "y", checkout: "none", scheme: "dark" })
+  await tool("create_agent", { project: "throne", prompt: "y", checkout: "none", scheme: "dark" })
   const run = runs.at(-1) as { argv: Array<string>; env?: Record<string, string> }
-  expect(run.argv.slice(-2)).toEqual(['{"theme":"custom:lasso-look:dark"}', "y"])
-  expect(run.env?.["BASH_FUNC_claude%%"]).toContain(`'{"theme":"custom:lasso-look:dark"}'`)
+  expect(run.argv.slice(-2)).toEqual(['{"theme":"custom:throne-look:dark"}', "y"])
+  expect(run.env?.["BASH_FUNC_claude%%"]).toContain(`'{"theme":"custom:throne-look:dark"}'`)
   await tool("start_terminal", {})
   expect((runs.at(-1) as { env?: Record<string, string> }).env?.["BASH_FUNC_claude%%"]).toContain(
-    "custom:lasso-look:dark",
+    "custom:throne-look:dark",
   )
 })
 
 test("omp keeps both terminal palettes independent of the last screen to report", async () => {
-  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
-  const ompHome = mkdtempSync(join(tmpdir(), "lasso-omp-agent-"))
+  const claudeHome = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "throne-omp-agent-"))
   // Migrate the shared palette without changing unrelated settings.
   writeFileSync(
     join(ompHome, "config.yml"),
-    "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: lasso\r\n  light: lasso",
+    "defaultThinkingLevel: high\r\ntodo:\r\n  enabled: true\r\ntheme:\r\n  dark: throne\r\n  light: throne",
   )
   const { tool, runs, terminals, deps, calls } = await world({ claudeHome, ompHome })
   const ompFile = (scheme: string) =>
-    JSON.parse(readFileSync(join(ompHome, "themes", `lasso-${scheme}.json`), "utf8")) as {
+    JSON.parse(readFileSync(join(ompHome, "themes", `throne-${scheme}.json`), "utf8")) as {
       name: string
       colors: Record<string, string>
     }
   await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     checkout: "none",
     harness: "omp",
@@ -1574,7 +1574,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   expect(ompFile("dark").colors.userMessageBg).toBe(exampleTheme.ui.surfaceDim)
   expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
-  const theme = { dark: "lasso-dark", light: "lasso-light" }
+  const theme = { dark: "throne-dark", light: "throne-light" }
   expect(ompFile("dark").name).toBe(theme.dark)
   expect(ompFile("light").name).toBe(theme.light)
   expect(Bun.YAML.parse(readFileSync(join(ompHome, "config.yml"), "utf8"))).toEqual({
@@ -1588,17 +1588,17 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     Bun.YAML.parse(readFileSync(args[args.indexOf("--config") + 1]!, "utf8"))
   const pinned = (name: string) => ({ theme: { dark: name, light: name } })
   expect(palette(argv)).toEqual(pinned(theme.dark))
-  // The shell the agent leaves behind pins omp again through lasso's shim,
+  // The shell the agent leaves behind pins omp again through throne's shim,
   // whatever the terminal emulator answers OSC 11.
   const shellPalette = (run: Record<string, unknown>) => {
     const env = run.env as Record<string, string> | undefined
-    const file = env?.["LASSO_OMP_CONFIG"]
+    const file = env?.["THRONE_OMP_CONFIG"]
     expect(file).toBeString()
     return Bun.YAML.parse(readFileSync(file!, "utf8"))
   }
   expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.dark))
   await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     checkout: "none",
     harness: "omp",
@@ -1607,17 +1607,17 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
   expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
   // A tool launch without a browser inherits the reported scheme once.
-  await tool("create_agent", { project: "lasso", prompt: "go", checkout: "none", harness: "omp" })
+  await tool("create_agent", { project: "throne", prompt: "go", checkout: "none", harness: "omp" })
   const light = runs.at(-1)!
-  expect(light.labels).toMatchObject({ "lasso.scheme": "light" })
+  expect(light.labels).toMatchObject({ "throne.scheme": "light" })
   expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
   expect(shellPalette(light)).toEqual(pinned(theme.light))
   const lightLabels = light.labels as Record<string, string>
-  expect(lightLabels["lasso.ompConfig"]).toBe(
+  expect(lightLabels["throne.ompConfig"]).toBe(
     (light.argv as string[])[(light.argv as string[]).indexOf("--config") + 1],
   )
-  expect(lightLabels["lasso.ompShellConfig"]).toBe(
-    (light.env as Record<string, string>)["LASSO_OMP_CONFIG"],
+  expect(lightLabels["throne.ompShellConfig"]).toBe(
+    (light.env as Record<string, string>)["THRONE_OMP_CONFIG"],
   )
   terminals.push(terminal("t9", { live: true, labels: lightLabels }))
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
@@ -1644,7 +1644,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   await eventually(() => {
     expect(palette(light.argv as string[])).toEqual(pinned(theme.dark))
     expect(shellPalette(light)).toEqual(pinned(theme.dark))
-    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"lasso.scheme":"dark"}}')
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"throne.scheme":"dark"}}')
   })
   const ended = terminal("t5", { live: false, labels: light.labels as Record<string, string> })
   terminals.push(ended)
@@ -1663,11 +1663,11 @@ test("omp keeps both terminal palettes independent of the last screen to report"
 })
 
 test("a screen's reported scheme repaints only the omp agents it launched", async () => {
-  const claudeHome = mkdtempSync(join(tmpdir(), "lasso-claude-home-"))
-  const ompHome = mkdtempSync(join(tmpdir(), "lasso-omp-agent-"))
+  const claudeHome = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "throne-omp-agent-"))
   const { tool, runs, terminals, calls } = await world({ claudeHome, ompHome })
   await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     checkout: "none",
     harness: "omp",
@@ -1677,9 +1677,9 @@ test("a screen's reported scheme repaints only the omp agents it launched", asyn
   const run = runs.at(-1)!
   const argv = run.argv as string[]
   const palette = () => Bun.YAML.parse(readFileSync(argv[argv.indexOf("--config") + 1]!, "utf8"))
-  const light = { theme: { dark: "lasso-light", light: "lasso-light" } }
-  const dark = { theme: { dark: "lasso-dark", light: "lasso-dark" } }
-  expect(run.labels).toMatchObject({ "lasso.screen": "screen-a", "lasso.scheme": "light" })
+  const light = { theme: { dark: "throne-light", light: "throne-light" } }
+  const dark = { theme: { dark: "throne-dark", light: "throne-dark" } }
+  expect(run.labels).toMatchObject({ "throne.screen": "screen-a", "throne.scheme": "light" })
   expect(palette()).toEqual(light)
   terminals.push(terminal("t9", { live: true, labels: run.labels as Record<string, string> }))
   await tool("report_scheme", { scheme: "dark", screen: "screen-b" })
@@ -1687,7 +1687,7 @@ test("a screen's reported scheme repaints only the omp agents it launched", asyn
   await tool("report_scheme", { scheme: "dark", screen: "screen-a" })
   await eventually(() => {
     expect(palette()).toEqual(dark)
-    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"lasso.scheme":"dark"}}')
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"throne.scheme":"dark"}}')
   })
 })
 
@@ -1696,26 +1696,26 @@ test("the new-agent defaults are one record, set field by field and per project"
   expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {}, autoTitle: true })
   const set = await tool("set_agent_defaults", {
     kind: "git",
-    project: "lasso",
-    for_project: "lasso",
+    project: "throne",
+    for_project: "throne",
     base: "origin/main",
     prefix: "alice/",
   })
   expect(set.json()).toEqual({
     kind: "git",
-    project: "/p/exa/lasso",
-    projects: { "/p/exa/lasso": { base: "origin/main", prefix: "alice" } },
+    project: "/p/exa/throne",
+    projects: { "/p/exa/throne": { base: "origin/main", prefix: "alice" } },
   })
   // What is not given stays; null clears.
-  await tool("set_agent_defaults", { for_project: "/p/exa/lasso", prefix: null })
+  await tool("set_agent_defaults", { for_project: "/p/exa/throne", prefix: null })
   expect((await http("GET", "agents/defaults")).json).toEqual({
     kind: "git",
-    project: "/p/exa/lasso",
-    projects: { "/p/exa/lasso": { base: "origin/main" } },
+    project: "/p/exa/throne",
+    projects: { "/p/exa/throne": { base: "origin/main" } },
     autoTitle: true,
   })
   expect((await tool("set_agent_defaults", { base: "main" })).text).toContain("for_project")
-  expect((await tool("set_agent_defaults", { for_project: "lasso", base: "a..b" })).error).toBe(
+  expect((await tool("set_agent_defaults", { for_project: "throne", base: "a..b" })).error).toBe(
     true,
   )
   expect((await tool("set_agent_defaults", { for_project: "missing", base: "main" })).error).toBe(
@@ -1733,8 +1733,8 @@ test("a model profile is never a remembered default", async () => {
 
 test("subagents, fallbacks and a model switched off, over the actions", async () => {
   const { tool, deps, http } = await world()
-  const dir = mkdtempSync(join(tmpdir(), "lasso-models-"))
-  process.env.LASSO_MODELS_FILE = join(dir, "models.json")
+  const dir = mkdtempSync(join(tmpdir(), "throne-models-"))
+  process.env.THRONE_MODELS_FILE = join(dir, "models.json")
   try {
     expect((await tool("list_subagents")).json()).toEqual({ subagents: [], providers: [] })
     await tool("set_subagent", {
@@ -1827,19 +1827,19 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
     expect(claude.models.find((one: { id: string }) => one.id === "haiku").available).toBe(false)
     expect(claude.models.find((one: { id: string }) => one.id === "opus").available).toBe(true)
   } finally {
-    delete process.env.LASSO_MODELS_FILE
+    delete process.env.THRONE_MODELS_FILE
     rmSync(dir, { recursive: true, force: true })
   }
 })
 
-test("an API-credits agent needs the key set, runs lasso's runner in its folder, and is labelled so", async () => {
+test("an API-credits agent needs the key set, runs throne's runner in its folder, and is labelled so", async () => {
   const { tool, runs, terminals } = await world({
     agentMod: async () => "/opt/mod",
     terminals: { transcripts: { session: async () => undefined } } as ApiDeps["terminals"],
   })
-  process.env.LASSO_SDK_DIR = mkdtempSync(join(tmpdir(), "lasso-sdk-actions-"))
+  process.env.THRONE_SDK_DIR = mkdtempSync(join(tmpdir(), "throne-sdk-actions-"))
   const refused = await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     harness: "claude-sdk",
     checkout: "none",
@@ -1847,15 +1847,15 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(refused.text).toContain("Claude API key")
   expect((await tool("set_claude_api", { key: "op://v/item/x y" })).error).toBe(false)
   expect((await tool("set_claude_api", { key: "not a ref!" })).error).toBe(true)
-  process.env.LASSO_TEST_CLAUDE_KEY = "sk-ant-test"
-  await tool("set_claude_api", { key: "env:LASSO_TEST_CLAUDE_KEY" })
+  process.env.THRONE_TEST_CLAUDE_KEY = "sk-ant-test"
+  await tool("set_claude_api", { key: "env:THRONE_TEST_CLAUDE_KEY" })
   expect((await tool("get_claude_api")).json()).toMatchObject({
-    key: "env:LASSO_TEST_CLAUDE_KEY",
+    key: "env:THRONE_TEST_CLAUDE_KEY",
     grantUsd: 200,
     cycleDay: 3,
   })
   const started = await tool("create_agent", {
-    project: "lasso",
+    project: "throne",
     prompt: "go",
     harness: "claude-sdk",
     model: "sonnet",
@@ -1867,13 +1867,13 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(run.argv).not.toContain("--plugin-dir")
   const dir = run.argv.at(-1)!
   expect(JSON.parse(readFileSync(join(dir, "spec.json"), "utf8"))).toEqual({
-    cwd: "/p/exa/lasso",
+    cwd: "/p/exa/throne",
     prompt: "go",
     model: "sonnet",
   })
   expect(readFileSync(join(dir, "key"), "utf8")).toBe("sk-ant-test")
-  expect(run.labels).toMatchObject({ "lasso.kind": "agent", "lasso.harness": "claude-sdk" })
-  expect(run.labels["lasso.sdk"]).toMatch(/^[a-f0-9]{16}$/)
+  expect(run.labels).toMatchObject({ "throne.kind": "agent", "throne.harness": "claude-sdk" })
+  expect(run.labels["throne.sdk"]).toMatch(/^[a-f0-9]{16}$/)
   terminals.push(terminal("t5", { live: false, labels: run.labels }))
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
   expect((runs.at(-1)!.argv as string[]).slice(0, 3)).toEqual([
@@ -1884,20 +1884,20 @@ test("an API-credits agent needs the key set, runs lasso's runner in its folder,
   expect(
     (
       await tool("create_agent", {
-        project: "lasso",
+        project: "throne",
         prompt: "go",
         harness: "claude-sdk",
         profile: "cyber",
       })
     ).error,
   ).toBe(true)
-  delete process.env.LASSO_TEST_CLAUDE_KEY
+  delete process.env.THRONE_TEST_CLAUDE_KEY
 })
 
 test("a route takes the UI's names, and refuses what its schema does not", async () => {
   const { http } = await world()
-  const started = await http("POST", "agents", { cwd: "/p/exa/lasso", prompt: "go" })
-  expect(started).toMatchObject({ status: 200, json: { address: "t9", checkout: "/p/exa/lasso" } })
+  const started = await http("POST", "agents", { cwd: "/p/exa/throne", prompt: "go" })
+  expect(started).toMatchObject({ status: 200, json: { address: "t9", checkout: "/p/exa/throne" } })
   expect((await http("POST", "agents", { cwd: "relative", prompt: "go" })).status).toBe(400)
   expect((await http("POST", "agents", { prompt: 5 })).status).toBe(400)
   expect((await http("POST", "trust", { terminal: "t1" })).status).toBe(409)
@@ -1907,13 +1907,13 @@ test("a route takes the UI's names, and refuses what its schema does not", async
 
 test("bots, their environment and their MCP servers, the same over /api and MCP", async () => {
   const { http, tool, stores } = await world()
-  const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
+  const folder = await mkdtemp(join(tmpdir(), "throne-actions-"))
   await writeFile(
     join(folder, ".mcp.json"),
     JSON.stringify({
       keep: true,
       mcpServers: {
-        "lasso-chat": {
+        "throne-chat": {
           type: "http",
           url: "http://127.0.0.1:1/mcp",
           headers: { Authorization: "Bearer pb_secret" },
@@ -1932,7 +1932,7 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
   // The environment: set over MCP, listed over HTTP, never a value but by reveal.
   await tool("set_bot_env", { name: "jess", key: "ISB_TOKEN", value: "tok" })
   expect((await http("GET", "bots/jess/env")).json).toEqual({
-    env: [{ name: "ISB_TOKEN", secret: true, provider: "lasso" }],
+    env: [{ name: "ISB_TOKEN", secret: true, provider: "throne" }],
   })
   expect((await http("GET", "bots/jess/env/ISB_TOKEN")).json).toEqual({
     name: "ISB_TOKEN",
@@ -1948,7 +1948,7 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
     API_KEY: "(set)",
     MODE: "fast",
   })
-  expect(listed.find((one: { name: string }) => one.name === "lasso-chat").managed).toBe(true)
+  expect(listed.find((one: { name: string }) => one.name === "throne-chat").managed).toBe(true)
   const isb = await http("PUT", "bots/jess/mcp/isb", {
     url: "https://isb.example/mcp",
     headers: { Authorization: "Bearer ${ISB_TOKEN}" },
@@ -1978,11 +1978,11 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
     ).text,
   ).toContain("has no NOT_SET")
   expect(
-    (await tool("set_bot_mcp_server", { name: "jess", server: "lasso-chat", command: "x" })).error,
+    (await tool("set_bot_mcp_server", { name: "jess", server: "throne-chat", command: "x" })).error,
   ).toBe(true)
   const file = JSON.parse(await readFile(join(folder, ".mcp.json"), "utf8"))
   expect(file.keep).toBe(true)
-  expect(file.mcpServers["lasso-chat"].headers.Authorization).toBe("Bearer pb_secret")
+  expect(file.mcpServers["throne-chat"].headers.Authorization).toBe("Bearer pb_secret")
   expect(file.mcpServers.isb).toEqual({
     type: "http",
     url: "https://isb.example/mcp",
@@ -1997,12 +1997,12 @@ test("bots, their environment and their MCP servers, the same over /api and MCP"
 
 test("a bot elsewhere has its store and .mcp.json driven there, through herdr-core", async () => {
   const { tool, calls } = await world()
-  const folder = mkdtempSync(join(tmpdir(), "lasso-actions-far-"))
+  const folder = mkdtempSync(join(tmpdir(), "throne-actions-far-"))
   dirs.push(folder)
   await tool("create_bot", { name: "far", folder, machine: "box", autostart: false })
   await tool("set_bot_env", { name: "far", key: "ISB_TOKEN", value: "tok" })
   expect((await tool("list_bot_env", { name: "far" })).json().env).toEqual([
-    { name: "ISB_TOKEN", secret: true, provider: "lasso" },
+    { name: "ISB_TOKEN", secret: true, provider: "throne" },
   ])
   await tool("set_bot_mcp_server", {
     name: "far",
@@ -2025,7 +2025,7 @@ test("a bot elsewhere has its store and .mcp.json driven there, through herdr-co
 // ---- chat's actions as tools ------------------------------------------------
 
 test("chat's tools go through /api/chat as the administrator", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-actions-chat-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-actions-chat-"))
   dirs.push(dir)
   const chat = new Chat({ db: await database(), dataDir: dir, runnerTickMs: 0 })
   chats.push(chat)
@@ -2061,7 +2061,7 @@ test("Claude Code receives the mod on continue and on resume from Done", async (
   )
   expect(runs.at(-1)).toMatchObject({
     argv: ["claude", "--plugin-dir", "/opt/mod", "--resume", "own", "again"],
-    env: { LASSO_SESSION: "1" },
+    env: { THRONE_SESSION: "1" },
   })
 })
 
@@ -2071,11 +2071,11 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
     terminal("t3", {
       live: false,
       program: null,
-      cwd: "/p/exa/lasso/wt",
+      cwd: "/p/exa/throne/wt",
       labels: {
-        "lasso.kind": "agent",
-        "lasso.title": "fix it",
-        "lasso.checkout": "/p/exa/lasso/wt",
+        "throne.kind": "agent",
+        "throne.title": "fix it",
+        "throne.checkout": "/p/exa/throne/wt",
       },
     }),
   )
@@ -2084,24 +2084,24 @@ test("resume_agent brings a finished agent back in its folder, staying as a shel
   expect(done.json).toEqual({ address: "t9" })
   expect(w.runs.at(-1)).toMatchObject({
     argv: ["claude", "--continue"],
-    cwd: "/p/exa/lasso/wt",
+    cwd: "/p/exa/throne/wt",
     stay: true,
-    labels: { "lasso.kind": "agent", "lasso.title": "fix it", "lasso.checkout": "/p/exa/lasso/wt" },
+    labels: { "throne.kind": "agent", "throne.title": "fix it", "throne.checkout": "/p/exa/throne/wt" },
   })
   expect(w.calls).toContain('terminal.rm {"terminal":"t3"}')
   expect(w.calls.some((one) => one.startsWith("terminal.kill"))).toBe(false)
-  w.terminals.push(terminal("t4", { live: false, labels: { "lasso.kind": "terminal" } }))
+  w.terminals.push(terminal("t4", { live: false, labels: { "throne.kind": "terminal" } }))
   expect((await w.http("POST", "agents/resume", { agent: "t4" })).status).toBe(400)
 })
 
 // ---- the voice workflow's names ------------------------------------------------
 
-test("agents are found as a person names them, by today's lasso's argument names too", async () => {
+test("agents are found as a person names them, by today's throne's argument names too", async () => {
   const { tool, terminals, calls } = await world()
   terminals.push(
     terminal("t2", { title: "Hello from scratch", project: "scratch" }),
     terminal("macmini/t3", { title: "Hello on the mini", labels: {} }),
-    // Started outside lasso (hc run claude): no labels, still an agent by its program.
+    // Started outside throne (hc run claude): no labels, still an agent by its program.
     terminal("t4", { title: "", name: "hcprobe", labels: {}, cwd: "/home/x/hc" }),
   )
   const sent = (await tool("send_agent", { to: "the hello from scratch agent", text: "hi" })).json()
@@ -2158,7 +2158,7 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
   // The agent itself is always mid-turn when it asks: it goes to Done.
   const done = await http("POST", "terminals/park", { agent: "t2", self: true })
   expect(done.status).toBe(200)
-  expect(done.json.parked).toMatchObject({ title: "Stalwart upgrade", cwd: "/p/exa/lasso" })
+  expect(done.json.parked).toMatchObject({ title: "Stalwart upgrade", cwd: "/p/exa/throne" })
   expect((await deps.parked.list()).map((one) => one.title)).toEqual(["Stalwart upgrade"])
   expect(calls).toContain('terminal.kill {"terminal":"t2"}')
 })
@@ -2166,7 +2166,7 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
 test("create_agent takes host, repo and type scratch, and names a scratch folder itself", async () => {
   const { tool, runs } = await world()
   const was = process.env.HOME
-  process.env.HOME = mkdtempSync(join(tmpdir(), "lasso-scratch-home-"))
+  process.env.HOME = mkdtempSync(join(tmpdir(), "throne-scratch-home-"))
   try {
     const made = (
       await tool("create_agent", { type: "scratch", host: "local", prompt: "Say hello" })
@@ -2175,8 +2175,8 @@ test("create_agent takes host, repo and type scratch, and names a scratch folder
     // This machine by its own name is no other machine.
     expect(runs.at(-1)?.on).toBeUndefined()
     expect(
-      (await tool("create_agent", { repo: "exa/lasso", prompt: "x", checkout: "none" })).json(),
-    ).toMatchObject({ checkout: "/p/exa/lasso" })
+      (await tool("create_agent", { repo: "exa/throne", prompt: "x", checkout: "none" })).json(),
+    ).toMatchObject({ checkout: "/p/exa/throne" })
     const remote = await tool("create_agent", {
       type: "scratch",
       cwd: "hello",
@@ -2201,7 +2201,7 @@ test("a tool's other argument names are in its schema, typed as the ones they st
 
 test("a bot gateway grant shares the bot MCP actions without writing a file entry", async () => {
   const { http, tool } = await world()
-  const folder = await mkdtemp(join(tmpdir(), "lasso-actions-"))
+  const folder = await mkdtemp(join(tmpdir(), "throne-actions-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await gatewayContext.run({ user: "local-owner" }, async () => {
     const saved = await http("PUT", "gateway/servers/docs", {
@@ -2224,7 +2224,7 @@ test("a bot gateway grant shares the bot MCP actions without writing a file entr
 })
 
 async function grantedWorld(extra: Partial<ApiDeps> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "lasso-gateway-"))
+  const root = mkdtempSync(join(tmpdir(), "throne-gateway-"))
   const cwd = join(root, "work")
   const skill = join(root, "gateway-skills", "summarize")
   mkdirSync(skill, { recursive: true })
@@ -2310,7 +2310,7 @@ test("a prompt never follows a bare variadic flag, on create and on a fork", asy
       },
     } as unknown as ApiDeps["terminals"],
   })
-  terminals[0] = terminal("t1", { cwd, labels: { "lasso.kind": "agent" } })
+  terminals[0] = terminal("t1", { cwd, labels: { "throne.kind": "agent" } })
   for (const args of [
     { cwd, prompt: "look it up" },
     { fork: true, caller: "t1", prompt: "go on" },
@@ -2328,7 +2328,7 @@ test("a prompt never follows a bare variadic flag, on create and on a fork", asy
 const agentEntry = (path: string) => ({
   type: "http",
   url: `http://127.0.0.1:8390/gw/${path}/mcp`,
-  headers: { "X-Lasso-Terminal": "${HC_TERMINAL_ID}" },
+  headers: { "X-Throne-Terminal": "${HC_TERMINAL_ID}" },
 })
 
 test("a local Claude agent still gets its gateway servers, in a private file, and another machine none", async () => {
@@ -2338,7 +2338,7 @@ test("a local Claude agent still gets its gateway servers, in a private file, an
   expect(runs.at(-1)?.env).toMatchObject({ MCP_PROTOCOL_NEGOTIATION: "auto" })
   const dir = join(deps.agentStateDir!, "agent-mcp")
   expect(statSync(dir).mode & 0o777).toBe(0o700)
-  // Week-old files go, lasso 10.37's too; a newer one of its stays for the shell that names it.
+  // Week-old files go, throne 10.37's too; a newer one of its stays for the shell that names it.
   const before = join(deps.agentStateDir!, "agent-browsers")
   mkdirSync(before, { recursive: true })
   const files = [join(dir, "agent-old.json"), join(before, "agent-old.json")]
@@ -2420,7 +2420,7 @@ test("omp discovers granted servers without dirtying git and loads skill directo
   expect(git("status", "--porcelain")).toBe("")
   expect(runs.at(-1)?.argv).toContain(`--skill=${skill}`)
   terminals.push(
-    terminal("t5", { cwd, live: false, labels: { "lasso.kind": "agent", "lasso.harness": "omp" } }),
+    terminal("t5", { cwd, live: false, labels: { "throne.kind": "agent", "throne.harness": "omp" } }),
   )
   await registry.set({ principal: "agent:t5", kind: "skill", target: "summarize", tools: null })
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -2480,7 +2480,7 @@ test("a bot sees grant conflicts, written entries and pending removals without r
     terminals.push(
       terminal("t6", {
         cwd,
-        labels: { "lasso.kind": "bot", "lasso.bot": name, "lasso.gatewayServers": "skills" },
+        labels: { "throne.kind": "bot", "throne.bot": name, "throne.gatewayServers": "skills" },
       }),
     )
     const live = (await tool("list_bot_mcp_servers", { name })).json().servers
@@ -2554,9 +2554,9 @@ test("bot listings report invalid files, inherited entries and running defaults,
   terminals.push(
     terminal("t7", {
       labels: {
-        "lasso.kind": "bot",
-        "lasso.bot": name,
-        "lasso.gatewayServers": "docs,notion,skills",
+        "throne.kind": "bot",
+        "throne.bot": name,
+        "throne.gatewayServers": "docs,notion,skills",
       },
     }),
   )
@@ -2599,7 +2599,7 @@ test("connected fleet refresh drops orphan grants and empty custom modes while p
   await eventually(() => expect(registry.custom()).toEqual(["agent:t1", "agent:t2", "agent:t3"]))
   expect(registry.grants().some((g) => g.principal === "agent:t2")).toBe(true)
   terminals.splice(0, 2)
-  lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
+  throneActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
   await eventually(() => expect(registry.custom()).toEqual(["agent:t3"]))
 })
 
@@ -2618,7 +2618,7 @@ test("omp unions live launch snapshots, releases on delete and cleans up after a
     terminals.push(
       terminal(result.json().address, {
         cwd,
-        labels: { "lasso.kind": "agent", "lasso.harness": "omp" },
+        labels: { "throne.kind": "agent", "throne.harness": "omp" },
       }),
     )
   }
@@ -2630,7 +2630,7 @@ test("omp unions live launch snapshots, releases on delete and cleans up after a
   terminals.splice(1)
   // Done once every launch record of a terminal no longer live is released.
   const reconcile = async () => {
-    lassoActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
+    throneActions({ ...deps, watchFleet: (listener) => listener(deps.fleet()) })
     const live = new Set(terminals.filter((t) => t.live).map((t) => t.address))
     await eventually(async () => {
       const rows = await deps.store.all<{ address: string }>("SELECT address FROM omp_projects")
@@ -2671,7 +2671,7 @@ test("default agents receive enabled servers and local skills, and resumes use t
       terminal("t5", {
         cwd,
         live: false,
-        labels: { "lasso.kind": "agent", "lasso.harness": harness },
+        labels: { "throne.kind": "agent", "throne.harness": harness },
       }),
     )
     expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
@@ -2801,9 +2801,9 @@ test("an agent launched with development channels resumes with them and answers 
   })
   const first = {
     labels: {
-      "lasso.kind": "agent",
-      "lasso.devChannels": JSON.stringify(["server:proto-notes", "plugin:notes@market"]),
-      "lasso.mcpConfig": "/work/notes.json",
+      "throne.kind": "agent",
+      "throne.devChannels": JSON.stringify(["server:proto-notes", "plugin:notes@market"]),
+      "throne.mcpConfig": "/work/notes.json",
     },
   }
   terminals.push(terminal("t9", { labels: first.labels }))
@@ -2849,7 +2849,7 @@ test("an agent launched with development channels resumes with them and answers 
   expect(pressed).toEqual(['t9 ["enter"]'])
 })
 
-test("create_agent loads no channels and has lasso answer the trust dialog in its folder", async () => {
+test("create_agent loads no channels and has throne answer the trust dialog in its folder", async () => {
   const pressed: Array<string> = []
   const { tool, runs } = await world({
     channelConfirm: { every: 1, tries: 3 },
@@ -2868,8 +2868,8 @@ test("create_agent loads no channels and has lasso answer the trust dialog in it
   expect(made.error).toBe(false)
   const run = runs[0] as { argv: Array<string>; labels: Record<string, string> }
   expect(run.argv).toEqual(["claude", "go"])
-  expect(run.labels["lasso.devChannels"]).toBeUndefined()
-  expect(run.labels["lasso.trusted"]).toBe("/work")
+  expect(run.labels["throne.devChannels"]).toBeUndefined()
+  expect(run.labels["throne.trusted"]).toBe("/work")
   await Bun.sleep(20)
   expect(pressed).toEqual([])
 })
@@ -2915,7 +2915,7 @@ test("archived resume stays live and bound when moving Pages fails", async () =>
   })
   await registry.set({ principal: "agent:t5", kind: "server", target: "notion", tools: ["read"] })
   const parked = await deps.parked.park(
-    terminal("t5", { cwd, labels: { "lasso.kind": "agent", "lasso.shareOwner": "old" } }),
+    terminal("t5", { cwd, labels: { "throne.kind": "agent", "throne.shareOwner": "old" } }),
   )
   expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
   expect(attempted).toBe(true)

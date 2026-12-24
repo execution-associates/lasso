@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto"
-import { askUrlOf } from "@lasso/protocol"
+import { askUrlOf } from "@throne/protocol"
 import {
   type AdminOverview,
   type Ask,
@@ -18,7 +18,7 @@ import {
   type PushPayload,
   type ReplyRequest,
   type HistoryReadRequest,
-} from "@lasso/chat-protocol"
+} from "@throne/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
 import { Files } from "./files.ts"
 import { cleanAttr, cleanText, hashToken, neutralizeBody, newId, newToken, oneLine } from "./ids.ts"
@@ -26,7 +26,7 @@ import { Jobs } from "./jobs.ts"
 import { type Db, isConflict } from "./pg.ts"
 import { isZone, minuteOfDay, nextClockTime } from "./tz.ts"
 
-/** Something that went through chat, for whoever keeps a log of it (lasso's log/log.ts). */
+/** Something that went through chat, for whoever keeps a log of it (throne's log/log.ts). */
 export interface Passed {
   readonly kind: "push" | "message"
   readonly source: string
@@ -157,11 +157,11 @@ export interface BotEventRow {
   created_at: string
 }
 
-/** An event one of a bot's other MCP servers hands lasso to pass on (`POST /hooks/bots/<bot>`). */
+/** An event one of a bot's other MCP servers hands throne to pass on (`POST /hooks/bots/<bot>`). */
 export interface ExternalEvent {
   /** The server it came from, such as `gmail-channel`. */
   source: string
-  /** The pushing process, when it says: how lasso ties it to the bot's server. */
+  /** The pushing process, when it says: how throne ties it to the bot's server. */
   pid?: number
   /** The server's own id for it: the same event pushed again is kept once. */
   id: string
@@ -173,7 +173,7 @@ export interface ChannelBeat {
   source: string
   /** Its process id, 0 when it does not say. */
   pid: number
-  /** Events it holds that lasso has not taken yet, null when it does not count them. */
+  /** Events it holds that throne has not taken yet, null when it does not count them. */
   pending: number | null
   /** How long the oldest of them has waited, ms; null when none or not counted. */
   oldest_ms: number | null
@@ -1763,7 +1763,7 @@ export class Store {
    * rest are `duplicate`, so it reaches the bot's session once.
    */
   /**
-   * A channel server checking in: it reached lasso now, and says what it
+   * A channel server checking in: it reached throne now, and says what it
    * still holds undelivered, if it counts that. No event; nothing wakes.
    */
   async channelBeat(botId: string, beat: ChannelBeat): Promise<void> {
@@ -1823,7 +1823,7 @@ export class Store {
         this.iso(),
       )
     ).changes
-    // A push is a channel reaching lasso as much as a check-in is.
+    // A push is a channel reaching throne as much as a check-in is.
     await this.db.run(
       `INSERT INTO chat_channel_seen (bot_id, source, pid, pushed_at) VALUES (?, ?, ?, ?)
          ON CONFLICT (bot_id, source, pid) DO UPDATE SET pushed_at = excluded.pushed_at`,
@@ -2462,11 +2462,11 @@ interface AskCloseRow {
 
 /** A repeated answer reads the ask as it is; anything else on a closed ask is refused. */
 /**
- * Names lasso as closing the asks this transaction closes, on their bot's
- * behalf, and why: the ask event log's trigger reads it (lasso's schema.ts).
+ * Names throne as closing the asks this transaction closes, on their bot's
+ * behalf, and why: the ask event log's trigger reads it (throne's schema.ts).
  */
 async function askedBy(db: Db, reason: string): Promise<void> {
-  await db.get("SELECT set_config('lasso.ask_by', ?, true) AS v", `lasso:${reason}`)
+  await db.get("SELECT set_config('lasso.ask_by', ?, true) AS v", `throne:${reason}`)
 }
 
 function sameAnswer(row: AskRow, req: { choice?: string; other?: string }): Ask {

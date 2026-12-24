@@ -172,7 +172,7 @@ const todoSnapshot = (message: Json) => {
   const phases = message.details.phases
   if (!Array.isArray(phases)) return {}
   return {
-    lasso_todos: phases.flatMap((phase) => {
+    throne_todos: phases.flatMap((phase) => {
       if (!isObject(phase) || !Array.isArray(phase.tasks)) return []
       const name = str(phase.name)
       return phase.tasks.filter(isObject).map((task) => ({
@@ -228,7 +228,7 @@ const endedJobs = (jobs: ReadonlyArray<{ id: string; status: string }>): Readonl
   return jobs.flatMap(({ id, status }) => {
     if (!status || unfinished[status] || seen.has(id)) return []
     seen.add(id)
-    return [{ type: "lasso-agent-end", id, status }]
+    return [{ type: "throne-agent-end", id, status }]
   })
 }
 
@@ -300,7 +300,7 @@ export function ompToClaude(record: unknown): ReadonlyArray<Json> {
       },
     ]
   if (record.type === "custom" && record.customType === "session_exit")
-    return [{ type: "lasso-agents-end" }]
+    return [{ type: "throne-agents-end" }]
   if (record.type === "custom" && record.customType === "job_result") {
     const data = isObject(record.data) ? record.data : undefined
     const result = data && isObject(data.result) ? data.result : undefined
@@ -384,7 +384,7 @@ export function ompToClaude(record: unknown): ReadonlyArray<Json> {
                 content: userBlocks(message.content),
                 is_error: message.isError === true,
                 ...todoSnapshot(message),
-                ...(launched ? { lasso_agents: jobs.map(({ id, text }) => ({ id, text })) } : {}),
+                ...(launched ? { throne_agents: jobs.map(({ id, text }) => ({ id, text })) } : {}),
               },
             ],
           },

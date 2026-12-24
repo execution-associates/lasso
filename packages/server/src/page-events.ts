@@ -1,4 +1,4 @@
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { eventBatchBytes, type EventItem, type EventProvider } from "./event-delivery.ts"
 import {
   validatedEvent,
@@ -64,7 +64,7 @@ const clean = (text: string) => text.replace(/[\p{Cc}\u2028\u2029]/gu, " ").trim
 const promptJson = (json: string) => json.replaceAll("@", "\\u0040")
 
 export function pageEventLine(title: string, event: PageEvent & { count?: number | null }): string {
-  const prefix = `[lasso page] ${promptJson(JSON.stringify(clean(title)))} (${clean(event.id)}) ${clean(event.name)}`
+  const prefix = `[throne page] ${promptJson(JSON.stringify(clean(title)))} (${clean(event.id)}) ${clean(event.name)}`
   const who = `by ${promptJson(clean(event.who))}`
   if (event.count) return `${prefix} ×${event.count} ${who}`
   const data = JSON.stringify(event.data ?? null, (_, value) =>
@@ -234,7 +234,7 @@ export class PageEvents implements PageEventSink {
       address,
     )
     if (!row?.n) return undefined
-    const line = `[lasso page] ${row.n} earlier ${row.n === 1 ? "event is" : "events are"} held. Read ${row.n === 1 ? "it" : "them"} with page_events.`
+    const line = `[throne page] ${row.n} earlier ${row.n === 1 ? "event is" : "events are"} held. Read ${row.n === 1 ? "it" : "them"} with page_events.`
     return { line, through: row.through }
   }
 

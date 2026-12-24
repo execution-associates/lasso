@@ -2,14 +2,14 @@
  * The notifier: sends what the store queued in `notifications` to each of the
  * person's subscribed devices, through whichever transport a subscription
  * names. Web Push (RFC 8030, 8291, 8292) is chat's own, written on WebCrypto
- * with no dependency; a host adds others (lasso's APNs, for its iPhone app),
+ * with no dependency; a host adds others (throne's APNs, for its iPhone app),
  * each reading a subscription's three fields as it defines them.
  *
  * An endpoint is a bearer capability to push to a device: it is never
  * returned, never logged, and deleted only when its push service answers 404
  * or 410.
  */
-import type { PushPayload } from "@lasso/chat-protocol"
+import type { PushPayload } from "@throne/chat-protocol"
 import { invalid } from "./errors.ts"
 import type { DeviceAuth, Store } from "./store.ts"
 
@@ -37,7 +37,7 @@ export interface PushOptions {
   pushFetch?: typeof fetch
   /**
    * Whether a device takes this notification: the host's own choice per
-   * device (lasso's admin devices choose by kind). Every device does when unset.
+   * device (throne's admin devices choose by kind). Every device does when unset.
    */
   deviceAccepts?: (deviceId: string, payload: PushPayload) => boolean | Promise<boolean>
   /** Transports besides Web Push, by the name a subscription's `transport` holds. */

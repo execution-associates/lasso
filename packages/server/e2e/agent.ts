@@ -1,21 +1,21 @@
 import assert from "node:assert/strict"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
-import { mcpHeaders, modernParams, type Parked } from "@lasso/protocol"
+import { mcpHeaders, modernParams, type Parked } from "@throne/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
 import {
   askEvent,
   askEvents,
   chooseMenu,
   installCli,
-  installLasso,
-  lasso,
+  installThrone,
+  throne,
   type System,
 } from "./system.ts"
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
-  await installLasso(s.home)
+  await installThrone(s.home)
   const { page, base } = s
   const shown = (text: string) =>
     page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
@@ -32,7 +32,7 @@ export async function run(s: System) {
 
   // Discover and enumerate the real action table before calling it, without a session.
   for (const method of ["server/discover", "tools/list"]) {
-    const params = modernParams({}, { name: "lasso-e2e", version: "1" })
+    const params = modernParams({}, { name: "throne-e2e", version: "1" })
     const response = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: mcpHeaders(method, params),
@@ -47,7 +47,7 @@ export async function run(s: System) {
   // A job that starts on every change of an agent's ask, and answers what it was given.
   await s.tool("create_job", {
     name: "ask watcher",
-    code: `import { job } from "lasso/jobs"\nexport default job({ async run({ input }) { return input } })\n`,
+    code: `import { job } from "throne/jobs"\nexport default job({ async run({ input }) { return input } })\n`,
   })
   await s.tool("add_trigger", {
     job: "ask watcher",
@@ -74,7 +74,7 @@ export async function run(s: System) {
   await send("Report the weather")
   await shown("Echo Report the weather")
 
-  // What another mod draws at Claude Code's prompt, as the lasso mod mirrors it, stands
+  // What another mod draws at Claude Code's prompt, as the throne mod mirrors it, stands
   // by the Chat's composer: its picture and its words, gone when the mod puts it away.
   const [registered] = await readdir(`${s.home}/.claude/sessions`)
   const petOwner = JSON.parse(
@@ -143,10 +143,10 @@ export async function run(s: System) {
 
   // The link a tool gives is at the public host name, and its path is this agent's page.
   const publicName = (value: string) =>
-    s.api("server-settings/access", { settings: { LASSO_PUBLIC_HOSTNAME: value } }, "PUT")
-  await publicName("lasso.example.test")
+    s.api("server-settings/access", { settings: { THRONE_PUBLIC_HOSTNAME: value } }, "PUT")
+  await publicName("throne.example.test")
   const { url } = await s.tool<{ url: string }>("get_agent", { agent: address })
-  assert.equal(url, `https://lasso.example.test/agent/${address}`)
+  assert.equal(url, `https://throne.example.test/agent/${address}`)
   await page.goto(`${base}/agents`)
   await page.goto(base + new URL(url).pathname)
   await shown("Echo Report the weather")
@@ -184,7 +184,7 @@ export async function run(s: System) {
       )
     }, "the permission prompt's ask")
   }
-  // Allowed from the Inbox: lasso presses Yes in the terminal.
+  // Allowed from the Inbox: throne presses Yes in the terminal.
   const allowed = await permit("rm -rf harbor-cache")
   expect(allowed).toMatchObject({
     agent: { source: "hook" },
@@ -196,7 +196,7 @@ export async function run(s: System) {
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
   await shown("Allowed rm -rf harbor-cache")
-  // Still asked once lasso restarts under it, and denied from the Inbox: lasso presses No.
+  // Still asked once throne restarts under it, and denied from the Inbox: throne presses No.
   const kept = await permit("rm -rf harbor-tmp")
   await s.restart()
   await page.goto(`${base}/agent/${address}`)
@@ -226,7 +226,7 @@ export async function run(s: System) {
     false,
   )
 
-  // `ASK:` files with `lasso-ask`, `LASSO ASK:` with `lasso ask`.
+  // `ASK:` files with `throne-ask`, `THRONE ASK:` with `throne ask`.
   async function ask(question: string, prefix = "ASK") {
     await send(`${prefix}: ${question}`)
     return s.until(async () => {
@@ -246,40 +246,40 @@ export async function run(s: System) {
   // answer instead of also pushing it, so exercise that with a separate ask.
   const pushed = await ask("Which deployment lane should I use?")
   await answer("y")
-  const receipt = `Acknowledged: [lasso inbox] ${pushed.id} answered alpha Alpha`
+  const receipt = `Acknowledged: [throne inbox] ${pushed.id} answered alpha Alpha`
   await shown(receipt)
   const { asks } = await s.api<{ asks: AgentAskView[] }>("agent-asks?state=closed")
   assert.equal(asks.find((one) => one.id === pushed.id)?.answer?.choice, "alpha")
-  // `lasso-ask-wait`, the link's name, prints the same line for a settled ask.
-  const waited = await lasso(s, ["lasso-ask-wait", pushed.id])
+  // `throne-ask-wait`, the link's name, prints the same line for a settled ask.
+  const waited = await throne(s, ["throne-ask-wait", pushed.id])
   assert.equal(waited.code, 0)
   assert.equal(waited.out, `${pushed.id} answered alpha Alpha\n`)
 
-  // A pull: `lasso ask wait` prints the line once the person answers, and exits.
-  const pulled = await ask("Which lane should I reserve?", "LASSO ASK")
+  // A pull: `throne ask wait` prints the line once the person answers, and exits.
+  const pulled = await ask("Which lane should I reserve?", "THRONE ASK")
   const waitUrl = `${base}/api/agent-asks/${pulled.id}/wait`
   assert.equal((await fetch(`${waitUrl}?timeout=0`)).status, 204)
   const [delivered] = await Promise.all([
-    lasso(s, ["lasso", "ask", "wait", pulled.id]),
+    throne(s, ["throne", "ask", "wait", pulled.id]),
     answer("d"),
   ])
   assert.equal(delivered.code, 0)
   assert.equal(delivered.out, `${pulled.id} answered beta Beta\n`)
   // The agent reads it as it stands, as its own terminal.
-  const status = await lasso(s, ["lasso", "ask", "get", pulled.id], { HC_TERMINAL_ID: address })
+  const status = await throne(s, ["throne", "ask", "get", pulled.id], { HC_TERMINAL_ID: address })
   expect(JSON.parse(status.out)).toMatchObject({ state: "answered", choice: "beta", text: "Beta" })
-  const others = await lasso(s, ["lasso-ask", "get", pulled.id], { HC_TERMINAL_ID: "t0" })
+  const others = await throne(s, ["throne-ask", "get", pulled.id], { HC_TERMINAL_ID: "t0" })
   assert.equal(others.code, 1)
   expect(JSON.parse(others.out)).toEqual({ error: "you have no ask with that id" })
 
-  // `lasso mcp`: this lasso's own tools as a command line, its answers JSON.
-  const tools = await lasso(s, ["lasso", "mcp", "--compact"])
+  // `throne mcp`: this throne's own tools as a command line, its answers JSON.
+  const tools = await throne(s, ["throne", "mcp", "--compact"])
   assert.equal(tools.code, 0, tools.err)
   expect(JSON.parse(tools.out)).toEqual(expect.arrayContaining(["create-job", "list-runs"]))
-  const help = await lasso(s, ["lasso", "mcp", "get-job", "--help"])
+  const help = await throne(s, ["throne", "mcp", "get-job", "--help"])
   expect(help.out).toContain("--job str (required)")
-  const job = await lasso(s, [
-    "lasso",
+  const job = await throne(s, [
+    "throne",
     "mcp",
     "--url",
     `${base}/mcp`,
@@ -289,13 +289,13 @@ export async function run(s: System) {
   ])
   assert.equal(job.code, 0, job.err)
   expect(JSON.parse(job.out)).toMatchObject({ job: { name: "ask watcher" } })
-  const missing = await lasso(s, ["lasso", "mcp", "get-job", "--job", "no such job"])
+  const missing = await throne(s, ["throne", "mcp", "get-job", "--job", "no such job"])
   assert.equal(missing.code, 1)
-  expect(missing.err).toContain("lasso mcp:")
+  expect(missing.err).toContain("throne mcp:")
 
   // omp's radio labels can include the entire explanation, not just a title.
   const label = `Use the native workspace. ${"Keep shared mail and calendar together. ".repeat(5)}Include booking.`
-  const headers = { "x-lasso-terminal": address, "content-type": "application/json" }
+  const headers = { "x-throne-terminal": address, "content-type": "application/json" }
   const mine = `${base}/api/agent-asks/mine`
   const filed = await fetch(mine, {
     method: "POST",
@@ -318,7 +318,7 @@ export async function run(s: System) {
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
   await askEvent(s.home, ask_id, "answered")
-  const result = await fetch(`${mine}/${ask_id}`, { headers: { "x-lasso-terminal": address } })
+  const result = await fetch(`${mine}/${ask_id}`, { headers: { "x-throne-terminal": address } })
   expect(await result.json()).toMatchObject({ state: "answered", choice: "o0", text: label })
 
   // A dialog of several questions (omp's form, Claude Code's AskUserQuestion)
@@ -342,7 +342,7 @@ export async function run(s: System) {
   }
   // The first is long: on Now its card stays within 60% of the screen, so it
   // never pushes what follows out of sight.
-  const long = `Which vaults should lasso sync?${" Every vault has its own owner.".repeat(100)}`
+  const long = `Which vaults should throne sync?${" Every vault has its own owner.".repeat(100)}`
   const vaults = await fileQuestion(0, long, [
     { id: "o0", label: "titan + Agents" },
     { id: "o1", label: "titan only" },
@@ -411,7 +411,7 @@ export async function run(s: System) {
   assert.equal(connected.delivery, "push")
   const beside = `[data-pane-ask="${connected.ask_id}"]`
   await press(`${beside} .card-choices button`)
-  await shown(`Acknowledged: [lasso inbox] ${connected.ask_id} answered north North pier`)
+  await shown(`Acknowledged: [throne inbox] ${connected.ask_id} answered north North pier`)
 
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
@@ -485,7 +485,7 @@ export async function run(s: System) {
   expect(change(dropped.id, "dismissed")).toMatchObject({ source: "agent" })
 
   // Closed with ctrl+c and started again by hand in the shell it leaves, the
-  // session has lasso's mod (and so ask_user) again.
+  // session has throne's mod (and so ask_user) again.
   await Bun.$`hc keys ${address} ctrl+c`.env(s.env).quiet()
   const running = (program: string) =>
     s.until(async () => {
@@ -556,7 +556,7 @@ export async function run(s: System) {
   await openPage(`${sketch}/tide buddy.html`)
   await drawn("Buddy reacted 8")
 
-  // A page's text can be read in a light and a dark lasso, whether or not it
+  // A page's text can be read in a light and a dark throne, whether or not it
   // names a color scheme: the frame's pixels hold both dark and light ones.
   const contrast = async () => {
     const frame = await page.$(`${visible} iframe.page-frame`)
@@ -593,7 +593,7 @@ export async function run(s: System) {
         scheme,
       )
       await drawn(`Tide ${name}`)
-      // The frame stays in lasso's scheme: a page's own dark theme is not forced light.
+      // The frame stays in throne's scheme: a page's own dark theme is not forced light.
       const framed = `${visible} iframe.page-frame`
       assert.equal(await page.$eval(framed, (one) => getComputedStyle(one).colorScheme), scheme)
       await s.until(async () => (await contrast()) > 128, `readable ${name} page in ${scheme}`)

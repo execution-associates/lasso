@@ -1,6 +1,6 @@
 import { Schema as S } from "effect"
 import ipaddr from "ipaddr.js"
-import { action, ActionError, type LassoAction } from "../../actions.ts"
+import { action, ActionError, type ThroneAction } from "../../actions.ts"
 import { BotToolTokens } from "../../bot-tools.ts"
 import { admin, gatewayContext } from "../http.ts"
 import { type Caller, owner, secureURL } from "../registry.ts"
@@ -21,7 +21,7 @@ function destination(value: string, origin = false) {
   return url.origin
 }
 
-export function policyActions(rt: Runtime): LassoAction[] {
+export function policyActions(rt: Runtime): ThroneAction[] {
   return [
     action({
       name: "set_mcp_event_policy",
@@ -153,7 +153,7 @@ function granted(
     return !webhook && caller.user === owner.user
   }
   // Whoever may use a server may take its events; sending them to an address outside is granted.
-  // Lasso's own tell of every agent and job, which a bot is otherwise not shown: granted by name.
+  // Throne's own tell of every agent and job, which a bot is otherwise not shown: granted by name.
   if (
     !webhook &&
     openTo(p, caller.principal) &&

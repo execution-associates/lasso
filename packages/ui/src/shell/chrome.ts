@@ -1,6 +1,6 @@
 // The browser's own chrome in the active theme's colour: the page root's
 // background (what shows above the app, under an iPhone's status bar when
-// lasso is on the home screen, and past the ends of an overscroll) and the
+// throne is on the home screen, and past the ends of an overscroll) and the
 // `theme-color` a browser tints its bar with. The theme's colours are set on
 // `.app`, which the root cannot read, so this mirrors them up.
 import { Mount } from "@effect/ui"
@@ -9,7 +9,7 @@ import { request } from "../client.ts"
 import { remembered, remember } from "../storage.ts"
 
 /** This browser's stable id across reloads, so one screen's scheme change repaints only its agents. */
-const screenKey = "lasso.screen"
+const screenKey = "throne.screen"
 const kept = remembered(screenKey)
 export const screenId =
   kept ??
@@ -39,7 +39,7 @@ const paint = (color: string, scheme: string) => {
 }
 
 /**
- * Tells lasso the scheme this screen shows, when it changes and when the
+ * Tells throne the scheme this screen shows, when it changes and when the
  * screen comes back to the front: Claude Code's theme follows the last one
  * reported (server claude-theme.ts). Best effort; a missed one is sent again.
  */

@@ -298,7 +298,7 @@ test("a running task result lists its agents for the chat, with no private paylo
     tool_use_id: "c3",
     is_error: false,
     content: [{ type: "text", text: "Spawned 2 background agents." }],
-    lasso_agents: [
+    throne_agents: [
       { id: "Alpha", text: "Fix the parser" },
       { id: "Beta", text: "Write tests" },
     ],
@@ -315,17 +315,17 @@ test("a running task with no progress list still names the job it started", () =
       details: { async: { type: "task", state: "running", jobId: "Solo" } },
     },
   }) as Array<{ message: { content: Array<Record<string, unknown>> } }>
-  expect(record!.message.content[0]).toMatchObject({ lasso_agents: [{ id: "Solo", text: "" }] })
+  expect(record!.message.content[0]).toMatchObject({ throne_agents: [{ id: "Solo", text: "" }] })
 })
 
 test("a finished task result writes each agent's end, once, and lists no running agents", () => {
   const records = ompToClaude(finishedTask)
   expect(records.slice(1)).toEqual([
-    { type: "lasso-agent-end", id: "Alpha", status: "completed" },
-    { type: "lasso-agent-end", id: "Beta", status: "failed" },
+    { type: "throne-agent-end", id: "Alpha", status: "completed" },
+    { type: "throne-agent-end", id: "Beta", status: "failed" },
   ])
   const [started] = records as Array<{ message: { content: Array<Record<string, unknown>> } }>
-  expect(started!.message.content[0]).not.toHaveProperty("lasso_agents")
+  expect(started!.message.content[0]).not.toHaveProperty("throne_agents")
 })
 
 test("a task job's result closes it; shells and running jobs are left alone", () => {
@@ -353,8 +353,8 @@ test("a task job's result closes it; shells and running jobs are left alone", ()
     },
   }
   expect(ompToClaude(jobResult)).toEqual([
-    { type: "lasso-agent-end", id: "Alpha", status: "completed" },
-    { type: "lasso-agent-end", id: "Beta", status: "failed" },
+    { type: "throne-agent-end", id: "Alpha", status: "completed" },
+    { type: "throne-agent-end", id: "Beta", status: "failed" },
   ])
   expect(
     ompToClaude({
@@ -389,8 +389,8 @@ test("an async-result closes its task jobs, including ones written before status
       },
     }),
   ).toEqual([
-    { type: "lasso-agent-end", id: "Alpha", status: "completed" },
-    { type: "lasso-agent-end", id: "Beta", status: "failed" },
+    { type: "throne-agent-end", id: "Alpha", status: "completed" },
+    { type: "throne-agent-end", id: "Beta", status: "failed" },
   ])
   expect(
     ompToClaude({
@@ -399,7 +399,7 @@ test("an async-result closes its task jobs, including ones written before status
       id: "am2",
       details: { jobs: [{ jobId: "Old", type: "task", label: "Old", durationMs: 9 }] },
     }),
-  ).toEqual([{ type: "lasso-agent-end", id: "Old", status: "completed" }])
+  ).toEqual([{ type: "throne-agent-end", id: "Old", status: "completed" }])
 })
 
 test("a wait result keeps its output and closes the task jobs it saw finish", () => {
@@ -435,7 +435,7 @@ test("a wait result keeps its output and closes the task jobs it saw finish", ()
       ],
     },
   })
-  expect(records.slice(1)).toEqual([{ type: "lasso-agent-end", id: "Alpha", status: "completed" }])
+  expect(records.slice(1)).toEqual([{ type: "throne-agent-end", id: "Alpha", status: "completed" }])
 })
 
 test("a session that exits ends whatever its agents were still running", () => {
@@ -445,11 +445,11 @@ test("a session that exits ends whatever its agents were still running", () => {
       customType: "session_exit",
       data: { kind: "signal", reason: "sighup", recordedAt: "2026-12-12T18:45:00Z" },
     }),
-  ).toEqual([{ type: "lasso-agents-end" }])
+  ).toEqual([{ type: "throne-agents-end" }])
 })
 
 test("the shell names a process's session: its open file, else its folder's newest bucket file started after it", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-omp-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-omp-"))
   const work = join(home, "scratch", "proj")
   await mkdir(work, { recursive: true })
   const proc = Bun.spawn(["sleep", "30"], { cwd: work })
@@ -483,7 +483,7 @@ test("the shell names a process's session: its open file, else its folder's newe
 })
 
 test("a subagent's file held open before the session's own is passed over for the session's", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-omp-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-omp-"))
   const bucket = join(home, ".omp", "agent", "sessions", "-proj")
   const id = "2026-12-12T04-26-55-890Z_01a26881-0612"
   await mkdir(join(bucket, id), { recursive: true })
@@ -505,7 +505,7 @@ test("a subagent's file held open before the session's own is passed over for th
 })
 
 test("ask routing reads the live omp import, not chat's cached session or mentions after import", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lasso-import-"))
+  const home = await mkdtemp(join(tmpdir(), "throne-import-"))
   const bucket = join(home, ".omp", "agent", "sessions", "-proj")
   await mkdir(bucket, { recursive: true })
   let path = join(bucket, "old.jsonl")
@@ -602,7 +602,7 @@ test("omp todo results carry the current phases, not just the operation that cha
     message: {
       content: [
         {
-          lasso_todos: [
+          throne_todos: [
             { ...read, phase: "Plan" },
             { ...fix, phase: "Build" },
           ],
@@ -610,6 +610,6 @@ test("omp todo results carry the current phases, not just the operation that cha
       ],
     },
   })
-  expect(snapshot([])).toMatchObject({ message: { content: [{ lasso_todos: [] }] } })
-  expect(snapshot([], true)).not.toHaveProperty("message.content.0.lasso_todos")
+  expect(snapshot([])).toMatchObject({ message: { content: [{ throne_todos: [] }] } })
+  expect(snapshot([], true)).not.toHaveProperty("message.content.0.throne_todos")
 })

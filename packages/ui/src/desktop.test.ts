@@ -1,4 +1,4 @@
-import { defaultKinds, type Terminal } from "@lasso/protocol"
+import { defaultKinds, type Terminal } from "@throne/protocol"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   allowNotifications,
@@ -227,7 +227,7 @@ describe("newTabHref", () => {
   it("leaves a download to the app, even clicked with a modifier", () => {
     expect(
       newTabHref(
-        click(`<a data-hit href="https://lasso.example/api/file/raw?download=1" download>x</a>`, {
+        click(`<a data-hit href="https://throne.example/api/file/raw?download=1" download>x</a>`, {
           metaKey: true,
         }),
       ),

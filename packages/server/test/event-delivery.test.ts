@@ -1,5 +1,5 @@
 import { memoryStore } from "../src/store.ts"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { HumanInput } from "../src/human-input.ts"
 import { PageEvents, pageEventProvider, pageEventLine } from "../src/page-events.ts"
 import { afterEach, expect, test } from "bun:test"
@@ -597,7 +597,7 @@ test("after ten minutes of possible typing a missing bridge holds events and the
   for (let n = 0; n < 20; n++) await add(n)
   await pass(20000)
   expect(sent[0]).toStartWith(
-    "[lasso page] 2 earlier events are held. Read them with page_events.\n",
+    "[throne page] 2 earlier events are held. Read them with page_events.\n",
   )
   expect(sent[0]!.split("\n")).toHaveLength(20)
   expect(sent[1]!.split("\n")).toHaveLength(1)
@@ -716,7 +716,7 @@ test("a notice uses the same byte budget and survives a failed send", async () =
   await pass(15000)
   expect(sent).toHaveLength(1)
   expect(Buffer.byteLength(sent[0]!)).toBeLessThanOrEqual(6144)
-  expect(sent[0]).toStartWith("[lasso page] 1 earlier event is held.")
+  expect(sent[0]).toStartWith("[throne page] 1 earlier event is held.")
   expect(sent[0]).toContain('"truncated":true')
   expect(await events.notice("board", "t1")).toBeUndefined()
 })

@@ -3,7 +3,7 @@
 //   bun scripts/compile-server.ts <outfile> [bun build options, e.g. --target=bun-linux-x64]
 //
 // DBOS (durable.ts) loads its logging and tracing packages only when they are
-// turned on, which lasso never does, so they stay out of the binary.
+// turned on, which throne never does, so they stay out of the binary.
 import { resolve } from "node:path"
 
 const root = resolve(import.meta.dir, "..")

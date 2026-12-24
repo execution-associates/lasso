@@ -160,7 +160,7 @@ export const GatewaySkills = Html.component({
         : h.div.class("flex min-w-0 flex-col gap-3").children(
             h.label.class("flex flex-col gap-2 text-12 text-muted").children(
               h.span.class("text-13 font-medium text-strong").children("Skill folders"),
-              "Lasso looks in each folder for subfolders containing a SKILL.md file. Each one becomes a skill you can give to agents and bots.",
+              "Throne looks in each folder for subfolders containing a SKILL.md file. Each one becomes a skill you can give to agents and bots.",
               h.span.children(
                 "Add one folder per line, for example ",
                 h.code.children("~/.claude/skills"),

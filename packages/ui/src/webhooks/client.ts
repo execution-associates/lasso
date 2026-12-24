@@ -1,4 +1,4 @@
-// What comes into lasso as its API answers it (packages/server/src/push/actions.ts, webhooks.ts).
+// What comes into throne as its API answers it (packages/server/src/push/actions.ts, webhooks.ts).
 import { Schema as S } from "effect"
 import { LogHit } from "../log/client.ts"
 import { send } from "../settings/client.ts"

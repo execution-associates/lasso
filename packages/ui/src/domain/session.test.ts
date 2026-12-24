@@ -46,7 +46,7 @@ describe("sessionSettingsOf", () => {
     const settings = sessionSettingsOf(
       [reply("claude-opus-5-5"), typed("/model", "sonnet"), typed("/effort", "low")],
       { model: "claude-opus-5-5", effort: "high", window: null },
-      { "lasso.effort": "max" },
+      { "throne.effort": "max" },
     )
     expect(settings.model).toBe("sonnet")
     expect(settings.effort).toBe("low")
@@ -57,8 +57,8 @@ describe("sessionSettingsOf", () => {
     expect(
       sessionSettingsOf(records, { model: null, effort: "xhigh", window: null }, {}).effort,
     ).toBe("xhigh")
-    expect(sessionSettingsOf(records, null, { "lasso.effort": "max" }).effort).toBe("medium")
-    expect(sessionSettingsOf([reply("x")], null, { "lasso.effort": "max" }).effort).toBe("max")
+    expect(sessionSettingsOf(records, null, { "throne.effort": "max" }).effort).toBe("medium")
+    expect(sessionSettingsOf([reply("x")], null, { "throne.effort": "max" }).effort).toBe("max")
   })
 
   it("falls back to the effort Claude Code's settings start the model on", () => {
@@ -66,7 +66,7 @@ describe("sessionSettingsOf", () => {
     expect(sessionSettingsOf([reply("claude-opus-5-5")], null, {}, efforts).effort).toBe("medium")
     expect(sessionSettingsOf([reply("claude-sonnet-5")], null, {}, efforts).effort).toBe("high")
     expect(
-      sessionSettingsOf([reply("claude-opus-5-5")], null, { "lasso.effort": "max" }, efforts)
+      sessionSettingsOf([reply("claude-opus-5-5")], null, { "throne.effort": "max" }, efforts)
         .effort,
     ).toBe("max")
   })
@@ -101,7 +101,7 @@ describe("sessionSettingsOf", () => {
     expect(sessionSettingsOf([], { model: null, effort: null, window: 1_000_000 }, {}).window).toBe(
       1_000_000,
     )
-    expect(sessionSettingsOf([], null, { "lasso.model": "opus[1m]" }).window).toBe(1_000_000)
+    expect(sessionSettingsOf([], null, { "throne.model": "opus[1m]" }).window).toBe(1_000_000)
     expect(
       sessionSettingsOf([reply("claude-opus-5-5", { cache_read_input_tokens: 250_000 })], null, {})
         .window,
@@ -210,7 +210,7 @@ describe("sessionSettingsOf", () => {
 
   it("reads the effort Claude Code recorded on the last reply, under the tap and a newer /effort", () => {
     const records = [{ ...reply("claude-opus-5-5"), effort: "xhigh" }]
-    expect(sessionSettingsOf(records, null, { "lasso.effort": "max" }).effort).toBe("xhigh")
+    expect(sessionSettingsOf(records, null, { "throne.effort": "max" }).effort).toBe("xhigh")
     expect(sessionSettingsOf([typed("/effort", "low"), ...records], null, {}).effort).toBe("xhigh")
     expect(
       sessionSettingsOf(records, { model: null, effort: "high", window: null }, {}).effort,

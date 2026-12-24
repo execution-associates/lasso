@@ -1,4 +1,4 @@
-// Pushes on their way out, by the lasso that holds the runner lease. Each
+// Pushes on their way out, by the throne that holds the runner lease. Each
 // target has one line: its oldest waiting item goes first, and what follows it
 // in the burst goes with it in one message. A send that fails holds its line
 // and is tried again, later each time; past the last try it is `failed`, kept

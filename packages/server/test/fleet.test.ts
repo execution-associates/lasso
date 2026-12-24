@@ -90,14 +90,14 @@ test("foreground, title, size and labels replace their part of the record", () =
   fleet.feed(event(11, "foreground", "t1", { name: "claude", cwd: "/work" }))
   fleet.feed(event(12, "title", "t1", { title: "Fix the thing" }))
   fleet.feed(event(13, "size", "t1", { cols: 120, rows: 40 }))
-  fleet.feed(event(14, "labels", "t1", { labels: { "lasso.kind": "agent" } }))
+  fleet.feed(event(14, "labels", "t1", { labels: { "throne.kind": "agent" } }))
   expect(one(fleet)).toMatchObject({
     program: "claude",
     cwd: "/work",
     title: "Fix the thing",
     cols: 120,
     rows: 40,
-    labels: { "lasso.kind": "agent" },
+    labels: { "throne.kind": "agent" },
   })
 })
 

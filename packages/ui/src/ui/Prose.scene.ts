@@ -222,7 +222,7 @@ describe("Prose", () => {
   it("an sms: link survives a line the parser refuses for something else", () => {
     const shown = JSON.stringify(parseLenient(`[Tap](${smsUrl}) and <div>`))
     expect(shown).toContain(`"url":${JSON.stringify(smsUrl)}`)
-    expect(shown).not.toContain("lasso-link")
+    expect(shown).not.toContain("throne-link")
     expect(shown).not.toContain("Strikethrough")
   })
 

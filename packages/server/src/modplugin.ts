@@ -1,9 +1,10 @@
-// An enabled lasso plugin supplies the hooks itself. Loading the bundled mod
+// An enabled throne plugin supplies the hooks itself. Loading the bundled mod
 // as well would run each hook twice. Cache the local check for one minute.
 import { readdir, readFile } from "node:fs/promises"
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
+import { FORMER_NAME } from "@throne/protocol"
 
 const cacheMs = 60_000
 
@@ -19,14 +20,14 @@ export interface ModPluginOptions {
 const readJson = async (file: string): Promise<unknown> =>
   JSON.parse(await readFile(file, "utf8").catch(() => "null"))
 
-/** Check every account manifest for a plugin named lasso. */
+/** Check every account manifest for a plugin named throne. */
 async function syncedFromAccount(claudeDir: string): Promise<boolean> {
   const root = join(claudeDir, "plugins", "synced")
   for (const account of await readdir(root).catch(() => [] as string[])) {
     const manifest = (await readJson(join(root, account, "manifest.json")).catch(() => null)) as {
       plugins?: ReadonlyArray<{ name?: string }>
     } | null
-    if (manifest?.plugins?.some((one) => one.name === "lasso")) return true
+    if (manifest?.plugins?.some((one) => one.name === "throne" || one.name === FORMER_NAME)) return true
   }
   return false
 }
@@ -60,12 +61,12 @@ async function pluginKey(claudeDir: string, cwd: string): Promise<string | undef
     const keys = Object.entries(installed?.plugins ?? {})
       .filter(
         ([key, entries]) =>
-          key.startsWith("lasso@") &&
+          (key.startsWith("throne@") || key.startsWith(`${FORMER_NAME}@`)) &&
           Array.isArray(entries) &&
           entries.some((e) => applies(e, cwd)),
       )
       .map(([key]) => key)
-    if (await syncedFromAccount(claudeDir)) keys.push("lasso@synced")
+    if (await syncedFromAccount(claudeDir)) keys.push("throne@synced")
     if (keys.length === 0) return undefined
     const settings = (await readJson(join(claudeDir, "settings.json"))) as {
       enabledPlugins?: Record<string, boolean>

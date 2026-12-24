@@ -1,4 +1,4 @@
-import { askLink } from "@lasso/protocol"
+import { askLink } from "@throne/protocol"
 import { describe, expect, it } from "vitest"
 import { initialModel, openedAsk } from "./App.ts"
 import { ask } from "./domain/chat.fixtures.ts"

@@ -1,4 +1,4 @@
-import type { Provider } from "@lasso/protocol"
+import type { Provider } from "@throne/protocol"
 import { Schema } from "effect"
 import { request } from "../api.ts"
 import { Fallbacks } from "./FallbacksPanel.ts"
@@ -22,6 +22,6 @@ export const readFallbacks = async (): Promise<
   try {
     return { ok: true, value: decode(answer.body) }
   } catch {
-    return { ok: false, reason: "lasso's answer made no sense" }
+    return { ok: false, reason: "throne's answer made no sense" }
   }
 }

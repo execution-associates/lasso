@@ -1,5 +1,5 @@
-// A bot's picture, round, as today's lasso draws it beside the bot: the image
-// lasso keeps in its folder (GET /api/bots/<name>/avatar), laid over its initial
+// A bot's picture, round, as today's throne draws it beside the bot: the image
+// throne keeps in its folder (GET /api/bots/<name>/avatar), laid over its initial
 // on the accent, which shows whenever it has none. `rev` changes after an upload,
 // so the image is read again.
 import type { Html } from "@effect/ui/html"

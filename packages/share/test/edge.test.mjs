@@ -13,8 +13,8 @@ test("publish, sign in and load the capability document", async (t) => {
   const html = await doc.text()
   assert.deepEqual(hello.viewer, { role: "guest", name: email })
   assert.ok(hello.secret && !hello.token.includes(hello.secret))
-  assert.ok(html.includes(`window.__lassoBridge="${hello.secret}"`))
-  assert.ok(html.includes("__lassoStorage"))
+  assert.ok(html.includes(`window.__throneBridge="${hello.secret}"`))
+  assert.ok(html.includes("__throneStorage"))
 })
 const emit = (ws, n) =>
   ws.send({ type: "event", name: "pick", who: email, data: { n, label: "hello" } })
@@ -184,7 +184,7 @@ test("mine, shared, limits, attribution, link conflict resolution and reconnect 
   assert.match(stamp, /^[a-f0-9]{64}$/)
   assert.equal((await link.next("state.change")).by, email)
   assert.equal((await state(link, { op: "set", value: 22, rev: 2 })).rev, 2)
-  assert.equal((await a.next("state.change")).by, "lasso")
+  assert.equal((await a.next("state.change")).by, "throne")
   assert.equal((await b.next("state.change")).value, 22)
   assert.ok(!link.queue.some((m) => m.type === "state.change"))
   assert.equal((await state(link, { op: "set", value: 11, rev: 1 })).current.value, 22)
@@ -236,7 +236,7 @@ test("public dedicated host, anonymous identity, ordered offline events, rate an
       reason,
     })
   }
-  a.send({ lasso: 2, type: "event", name: "pick" })
+  a.send({ throne: 2, type: "event", name: "pick" })
   for (let n = 0; n < 60; n++) emit(a, n)
   for (const id of ["limit", "cooldown"]) {
     a.send({ type: "event", id, name: "pick" })
@@ -550,7 +550,7 @@ test("removing a guest forgets private data, and only 256 KiB is inlined", async
   for (const key of ["ls:a", "ls:b"])
     assert.ok((await state(a, { scope: "mine", op: "set", key, value: "x".repeat(140000) })).ok)
   const doc = await (await x.fetch(base + "_p/" + hello.token + "/index.html")).text()
-  const snapshot = JSON.parse(doc.match(/window\.__lassoStorage=(.*);\n/)[1])
+  const snapshot = JSON.parse(doc.match(/window\.__throneStorage=(.*);\n/)[1])
   assert.equal(snapshot.entries.length, 1)
   assert.equal(snapshot.omitted.length, 1)
   await x.setup("data", { people: {} })

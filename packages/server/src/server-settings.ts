@@ -1,24 +1,25 @@
-// Lasso's own settings, kept in the database: the source of truth for every
-// setting that is a choice about this lasso. Settings changes them;
+// Throne's own settings, kept in the database: the source of truth for every
+// setting that is a choice about this throne. Settings changes them;
 // a secret among them is kept in the `secrets` table (secrets.ts) and never
 // served. What tells one running process where to listen and which state to
-// open (the port, the bots' listener, LASSO_STATE_DIR, the dev and test knobs)
+// open (the port, the bots' listener, THRONE_STATE_DIR, the dev and test knobs)
 // is not here: it stays in that process's environment, since a dev server
 // sharing this database must not take production's ports. The Access
-// listener's port is the one listener kept here, so reaching lasso from
+// listener's port is the one listener kept here, so reaching throne from
 // anywhere is set up in Settings alone; a dev server never opens it from here
 // (access-listener.ts).
 //
 // On start each setting comes into the database from the environment
-// (/etc/lasso.env, or a release that writes there) when its value there is
+// (/etc/throne.env, or a release that writes there) when its value there is
 // new: one it has not brought in before. A change made in Settings then
 // stays, until the environment's line itself changes. The database's values
 // are put back into the process's environment, so code reading
-// `process.env.LASSO_…` reads the database; a change in Settings does the
+// `process.env.THRONE_…` reads the database; a change in Settings does the
 // same, live.
 import { createHash } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
+import { formerName } from "@throne/protocol"
 
 export type SettingSection = "access" | "notifications" | "machines" | "agents"
 
@@ -29,9 +30,9 @@ export interface ServerSetting {
   readonly hint: string
   /** `secret`: kept in the secrets table, never served; `switch`: "1" or "0", on when unset. */
   readonly kind: "text" | "secret" | "switch"
-  /** Changed only from this machine (the local listener): it decides who reaches lasso. */
+  /** Changed only from this machine (the local listener): it decides who reaches throne. */
   readonly localOnly: boolean
-  /** Read where it is used: a change applies at once; else when lasso restarts. */
+  /** Read where it is used: a change applies at once; else when throne restarts. */
   readonly live: boolean
   /** Why a value is refused, or null when it is fine ("" always is: unset). */
   readonly check?: (value: string) => string | null
@@ -53,7 +54,7 @@ const checkBriefTime = (value: string) =>
   /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : "a time in HH:MM (24-hour clock)"
 export const serverSettings: ReadonlyArray<ServerSetting> = [
   {
-    name: "LASSO_ACCESS_EMAILS",
+    name: "THRONE_ACCESS_EMAILS",
     section: "access",
     label: "Admins",
     hint: "Who reaches everything through Cloudflare Access, comma-separated emails.",
@@ -63,7 +64,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: each(email, "an email address"),
   },
   {
-    name: "LASSO_ACCESS_TEAM",
+    name: "THRONE_ACCESS_TEAM",
     section: "access",
     label: "Access team",
     hint: "The Cloudflare Access team name (<team>.cloudflareaccess.com).",
@@ -73,7 +74,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (/^[a-z0-9-]+$/i.test(value.trim()) ? null : "a team name"),
   },
   {
-    name: "LASSO_ACCESS_AUD",
+    name: "THRONE_ACCESS_AUD",
     section: "access",
     label: "Application audiences",
     hint: "The Access applications' audience tags, comma-separated.",
@@ -83,7 +84,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: each(/^[a-f0-9]{16,128}$/i, "an audience tag"),
   },
   {
-    name: "LASSO_ACCESS_PORT",
+    name: "THRONE_ACCESS_PORT",
     section: "access",
     label: "Access listener port",
     hint: "The loopback port your Cloudflare Tunnel points at, e.g. 8096; empty: none. It opens once the team and an audience are set.",
@@ -98,16 +99,16 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     },
   },
   {
-    name: "LASSO_ACCESS_SERVICE_TOKENS",
+    name: "THRONE_ACCESS_SERVICE_TOKENS",
     section: "access",
     label: "Service tokens",
-    hint: "Access service tokens' client ids lasso admits, comma-separated.",
+    hint: "Access service tokens' client ids throne admits, comma-separated.",
     kind: "secret",
     localOnly: true,
     live: true,
   },
   {
-    name: "LASSO_HOSTNAMES",
+    name: "THRONE_HOSTNAMES",
     section: "access",
     label: "Host names",
     hint: "Names besides this machine's the local listener answers to, comma-separated.",
@@ -117,17 +118,17 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: each(hostName, "a host name"),
   },
   {
-    name: "LASSO_PUBLIC_HOSTNAME",
+    name: "THRONE_PUBLIC_HOSTNAME",
     section: "access",
     label: "Public host name",
-    hint: "The name lasso is reached at from outside; else the first host name.",
+    hint: "The name throne is reached at from outside; else the first host name.",
     kind: "text",
     localOnly: true,
     live: true,
     check: each(hostName, "a host name"),
   },
   {
-    name: "LASSO_CLOUDFLARE_API_TOKEN",
+    name: "THRONE_CLOUDFLARE_API_TOKEN",
     section: "access",
     label: "Cloudflare API token",
     hint: "An account token limited to Access apps and policies, for bots' own Access apps.",
@@ -136,7 +137,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_CLOUDFLARE_ACCOUNT_ID",
+    name: "THRONE_CLOUDFLARE_ACCOUNT_ID",
     section: "access",
     label: "Cloudflare account",
     hint: "The account those apps are in.",
@@ -146,10 +147,10 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (/^[a-f0-9]{32}$/i.test(value.trim()) ? null : "a 32-character account id"),
   },
   {
-    name: "LASSO_VAPID_SUBJECT",
+    name: "THRONE_VAPID_SUBJECT",
     section: "notifications",
     label: "Push contact",
-    hint: "A mailto: or https: address push services may reach about lasso's notifications.",
+    hint: "A mailto: or https: address push services may reach about throne's notifications.",
     kind: "text",
     localOnly: false,
     live: false,
@@ -157,7 +158,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
       /^(mailto:\S+@\S+|https:\/\/\S+)$/.test(value.trim()) ? null : "a mailto: or https: address",
   },
   {
-    name: "LASSO_ASK_PUSH",
+    name: "THRONE_ASK_PUSH",
     section: "notifications",
     label: "Type answers into terminals",
     hint: "Off: an answer to an agent's ask is never typed into its terminal; agents pull it.",
@@ -166,16 +167,16 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: false,
   },
   {
-    name: "LASSO_ASK_EVENT_LOG",
+    name: "THRONE_ASK_EVENT_LOG",
     section: "notifications",
     label: "Ask event log",
-    hint: "Writes every change of an agent's or bot's ask as a line in ask-events/<date>.jsonl in lasso's state folder, for local readers.",
+    hint: "Writes every change of an agent's or bot's ask as a line in ask-events/<date>.jsonl in throne's state folder, for local readers.",
     kind: "switch",
     localOnly: false,
     live: true,
   },
   {
-    name: "LASSO_PAGE_PUSH",
+    name: "THRONE_PAGE_PUSH",
     section: "notifications",
     label: "Type page events into terminals",
     hint: "When off, agents read page events with page_events.",
@@ -184,7 +185,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: false,
   },
   {
-    name: "LASSO_PAGE_QUIET_SECONDS",
+    name: "THRONE_PAGE_QUIET_SECONDS",
     section: "notifications",
     label: "Page event quiet time (seconds)",
     hint: "Wait this long after you type before sending page events. Defaults to 20 seconds.",
@@ -194,16 +195,16 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (validQuiet(value) ? null : "a whole number of seconds from 0 to 86400"),
   },
   {
-    name: "LASSO_APNS_KEY_P8",
+    name: "THRONE_APNS_KEY_P8",
     section: "notifications",
     label: "APNs key",
-    hint: "The .p8 key that sends to lasso's iPhone app, or a reference to it (op://…).",
+    hint: "The .p8 key that sends to throne's iPhone app, or a reference to it (op://…).",
     kind: "secret",
     localOnly: false,
     live: true,
   },
   {
-    name: "LASSO_APNS_KEY_ID",
+    name: "THRONE_APNS_KEY_ID",
     section: "notifications",
     label: "APNs key id",
     hint: "That key's 10-character id.",
@@ -213,7 +214,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (/^[A-Z0-9]{10}$/.test(value.trim()) ? null : "a 10-character key id"),
   },
   {
-    name: "LASSO_APNS_TEAM_ID",
+    name: "THRONE_APNS_TEAM_ID",
     section: "notifications",
     label: "APNs team",
     hint: "The Apple developer team the key belongs to.",
@@ -223,17 +224,17 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (/^[A-Z0-9]{10}$/.test(value.trim()) ? null : "a 10-character team id"),
   },
   {
-    name: "LASSO_APNS_TOPIC",
+    name: "THRONE_APNS_TOPIC",
     section: "notifications",
     label: "iPhone app bundle id",
-    hint: "The iPhone app's bundle id; else lasso's own app.",
+    hint: "The iPhone app's bundle id; else throne's own app.",
     kind: "text",
     localOnly: false,
     live: true,
     check: (value) => (/^[A-Za-z0-9.-]+$/.test(value.trim()) ? null : "a bundle id"),
   },
   {
-    name: "LASSO_LAUNCH_SHELL",
+    name: "THRONE_LAUNCH_SHELL",
     section: "machines",
     label: "Start in a login shell",
     hint: "Off: programs start with herdr-core's own environment instead of a login shell's.",
@@ -242,16 +243,16 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_MOD_DIR",
+    name: "THRONE_MOD_DIR",
     section: "machines",
     label: "Mod folder",
-    hint: "Where the lasso mod for Claude Code is installed from; else the release's own.",
+    hint: "Where the throne mod for Claude Code is installed from; else the release's own.",
     kind: "text",
     localOnly: false,
     live: true,
   },
   {
-    name: "LASSO_NAMING_CLAUDE_MODEL",
+    name: "THRONE_NAMING_CLAUDE_MODEL",
     section: "agents",
     label: "Naming model",
     hint: "The Claude Code model that names agents when no naming endpoint is set; else haiku.",
@@ -260,7 +261,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_PLAN_TIME_ZONE",
+    name: "THRONE_PLAN_TIME_ZONE",
     section: "agents",
     kind: "text",
     label: "Plan time zone",
@@ -278,7 +279,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_PLAN_BRIEFS",
+    name: "THRONE_PLAN_BRIEFS",
     section: "agents",
     kind: "switch",
     label: "Plan briefs",
@@ -287,7 +288,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_PLAN_BRIEF_TIME",
+    name: "THRONE_PLAN_BRIEF_TIME",
     section: "agents",
     kind: "text",
     label: "Weekday brief",
@@ -297,7 +298,7 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_PLAN_UPDATE_TIME",
+    name: "THRONE_PLAN_UPDATE_TIME",
     section: "agents",
     kind: "text",
     label: "Friday project updates",
@@ -307,10 +308,10 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "LASSO_ADMIN_PERSON",
+    name: "THRONE_ADMIN_PERSON",
     section: "agents",
     label: "Administrator in chat",
-    hint: "Which person in chat lasso's administrator is, when several own bots.",
+    hint: "Which person in chat throne's administrator is, when several own bots.",
     kind: "text",
     localOnly: false,
     live: false,
@@ -319,19 +320,20 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
 
 /** Set in the process's environment, never in the database: shown in Settings, not changed there. */
 export const processSettings: ReadonlyArray<string> = [
-  "LASSO_PORT",
-  "LASSO_LISTEN_ACCESS",
-  "LASSO_LISTEN_BOTS",
+  "THRONE_PORT",
+  "THRONE_LISTEN_ACCESS",
+  "THRONE_LISTEN_BOTS",
 ]
 
 /** Read by nothing: removed from the environment when found, and named in the start's log. */
 export const retiredSettings: ReadonlyArray<string> = [
   "GATE_ADMIN_TOKEN",
-  "LASSO_CHROME",
-  "LASSO_BROWSER_CPU",
-  "LASSO_BROWSER_MEM",
+  "THRONE_CHROME",
+  "THRONE_BROWSER_CPU",
+  "THRONE_BROWSER_MEM",
 ]
 
+/** Both rows, and the secrets, name a setting by its former name (formerName), as every release has. */
 const kvKey = "server_settings"
 const importedKey = "server_settings_imported"
 type Env = Record<string, string | undefined>
@@ -357,10 +359,10 @@ const writeJson = (db: Db, key: string, value: Record<string, string>) =>
 export async function planScheduleSettings(db: Db) {
   const values = await readJson(db, kvKey)
   return {
-    timeZone: values.LASSO_PLAN_TIME_ZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
-    enabled: values.LASSO_PLAN_BRIEFS !== "0",
-    weekday: values.LASSO_PLAN_BRIEF_TIME || "08:00",
-    friday: values.LASSO_PLAN_UPDATE_TIME || "15:00",
+    timeZone: values[formerName("THRONE_PLAN_TIME_ZONE")] || Intl.DateTimeFormat().resolvedOptions().timeZone,
+    enabled: values[formerName("THRONE_PLAN_BRIEFS")] !== "0",
+    weekday: values[formerName("THRONE_PLAN_BRIEF_TIME")] || "08:00",
+    friday: values[formerName("THRONE_PLAN_UPDATE_TIME")] || "15:00",
   }
 }
 
@@ -369,16 +371,16 @@ export async function settingValue(db: Db, name: string): Promise<string> {
   const setting = settingOf(name)
   if (!setting) return ""
   return setting.kind === "secret"
-    ? ((await readSecret(db, name)) ?? "")
-    : ((await readJson(db, kvKey))[name] ?? "")
+    ? ((await readSecret(db, formerName(name))) ?? "")
+    : ((await readJson(db, kvKey))[formerName(name)] ?? "")
 }
 
 /** Read-modify-write of the settings row: called inside a transaction. */
 const store = async (db: Db, setting: ServerSetting, value: string): Promise<void> => {
-  if (setting.kind === "secret") return writeSecret(db, setting.name, value)
+  if (setting.kind === "secret") return writeSecret(db, formerName(setting.name), value)
   const all = await readJson(db, kvKey)
-  if (value === "") delete all[setting.name]
-  else all[setting.name] = value
+  if (value === "") delete all[formerName(setting.name)]
+  else all[formerName(setting.name)] = value
   await writeJson(db, kvKey, all)
 }
 
@@ -387,19 +389,22 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 
 /** The digest a setting was last brought in at; a secret's lives with the secrets, like the secret. */
 const importedDigest = async (db: Db, seen: Record<string, string>, setting: ServerSetting) =>
-  setting.kind === "secret" ? await readSecret(db, `${setting.name}#imported`) : seen[setting.name]
+  setting.kind === "secret" ? await readSecret(db, `${formerName(setting.name)}#imported`)
+    : seen[formerName(setting.name)]
 const rememberDigest = async (
   db: Db,
   seen: Record<string, string>,
   setting: ServerSetting,
   value: string,
 ): Promise<void> => {
-  if (setting.kind === "secret") await writeSecret(db, `${setting.name}#imported`, digest(value))
-  else seen[setting.name] = digest(value)
+  if (setting.kind === "secret") await writeSecret(db, `${formerName(setting.name)}#imported`, digest(value))
+  else seen[formerName(setting.name)] = digest(value)
 }
 
 /** Puts a setting's kept value into the process's environment, or takes it out. */
 const overlay = (env: Env, name: string, value: string) => {
+  // A secret given under the former name is not left behind for what throne starts.
+  delete env[formerName(name)]
   if (value === "") delete env[name]
   else env[name] = value
 }
@@ -407,7 +412,7 @@ const overlay = (env: Env, name: string, value: string) => {
 export interface Started {
   /** Settings brought in from the environment this start. */
   readonly imported: ReadonlyArray<string>
-  /** Lines the environment holds that lasso no longer reads from it. */
+  /** Lines the environment holds that throne no longer reads from it. */
   readonly unused: ReadonlyArray<string>
 }
 
@@ -418,7 +423,7 @@ export interface Started {
 export async function startSettings(
   db: Db,
   env: Env,
-  /** False for a lasso beside production (a dev server, LASSO_RUNNER=0): it reads, never brings in. */
+  /** False for a throne beside production (a dev server, THRONE_RUNNER=0): it reads, never brings in. */
   bringIn = true,
 ): Promise<Started> {
   const imported: Array<string> = []
@@ -434,7 +439,7 @@ export async function startSettings(
       if (given !== "" && bringIn) {
         unused.push(setting.name)
         if ((await importedDigest(db, seen, setting)) !== digest(given)) {
-          if (setting.name === "LASSO_PLAN_TIME_ZONE") {
+          if (setting.name === "THRONE_PLAN_TIME_ZONE") {
             const why = setting.check?.(given)
             if (why) throw new SettingError(`${setting.name}: ${why}`)
           }
@@ -453,6 +458,7 @@ export async function startSettings(
     if (env[name] !== undefined) {
       unused.push(name)
       delete env[name]
+      delete env[formerName(name)]
     }
   }
   return { imported, unused }
@@ -469,7 +475,7 @@ export async function setSettings(
   const valid: Array<[ServerSetting, string]> = []
   for (const [name, raw] of Object.entries(change)) {
     const setting = settingOf(name)
-    if (!setting) throw new SettingError(`${name} is not a setting lasso keeps`)
+    if (!setting) throw new SettingError(`${name} is not a setting throne keeps`)
     const value = setting.kind === "secret" ? raw : raw.trim()
     if (setting.kind === "switch" && value !== "" && value !== "0" && value !== "1") {
       throw new SettingError(`${name} is "1" or "0"`)

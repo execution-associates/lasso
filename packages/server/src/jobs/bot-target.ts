@@ -1,5 +1,5 @@
 // Bots' jobs are Jobs. A job whose spec names a bot (`spec.bot`, a
-// BotTarget) fires that bot: lasso fires it itself (runner.ts), no script run, and each run
+// BotTarget) fires that bot: throne fires it itself (runner.ts), no script run, and each run
 // (a schedule's time, Run now, a webhook) hands the bot its prompt through
 // chat's event queue, or for a watch runs its command in the bot's folder
 // where the bot runs and hands the bot what it printed, when it printed
@@ -23,8 +23,8 @@ import {
   type JobFiring,
   type Jobs as ChatJobs,
   type Trigger as ChatTrigger,
-} from "@lasso/chat-server"
-import type { Db } from "@lasso/chat-server/pg"
+} from "@throne/chat-server"
+import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import type { JobRunner } from "./runner.ts"
 import { type BotTarget, botTargetCode, type JobSpec, type ScheduleConfig } from "./spec.ts"
@@ -475,7 +475,7 @@ export class BotTargets implements BotJobsBackend {
       : {
           exit_code: 127,
           timed_out: false,
-          output: `lasso cannot reach ${target.bot}'s folder: it runs nowhere now\n`,
+          output: `throne cannot reach ${target.bot}'s folder: it runs nowhere now\n`,
           ms: this.now() - started,
         }
     const watched = await this.deps.chat.watched(firing, {
@@ -526,7 +526,7 @@ interface ChatJobRow {
   updated_at: string
 }
 
-/** A chat job that could not be moved: lasso tries again at its next start. */
+/** A chat job that could not be moved: throne tries again at its next start. */
 export interface Unmoved {
   readonly chat_job: string
   readonly bot: string

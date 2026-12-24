@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { HcClient, HcError, isFocusReport, Kind } from "../src/hc.ts"
 
 // A stand-in core: plain-mode hello, then frames.
-const dir = mkdtempSync(join(tmpdir(), "lasso-hc-"))
+const dir = mkdtempSync(join(tmpdir(), "throne-hc-"))
 const path = join(dir, "core.sock")
 const sent: Array<{ channel: number; kind: number; payload: Buffer }> = []
 let peer: Socket | undefined

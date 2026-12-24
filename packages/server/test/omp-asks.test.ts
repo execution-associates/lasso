@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { AgentAsks } from "../src/agent-asks.ts"
 import { serveAgentAsks } from "../src/agent-asks-http.ts"
 import { registerOmpAsks } from "../src/omp-asks.js"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
 
 const servers: Array<{ stop: (force?: boolean) => void }> = []
@@ -17,7 +17,7 @@ const nativeResult = {
   details: { answers: [] },
 }
 
-/** Lasso for real: the ask routes over HTTP, with no undo window to wait out. */
+/** Throne for real: the ask routes over HTTP, with no undo window to wait out. */
 const serve = async (failFirstRead = false) => {
   const db = await memoryStore()
   dbs.push(db)
@@ -162,15 +162,15 @@ const reviewSession = (url: string, rejectApproval = false) => {
 
 for (const approval of [true, false]) {
   test(`omp plan review returns ${approval ? "approval" : "feedback"} to the native review`, async () => {
-    const lasso = await serve()
-    const session = reviewSession(lasso.url)
-    lasso.expect(1)
+    const throne = await serve()
+    const session = reviewSession(throne.url)
+    throne.expect(1)
     await session.open()
-    const [id] = await lasso.arrival.promise
-    const ask = await lasso.asks.get(id!)
+    const [id] = await throne.arrival.promise
+    const ask = await throne.asks.get(id!)
     expect(ask.why).toContain(review.planContent)
     expect(ask.options).toEqual([{ id: "execute", label: "Approve and start fresh" }])
-    await lasso.asks.answer(id!, approval ? { choice: "execute" } : { other: "Add rollback" })
+    await throne.asks.answer(id!, approval ? { choice: "execute" } : { other: "Add rollback" })
     expect(await session.resolved).toEqual(
       approval ? ["review-1", "execute"] : ["review-1", "refine", { feedback: "Add rollback" }],
     )
@@ -179,15 +179,15 @@ for (const approval of [true, false]) {
 }
 
 test("a temporary Inbox outage and a rejected approval leave the review answerable", async () => {
-  const lasso = await serve(true)
-  const session = reviewSession(lasso.url, true)
-  lasso.expect(2)
+  const throne = await serve(true)
+  const session = reviewSession(throne.url, true)
+  throne.expect(2)
   session.open()
-  await lasso.reading.promise
-  await lasso.asks.answer(lasso.filed[0]!, { choice: "execute" })
-  const [, replacement] = await lasso.arrival.promise
-  expect((await lasso.asks.get(replacement!)).options).toEqual([])
-  await lasso.asks.answer(replacement!, { other: "Use a smaller model" })
+  await throne.reading.promise
+  await throne.asks.answer(throne.filed[0]!, { choice: "execute" })
+  const [, replacement] = await throne.arrival.promise
+  expect((await throne.asks.get(replacement!)).options).toEqual([])
+  await throne.asks.answer(replacement!, { other: "Use a smaller model" })
   expect(await session.resolved).toEqual([
     "review-1",
     "refine",
@@ -197,12 +197,12 @@ test("a temporary Inbox outage and a rejected approval leave the review answerab
 })
 
 test("a terminal decision withdraws even a plan ask still being filed", async () => {
-  const lasso = await serve()
-  const session = reviewSession(lasso.url)
+  const throne = await serve()
+  const session = reviewSession(throne.url)
   session.open()
   await session.close()
-  expect(lasso.filed).toHaveLength(1)
-  expect(await lasso.asks.listOpen()).toEqual([])
+  expect(throne.filed).toHaveLength(1)
+  expect(await throne.asks.listOpen()).toEqual([])
 })
 
 const postgres = `Postgres: ${"Keep the existing database and its backups. ".repeat(5)}Recommended.`
@@ -217,21 +217,21 @@ const form = `<p>Ignore me</p>
   <label>Notes <textarea name="notes"></textarea></label>
 </form>`
 
-test("a form's fields become hook asks, and lasso's answers come back as omp's form data", async () => {
-  const lasso = await serve()
-  const run = register(lasso.url, openNative)
-  lasso.expect(3)
+test("a form's fields become hook asks, and throne's answers come back as omp's form data", async () => {
+  const throne = await serve()
+  const run = register(throne.url, openNative)
+  throne.expect(3)
   const running = run(form)
-  for (const id of await lasso.arrival.promise) {
-    const ask = await lasso.asks.get(id)
+  for (const id of await throne.arrival.promise) {
+    const ask = await throne.asks.get(id)
     if (ask.question === "Which database?")
-      await lasso.asks.answer(id, { choice: ask.options[1]?.id })
-    else if (ask.question === "Region") await lasso.asks.answer(id, { choice: ask.options[0]?.id })
-    else await lasso.asks.answer(id, { other: "ship it" })
+      await throne.asks.answer(id, { choice: ask.options[1]?.id })
+    else if (ask.question === "Region") await throne.asks.answer(id, { choice: ask.options[0]?.id })
+    else await throne.asks.answer(id, { other: "ship it" })
   }
   const result = (await running) as { content: Array<{ text: string }>; details: unknown }
 
-  const filed = await Promise.all(lasso.filed.map((id) => lasso.asks.get(id)))
+  const filed = await Promise.all(throne.filed.map((id) => throne.asks.get(id)))
   expect(filed.map((ask) => ask.question)).toEqual(["Which database?", "Region", "Notes"])
   expect(filed.map((ask) => ask.agent.source)).toEqual(["hook", "hook", "hook"])
   expect(filed[0]?.options.map((one) => one.label)).toEqual([postgres, "SQLite"])
@@ -241,8 +241,8 @@ test("a form's fields become hook asks, and lasso's answers come back as omp's f
   expect(filed.map((ask) => ask.group?.index)).toEqual([0, 1, 2])
   expect(new Set(filed.map((ask) => `${ask.group?.key}/${ask.group?.size}`)).size).toBe(1)
   expect(filed[0]?.group?.size).toBe(3)
-  expect(await lasso.asks.listOpen()).toEqual([])
-  expect(lasso.paths.some((path) => path.endsWith("/wait"))).toBe(false)
+  expect(await throne.asks.listOpen()).toEqual([])
+  expect(throne.paths.some((path) => path.endsWith("/wait"))).toBe(false)
 
   expect(result.content[0]?.text).toBe(
     `User answers:\n${JSON.stringify({ db: "sqlite", region: "eu", notes: "ship it" }, null, 2)}`,
@@ -257,50 +257,50 @@ test("a form's fields become hook asks, and lasso's answers come back as omp's f
 })
 
 test("a bare omp fieldset keeps the question, explanation and release choices in the Inbox", async () => {
-  const lasso = await serve()
-  lasso.expect(1)
+  const throne = await serve()
+  throne.expect(1)
   const running = register(
-    lasso.url,
+    throne.url,
     openNative,
   )(`<fieldset>
-    <legend>Approve merging, publishing, and deploying Lasso v9.37.3?</legend>
+    <legend>Approve merging, publishing, and deploying Throne v9.37.3?</legend>
     <p>Fresh review found no blockers. All ten verification jobs passed.</p>
     <label><input type="radio" name="release" value="approve">Approve release</label>
     <label><input type="radio" name="release" value="stop">Stop before merge</label>
   </fieldset>`)
-  const [id] = await lasso.arrival.promise
-  const ask = await lasso.asks.get(id!)
-  expect(ask.question).toBe("Approve merging, publishing, and deploying Lasso v9.37.3?")
+  const [id] = await throne.arrival.promise
+  const ask = await throne.asks.get(id!)
+  expect(ask.question).toBe("Approve merging, publishing, and deploying Throne v9.37.3?")
   expect(ask.why).toBe("Fresh review found no blockers. All ten verification jobs passed.")
   expect(ask.options.map((option) => option.label)).toEqual([
     "Approve release",
     "Stop before merge",
   ])
   expect(ask.allow_other).toBe(true)
-  await lasso.asks.answer(ask.id, { choice: ask.options[1]!.id })
+  await throne.asks.answer(ask.id, { choice: ask.options[1]!.id })
   expect(await running).toMatchObject({
     content: [{ type: "text", text: 'User answers:\n{\n  "release": "stop"\n}' }],
   })
 })
 
 test("a native answer wins and withdraws every ask filed for the form", async () => {
-  const lasso = await serve()
+  const throne = await serve()
   const answer = Promise.withResolvers<unknown>()
-  const run = register(lasso.url, () => answer.promise)
+  const run = register(throne.url, () => answer.promise)
   const running = run(form)
 
   // Polling begins once every filed ask is in hand.
-  await lasso.reading.promise
+  await throne.reading.promise
   answer.resolve(nativeResult)
   expect(await running).toBe(nativeResult as never)
-  expect(lasso.filed).toHaveLength(3)
-  expect(await lasso.asks.listOpen()).toEqual([])
+  expect(throne.filed).toHaveLength(3)
+  expect(await throne.asks.listOpen()).toEqual([])
 })
 
 test("a dismissal answers as a cancelled dialog and withdraws the other fields", async () => {
-  const lasso = await serve()
-  const run = register(lasso.url, openNative)
-  lasso.expect(2)
+  const throne = await serve()
+  const run = register(throne.url, openNative)
+  throne.expect(2)
   const running = run(`<form>
     <fieldset><legend>First?</legend>
       <label><input type="radio" name="one" value="a"> A</label>
@@ -311,21 +311,21 @@ test("a dismissal answers as a cancelled dialog and withdraws the other fields",
       <label><input type="radio" name="two" value="b"> B</label>
     </fieldset>
   </form>`)
-  const ids = await lasso.arrival.promise
-  await lasso.asks.answer(ids[0] as string, {
-    choice: (await lasso.asks.get(ids[0] as string)).options[0]?.id,
+  const ids = await throne.arrival.promise
+  await throne.asks.answer(ids[0] as string, {
+    choice: (await throne.asks.get(ids[0] as string)).options[0]?.id,
   })
-  await lasso.asks.drop(ids[1] as string)
+  await throne.asks.drop(ids[1] as string)
 
   const result = (await running) as { content: Array<{ text: string }>; isError?: boolean }
   expect(result.isError).toBe(true)
   expect(result.content[0]?.text).toBe("Prompt cancelled by user before any answer was given")
-  expect(await lasso.asks.listOpen()).toEqual([])
+  expect(await throne.asks.listOpen()).toEqual([])
 })
 
 test("a form with controls this cannot ask about is left to omp", async () => {
-  const lasso = await serve()
-  const run = register(lasso.url, async () => nativeResult)
+  const throne = await serve()
+  const run = register(throne.url, async () => nativeResult)
   const forms = [
     `<form><label><input type="checkbox" name="a" value="x"> X</label></form>`,
     `<form><label>Password <input type="password" name="secret"></label></form>`,
@@ -336,36 +336,36 @@ test("a form with controls this cannot ask about is left to omp", async () => {
     `<form><p>Just context.</p></form>`,
   ]
   for (const html of forms) expect(await run(html)).toBe(nativeResult as never)
-  expect(lasso.filed).toEqual([])
+  expect(throne.filed).toEqual([])
 })
 
-test("subagents and sessions without a terminal dialog never reach lasso", async () => {
-  const lasso = await serve()
-  const run = register(lasso.url, async () => nativeResult)
+test("subagents and sessions without a terminal dialog never reach throne", async () => {
+  const throne = await serve()
+  const run = register(throne.url, async () => nativeResult)
 
   expect(await run(form, { agent: { kind: "sub" } })).toBe(nativeResult as never)
   expect(await run(form, { mode: "rpc" })).toBe(nativeResult as never)
   expect(await run(form, { hasUI: false })).toBe(nativeResult as never)
-  expect(lasso.paths).toEqual([])
+  expect(throne.paths).toEqual([])
 })
 
-test("lasso going away leaves omp's own dialog in charge", async () => {
-  const lasso = await serve()
-  const run = register(lasso.url, async () => nativeResult)
-  lasso.stop()
+test("throne going away leaves omp's own dialog in charge", async () => {
+  const throne = await serve()
+  const run = register(throne.url, async () => nativeResult)
+  throne.stop()
 
   expect(await run(form)).toBe(nativeResult as never)
 })
 
 test("an aborted tool call withdraws what it filed and fails as omp would", async () => {
-  const lasso = await serve()
-  const run = register(lasso.url, openNative)
+  const throne = await serve()
+  const run = register(throne.url, openNative)
   const control = new AbortController()
   const running = run(form, {}, control.signal)
   // Once the extension is polling, every filed ask is in hand to withdraw.
-  await lasso.reading.promise
+  await throne.reading.promise
   control.abort()
 
   await expect(running).rejects.toThrow("Ask input was cancelled")
-  expect(await lasso.asks.listOpen()).toEqual([])
+  expect(await throne.asks.listOpen()).toEqual([])
 })

@@ -20,13 +20,13 @@ test("a picture is told by its bytes: PNG, JPEG, WebP and GIF, never an SVG", ()
   expect(sniffImage(svg)).toBeUndefined()
 })
 
-test("it lives in the folder as .lasso/avatar.<ext>, one at a time, and is served revalidated", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-avatar-"))
+test("it lives in the folder as .throne/avatar.<ext>, one at a time, and is served revalidated", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-avatar-"))
   const folder = localFolder(dir)
   expect(await readAvatar(folder)).toBeUndefined()
   await writeAvatar(folder, png)
   await writeAvatar(folder, gif)
-  expect(await readdir(join(dir, ".lasso"))).toEqual(["avatar.gif"])
+  expect(await readdir(join(dir, ".throne"))).toEqual(["avatar.gif"])
   const got = await serveAvatar(new Request("http://x/api/bots/b/avatar"), folder)
   expect(got.status).toBe(200)
   expect(got.headers.get("content-type")).toBe("image/gif")

@@ -11,13 +11,13 @@
 // record can carry a pasted image as base64 many megabytes long. Each string
 // past `stringCap` is cut to a prefix, a data URL to its scheme, so a page
 // stays small whatever the session pasted. An image block loses its bytes
-// but keeps `lasso_image` (`<session>:<line>:<n>`, its line and its place
+// but keeps `throne_image` (`<session>:<line>:<n>`, its line and its place
 // among that line's images), by which `image` hands its bytes over alone.
 import { constants } from "node:fs"
 import { open, readlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import { type DialogQuestion, mainTurnEnded } from "@lasso/protocol"
+import { type DialogQuestion, mainTurnEnded } from "@throne/protocol"
 import {
   importedAsks,
   ompBlobPath,
@@ -132,14 +132,14 @@ function walkImages(value: unknown, visit: (block: Json) => unknown): unknown {
   return out
 }
 
-/** A line's records with each image block's bytes cut and the block marked `lasso_image: <at>:<n>`. */
+/** A line's records with each image block's bytes cut and the block marked `throne_image: <at>:<n>`. */
 export function markImages(records: ReadonlyArray<unknown>, at: string): ReadonlyArray<unknown> {
   let n = 0
   return records.map((record) =>
     walkImages(record, (block) => ({
       ...block,
       source: { ...(block.source as Json), data: "…" },
-      lasso_image: `${at}:${n++}`,
+      throne_image: `${at}:${n++}`,
     })),
   )
 }
@@ -451,7 +451,7 @@ export class Transcripts {
               .split("\n")[0],
           )
         : Number.NaN
-    // No claude there: an omp agent, omp itself in the foreground or under the shell lasso starts it in.
+    // No claude there: an omp agent, omp itself in the foreground or under the shell throne starts it in.
     if (
       !(Number.isInteger(wrapped) && wrapped > 0) &&
       typeof foreground === "number" &&
@@ -594,7 +594,7 @@ export class Transcripts {
         // No line end: still being written, unless herdr-core cut a line too
         // long to hand over and more lines follow it.
         if (next === start && next < file.lines) {
-          records.push({ type: "lasso-elided", line: next, reason: "too long to read" })
+          records.push({ type: "throne-elided", line: next, reason: "too long to read" })
           next += 1
         }
         break
@@ -781,7 +781,7 @@ export class Transcripts {
       if (count === 0) {
         lines.push({
           line: pos,
-          records: [{ type: "lasso-elided", line: pos, reason: "too long to read" }],
+          records: [{ type: "throne-elided", line: pos, reason: "too long to read" }],
           size: 0,
         })
         pos += 1

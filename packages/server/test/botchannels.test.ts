@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { BotMcpServer } from "@lasso/protocol"
+import type { BotMcpServer } from "@throne/protocol"
 import { carriesOf, classify, probe, runsIn, sourcesOf } from "../src/botchannels.ts"
 import { localFolder } from "../src/folder.ts"
 
@@ -23,13 +23,13 @@ const servers = [
   stdio("gmail-channel", "bun", ["run", "/x/gmail-channel/src/shim/server.ts"]),
   stdio("flaco-mom-computer", "/x/shims/uv", ["run", "-q", "--script", "/x/flaco/mom-cua-mcp.py"]),
   stdio("mattermost-flaco", "/x/mattermost-agents/adapters/bin/mattermost-mcp"),
-  { ...stdio("lasso-chat", ""), kind: "http", command: null, url: "http://127.0.0.1:8390/mcp" },
-  { ...stdio("lasso", ""), kind: "http", command: null, url: "http://127.0.0.1:8390/bot-mcp" },
+  { ...stdio("throne-chat", ""), kind: "http", command: null, url: "http://127.0.0.1:8390/mcp" },
+  { ...stdio("throne", ""), kind: "http", command: null, url: "http://127.0.0.1:8390/bot-mcp" },
 ]
 
 test("the launch decides what is a channel; a server that can be one but is off is said so", () => {
   const rows = classify(
-    { channel: "lasso-chat", channels: ["whatsapp-channel", "mattermost-channel"] },
+    { channel: "throne-chat", channels: ["whatsapp-channel", "mattermost-channel"] },
     servers,
     {
       declaring: new Set(["/x/flaco/whatsapp-channel.ts", "/x/gmail-channel/src/shim/server.ts"]),
@@ -48,21 +48,21 @@ test("the launch decides what is a channel; a server that can be one but is off 
     5000,
   )
   const by = Object.fromEntries(rows.map((one) => [one.name, one]))
-  // lasso-chat first, then the channels, then the tool servers.
+  // throne-chat first, then the channels, then the tool servers.
   expect(rows.map((one) => one.name)).toEqual([
-    "lasso-chat",
+    "throne-chat",
     "whatsapp-channel",
     "mattermost-channel",
     "gmail-channel",
     "flaco-mom-computer",
     "mattermost-flaco",
-    "lasso",
+    "throne",
   ])
-  expect(by["lasso-chat"]).toMatchObject({
+  expect(by["throne-chat"]).toMatchObject({
     role: "channel",
     launched: true,
     live: null,
-    note: "lasso reached its terminal 5 s ago",
+    note: "throne reached its terminal 5 s ago",
   })
   expect(by["whatsapp-channel"]).toMatchObject({
     role: "channel",
@@ -95,19 +95,19 @@ test("the launch decides what is a channel; a server that can be one but is off 
     live: "down",
     carries: null,
   })
-  expect(by.lasso).toMatchObject({ role: "tools", live: null })
+  expect(by.throne).toMatchObject({ role: "tools", live: null })
 })
 
 test("a stopped bot has nothing live; an unknown process table knows nothing", () => {
   const rows = classify(
-    { channel: "lasso-chat", channels: [] },
+    { channel: "throne-chat", channels: [] },
     servers,
     { declaring: new Set(), looked: new Set(), children: null },
     false,
     null,
   )
   expect(rows.every((one) => one.live === null)).toBe(true)
-  expect(rows.find((one) => one.name === "lasso-chat")!.note).toBeNull()
+  expect(rows.find((one) => one.name === "throne-chat")!.note).toBeNull()
 })
 
 test("sources are the command and path arguments, never flags or URLs", () => {
@@ -144,9 +144,9 @@ test("the probe reads where each process under the bot's session pushes", async 
     [
       "./claude",
       "-c",
-      "LASSO_URL=http://127.0.0.1:8090 sleep 5 & env -u LASSO_URL sh -c 'sleep 6; true' & wait",
+      "THRONE_URL=http://127.0.0.1:8090 sleep 5 & env -u THRONE_URL sh -c 'sleep 6; true' & wait",
     ],
-    { cwd: dir, env: { PATH: process.env.PATH ?? "", LASSO_BOT: "echo" } },
+    { cwd: dir, env: { PATH: process.env.PATH ?? "", THRONE_BOT: "echo" } },
   )
   try {
     let found = await probe(localFolder(dir), [])

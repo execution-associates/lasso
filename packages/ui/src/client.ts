@@ -1,4 +1,4 @@
-// Lasso's API as the UI calls it: one function per request, each decoding
+// Throne's API as the UI calls it: one function per request, each decoding
 // its answer at the boundary. Every request is same-origin (the server's
 // guard refuses cross-site ones). Functions marked OWED call an endpoint the
 // server does not have yet; they answer `absent` (a 404) until it does, and
@@ -13,7 +13,7 @@ import {
   Parked,
   Project,
   Provider,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Schema } from "effect"
 import { type Answer, reasonOf, request } from "./api.ts"
 import { Ask, AsksAnswer, askPath } from "./domain/chat.ts"
@@ -46,7 +46,7 @@ const read =
     try {
       return { ok: true, value: decode(answer.body) }
     } catch {
-      return { ok: false, absent: false, reason: "lasso's answer made no sense" }
+      return { ok: false, absent: false, reason: "throne's answer made no sense" }
     }
   }
 
@@ -100,7 +100,7 @@ const parkedOf = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(P
 export const loadParked = () => read((body) => parkedOf(body).parked)("GET", "/api/parked")
 
 const projectsOf = Schema.decodeUnknownSync(Schema.Struct({ projects: Schema.Array(Project) }))
-/** What the new-agent dialog starts on, kept by lasso so every browser and agent sees the same. */
+/** What the new-agent dialog starts on, kept by throne so every browser and agent sees the same. */
 export const AgentDefaults = Schema.Struct({
   kind: Schema.optionalKey(Schema.Literals(["git", "scratch", "terminal"])),
   project: Schema.optionalKey(Schema.String),
@@ -210,7 +210,7 @@ export const loadChanges = (address: string) =>
 
 const asksOf = Schema.decodeUnknownSync(AsksAnswer)
 /**
- * Chat's asks (the bots') and lasso's own (the agents'): the open ones, and
+ * Chat's asks (the bots') and throne's own (the agents'): the open ones, and
  * those settled lately for Done, when chat answers for them.
  */
 export const loadAsks = async (): Promise<
@@ -290,7 +290,7 @@ export const loadOlderTranscript = (address: string, before: string) =>
 
 /**
  * OWED: `POST /api/terminals/<address>/send {text}` types a message into the
- * session: a bracketed paste of the text, then Enter, as today's lasso's
+ * session: a bracketed paste of the text, then Enter, as today's throne's
  * chatSubmit does. Answers `{ok}`.
  */
 export const sendToTerminal = (address: string, text: string, fromChat: boolean) =>
@@ -366,7 +366,7 @@ export const forkAgent = (parent: string) =>
 /**
  * OWED: `POST /api/terminals {cwd, command, title?, machine?, parent?}`
  * starts a plain terminal (a login shell when `command` is empty), labelled
- * `lasso.kind=terminal`, `lasso.command`, and `lasso.parent` and `lasso.by=you`
+ * `throne.kind=terminal`, `throne.command`, and `throne.parent` and `throne.by=you`
  * when it is a child of `parent`, a tab beside it. Answers `{address}`.
  */
 export const startTerminal = (body: {
@@ -406,7 +406,7 @@ export const answerQuestions = (
 export const answerPermission = (terminal: string, allow: boolean, expect: string) =>
   done("POST", "/api/permission", { terminal, allow, expect })
 
-/** `POST /api/dialog-key {terminal, key, expect}`: Enter or Esc on a dialog lasso has no answer of its own for. */
+/** `POST /api/dialog-key {terminal, key, expect}`: Enter or Esc on a dialog throne has no answer of its own for. */
 export const pressDialogKey = (terminal: string, key: "enter" | "esc", expect: string) =>
   done("POST", "/api/dialog-key", { terminal, key, expect })
 
@@ -479,7 +479,7 @@ const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer`, answer, true)
 const groupAsksOf = Schema.decodeUnknownSync(Schema.Struct({ asks: Schema.Array(Ask) }))
-/** Every question of an agent's dialog of several at once: lasso answers all of them or none. */
+/** Every question of an agent's dialog of several at once: throne answers all of them or none. */
 export const answerAsks = (
   answers: ReadonlyArray<{ ask: string; choice: string } | { ask: string; other: string }>,
 ) => read((body) => groupAsksOf(body).asks)("POST", "/api/agent-asks/answers", { answers }, true)
@@ -500,7 +500,7 @@ export const addMachine = (target: string, name?: string) =>
   done("POST", "/api/machines", name ? { target, name } : { target })
 export const removeMachine = (name: string) => done("DELETE", `/api/machines/${path(name)}`)
 
-/** The folders lasso looks in for repositories: `GET|PUT /api/projects/roots`. */
+/** The folders throne looks in for repositories: `GET|PUT /api/projects/roots`. */
 const rootsOf = (body: unknown) =>
   Schema.decodeUnknownSync(Schema.Struct({ roots: Schema.Array(Schema.String) }))(body).roots
 export const loadProjectRoots = () => read(rootsOf)("GET", "/api/projects/roots")
@@ -509,7 +509,7 @@ export const setProjectRoots = (roots: ReadonlyArray<string>) =>
 
 const newAgentViewOf = (body: unknown): "chat" | "terminal" =>
   (body as { newAgentView?: unknown }).newAgentView === "terminal" ? "terminal" : "chat"
-/** What an agent opens on until it is switched (Settings › Agents), kept in lasso's UI state. */
+/** What an agent opens on until it is switched (Settings › Agents), kept in throne's UI state. */
 export const loadNewAgentView = () => read(newAgentViewOf)("GET", "/api/ui-state")
 export const setNewAgentView = (view: "chat" | "terminal") =>
   read(newAgentViewOf)("PATCH", "/api/ui-state", { newAgentView: view })

@@ -1,7 +1,7 @@
 // A bot's own MCP servers: the `mcpServers` of its folder's `.mcp.json`,
-// which its session loads (and, with `ownMcpOnly`, only those). Lasso lists,
+// which its session loads (and, with `ownMcpOnly`, only those). Throne lists,
 // adds, changes and removes entries; every other key of the file and every
-// other entry is kept as it was. The entries lasso writes when a bot is
+// other entry is kept as it was. The entries throne writes when a bot is
 // connected or started (chat, tools and gateway) hold its own tokens.
 //
 // A direct server refers to a credential by name. Its env or header value names an
@@ -9,12 +9,12 @@
 // the session's own environment, and the session runs under `fnox exec`, so
 // NAME is there. `"Authorization": "Bearer ${ISB_TOKEN}"` with ISB_TOKEN in
 // the bot's fnox store is the shape.
-import type { BotMcpServer } from "@lasso/protocol"
+import type { BotMcpServer } from "@throne/protocol"
 import { ActionError } from "./actions.ts"
 import type { BotFolder } from "./folder.ts"
 import { chatServer, gatewayEntry, isToolsEntry, readMcpFile, writeMcpFile } from "./provision.ts"
 
-/** Whether an entry is one lasso writes when it connects a bot. */
+/** Whether an entry is one throne writes when it connects a bot. */
 export const isManaged = (name: string, entry?: Record<string, unknown>): boolean =>
   name === chatServer || isToolsEntry(entry)
 
@@ -47,7 +47,7 @@ const strings = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {}
 
-/** One entry of an MCP file as lasso shows it, with nothing secret in it. */
+/** One entry of an MCP file as throne shows it, with nothing secret in it. */
 function serverOf(
   file: { mcpServers?: Record<string, Record<string, unknown>> } & Record<string, unknown>,
   name: string,
@@ -129,7 +129,7 @@ export function entryOf(input: ServerInput): {
     throw new ActionError("a server's name is letters, digits, and . _ - (at most 63)")
   }
   if (input.server === chatServer) {
-    throw new ActionError(`${input.server} is lasso's own entry; connect_bot writes it`, 409)
+    throw new ActionError(`${input.server} is throne's own entry; connect_bot writes it`, 409)
   }
   const type = input.type ?? (input.url ? "http" : "stdio")
   const references: Array<string> = []
@@ -186,7 +186,7 @@ export async function setServer(folder: BotFolder, input: ServerInput): Promise<
     gatewayEntry(file, input.server) ||
     isManaged(input.server, file.mcpServers?.[input.server])
   ) {
-    throw new ActionError(`${input.server} is lasso's own entry; connect_bot writes it`, 409)
+    throw new ActionError(`${input.server} is throne's own entry; connect_bot writes it`, 409)
   }
   await writeMcpFile(folder, {
     ...file,
@@ -201,7 +201,7 @@ export async function removeServer(folder: BotFolder, server: string): Promise<v
   const file = await readMcpFile(folder)
   if (gatewayEntry(file, server) || isManaged(server, file.mcpServers?.[server])) {
     throw new ActionError(
-      `${server} is lasso's own entry; it goes when the bot is disconnected`,
+      `${server} is throne's own entry; it goes when the bot is disconnected`,
       409,
     )
   }

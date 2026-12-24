@@ -1,4 +1,4 @@
-import { idleStates } from "@lasso/protocol"
+import { idleStates } from "@throne/protocol"
 import type { Drafts } from "./drafts.ts"
 
 export interface EventItem {
@@ -324,8 +324,8 @@ export class EventDelivery {
       if (pause) return pause
       const state = this.deps.terminal(address)?.state
       if (draft.status === "unavailable" || state === "working") {
-        // As with [lasso inbox], herdr-core's hold is the only guard for keys
-        // typed outside lasso's viewer sockets when there is no editor bridge.
+        // As with [throne inbox], herdr-core's hold is the only guard for keys
+        // typed outside throne's viewer sockets when there is no editor bridge.
         await this.deps.send(
           address,
           text,

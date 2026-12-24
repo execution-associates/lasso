@@ -12,8 +12,8 @@ import {
 
 const agents = [{ name: "deep", model: "deepseek/v4", description: "cheap worker" }]
 
-test("a write keeps the keys lasso does not own, drops profiles, active and gateway, mode 600", async () => {
-  const path = join(await mkdtemp(join(tmpdir(), "lasso-models-")), "models.json")
+test("a write keeps the keys throne does not own, drops profiles, active and gateway, mode 600", async () => {
+  const path = join(await mkdtemp(join(tmpdir(), "throne-models-")), "models.json")
   await writeFile(
     path,
     JSON.stringify({

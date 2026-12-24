@@ -43,9 +43,15 @@ const KEEP: ReadonlyArray<RegExp> = [
   /"lasso-share"/,
   /\/_lasso\b/,
   /__(?:Host|Secure)-lasso\b/,
+  /\b[Xx]-[Ll]asso-(?:[Ss]ignature|[Tt]ime|SHA256|sha256)\b/,
+  // An alert webhook's headers, which its receiver checks.
+  /\bx-lasso-(?:event|delivery|timestamp)\b/,
   // Apple, and what is signed with it.
   /com\.orangecountyai\.Lasso(?:\.ios|\.uitests)?/,
   /Lasso iOS App Store/,
+  // What an installed app kept, and the links it opens.
+  /"lasso\.(?:current|recent)"/,
+  /<string>lasso<\/string>|\["throne", "lasso"\]/,
   /LASSO_IOS_SIGNING_KEYCHAIN/,
   // Alchemy's state: the stack, its resource types and ids, its folder.
   /\bLassoNext\b/,

@@ -5,7 +5,7 @@
  * served at, the query parameters it reads, the schema of its body, and a
  * plain function. The People API (`/v1`) and the Admin API dispatch through
  * these tables and add nothing of their own, so whatever else serves an
- * action (lasso's `/api/chat` door, an MCP tool) does exactly what the
+ * action (throne's `/api/chat` door, an MCP tool) does exactly what the
  * route does: the same lookups, the same 404s, the same schema.
  *
  * Streams and file bytes are not actions: they are not one answer to one
@@ -23,7 +23,7 @@ import {
   SendMessageRequest,
   UpdateBotRequest,
   UpdateSettingsRequest,
-} from "@lasso/chat-protocol"
+} from "@throne/chat-protocol"
 import type { Schema } from "effect"
 import { invalid } from "./errors.ts"
 import type { Notifier } from "./push.ts"
@@ -226,7 +226,7 @@ export const personActions: readonly Action<PersonContext>[] = [
   person({
     name: "ask_list",
     description:
-      "The caller's asks from bots alone: open, closed or all. In lasso, inbox lists these and agents' asks together.",
+      "The caller's asks from bots alone: open, closed or all. In throne, inbox lists these and agents' asks together.",
     method: "GET",
     path: "asks",
     query: ["state", "limit"],

@@ -1,12 +1,12 @@
-// Lasso kept its state in SQLite (`lasso.db`) before Postgres. On the first
-// start with Postgres the lasso that owns the database copies every row of
+// Throne kept its state in SQLite (`lasso.db`) before Postgres. On the first
+// start with Postgres the throne that owns the database copies every row of
 // lasso.db into it, once, in one transaction, and records that in `kv`.
-// lasso.db itself is left as it was: a lasso from before still runs on it.
+// lasso.db itself is left as it was: a throne from before still runs on it.
 // Should one run on it after the copy, its rows are not in Postgres, so the
 // next start refuses rather than go on without them.
 import { Database } from "bun:sqlite"
 import { existsSync, statSync } from "node:fs"
-import { type Db, isConflict, type Param } from "@lasso/chat-server/pg"
+import { type Db, isConflict, type Param } from "@throne/chat-server/pg"
 
 /** `kv`'s key that says lasso.db was brought in, and when. */
 export const IMPORTED = "imported_from_sqlite"
@@ -58,8 +58,8 @@ function digestOf(path: string): string {
 }
 
 /**
- * The SQLite chat schema this reads: lasso 9.42's, the last on SQLite. An
- * older lasso.db is brought up to it by running that lasso once.
+ * The SQLite chat schema this reads: throne 9.42's, the last on SQLite. An
+ * older lasso.db is brought up to it by running that throne once.
  */
 const CHAT_VERSION = 9
 
@@ -115,8 +115,8 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
         return 0
       }
       throw new Error(
-        `${path} changed after it was copied into this database on ${done.value}: a lasso before 10 ran on it, and what it wrote is not here. ` +
-          `To keep what that lasso wrote, start again on an empty database (move the pg folder beside it aside, or on a Postgres server, a new database): lasso.db is copied anew. ` +
+        `${path} changed after it was copied into this database on ${done.value}: a throne before 10 ran on it, and what it wrote is not here. ` +
+          `To keep what that throne wrote, start again on an empty database (move the pg folder beside it aside, or on a Postgres server, a new database): lasso.db is copied anew. ` +
           `To keep this database instead, move lasso.db aside.`,
       )
     }
@@ -136,7 +136,7 @@ export async function importSqlite(db: Db, path: string): Promise<number> {
         .get()?.v
       if (v !== CHAT_VERSION) {
         throw new Error(
-          `${path} is from lasso before 9.42 (chat schema ${v}, wants ${CHAT_VERSION}): run lasso 9.42 on it once, then this one`,
+          `${path} is from throne before 9.42 (chat schema ${v}, wants ${CHAT_VERSION}): run throne 9.42 on it once, then this one`,
         )
       }
     }

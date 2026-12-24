@@ -1,6 +1,6 @@
 // An agent's or a bot's words as Markdown, laid out like claude.ai's chat:
 // paragraphs apart, lists marked and indented, code on a fill (a block with
-// a copy button), real links that open beside lasso. The look is app.css's
+// a copy button), real links that open beside throne. The look is app.css's
 // `.prose`; this file parses and picks the elements.
 import { type Html, Markdown, MarkdownParser } from "@effect/ui/html"
 import { Icon } from "../icons.ts"
@@ -89,7 +89,7 @@ export const linkKind = (url: string): "web" | "app" | undefined => {
   return appSchemes.has(scheme) ? "app" : undefined
 }
 
-const placeholder = "#lasso-link-"
+const placeholder = "#throne-link-"
 
 /** Every ASCII punctuation mark escaped, so the parser reads the text as it is. */
 const literal = (text: string) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&")
@@ -189,7 +189,7 @@ export const parseLenient = (text: string): Markdown.Document => {
       let now = literalLine(was, /</)
       if (now === was) {
         // A parked link made literal shows its own URL, never the placeholder.
-        now = literalLine(was, /\[/).replace(/\(#lasso-link-(\d+)\)/g, (all, index: string) => {
+        now = literalLine(was, /\[/).replace(/\(#throne-link-(\d+)\)/g, (all, index: string) => {
           const url = parked[Number(index)]
           return url === undefined ? all : `\\(${literal(url)}\\)`
         })

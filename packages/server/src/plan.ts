@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import {
   type Mark,
   type RhythmHit,

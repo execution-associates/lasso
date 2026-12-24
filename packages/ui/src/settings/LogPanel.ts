@@ -270,7 +270,7 @@ export const LogPanel = Html.component({
         {
           title: "Kinds",
           hook: "log-kinds",
-          description: "What passes through lasso and is kept, searchable by you and your agents.",
+          description: "What passes through throne and is kept, searchable by you and your agents.",
           actions: [ButtonLink(h, href(logRoute), { label: "Open the log" })],
         },
         Form(
@@ -310,7 +310,7 @@ export const LogPanel = Html.component({
           h.p
             .class("text-12 text-warn")
             .children(
-              `${settings.dropped} entries were not kept since lasso started: they came faster than they could be written.`,
+              `${settings.dropped} entries were not kept since throne started: they came faster than they could be written.`,
             ),
       ),
       Panel(

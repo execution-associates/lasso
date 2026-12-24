@@ -9,7 +9,7 @@ const verify = async (token: string | null) => (token === "good" ? person : unde
 const up = () => new Health(async () => undefined)
 
 const through = (path: string, method = "GET", headers: Record<string, string> = {}) => {
-  const request = new Request(`http://lasso.example.com${path}`, { method, headers })
+  const request = new Request(`http://throne.example.com${path}`, { method, headers })
   return gateAccess(request, new URL(request.url), verify, up(), header)
 }
 

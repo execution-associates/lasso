@@ -42,9 +42,9 @@ export const JobsFaceEvents = UiSchema.TaggedEnum({
 const decodeJobs = Schema.decodeUnknownSync(Schema.Struct({ jobs: Schema.Array(JobRow) }))
 const decodeJob = Schema.decodeUnknownSync(Schema.Struct({ job: JobRow }))
 
-const nonsense = "lasso's answer made no sense"
+const nonsense = "throne's answer made no sense"
 
-/** A bot's job in lasso's Jobs API (bot-jobs). */
+/** A bot's job in throne's Jobs API (bot-jobs). */
 const jobPath = (bot: string, id: string) =>
   `/api/bot-jobs/${encodeURIComponent(bot)}/${encodeURIComponent(id)}`
 

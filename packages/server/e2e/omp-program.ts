@@ -1,10 +1,10 @@
 // A stand-in for omp, the only model-side fixture of an omp bot: it hosts
-// lasso's real omp extension (the file the launch passes with --extension)
-// through the few parts of omp's extension API it uses, calls lasso-chat's
+// throne's real omp extension (the file the launch passes with --extension)
+// through the few parts of omp's extension API it uses, calls throne-chat's
 // tools over HTTP with the entry Connect wrote into its .mcp.json, and keeps
 // its conversation in an omp session file. A chat event reaches it only as
-// the user turn the extension hands it, the `[chat …]` line lasso would type;
-// it answers through lasso-chat's reply tool.
+// the user turn the extension hands it, the `[chat …]` line throne would type;
+// it answers through throne-chat's reply tool.
 import assert from "node:assert/strict"
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -13,7 +13,7 @@ import { botChat, logEvent, parseLine } from "./chat-line.ts"
 const args = process.argv.slice(2)
 const sessions = join(process.env.HOME!, ".omp/agent/sessions", process.cwd().replace(/\//g, "-"))
 
-// omp's session entries, as lasso's transcript reader (omp-transcript.ts) reads them.
+// omp's session entries, as throne's transcript reader (omp-transcript.ts) reads them.
 const entry = (role: "user" | "assistant", text: string) =>
   `${JSON.stringify({
     type: "message",
@@ -36,7 +36,7 @@ const userTurns = (file: string): string[] =>
         JSON.parse(line) as { message?: { role: string; content: Array<{ text: string }> } },
     )
     .filter((row) => row.message?.role === "user")
-    // A turn lasso handed over is its whole line, as omp keeps it.
+    // A turn throne handed over is its whole line, as omp keeps it.
     .map((row) => row.message!.content[0]!.text.replace(/^\[(?:chat|webhook) [^\]]*\] /, ""))
 
 if (args[0] === "session" && args[1] === "import-claude") {
@@ -65,7 +65,7 @@ if (args[0] === "session" && args[1] === "import-claude") {
 // The sandbox's core names the foreground program by comm: this one is omp.
 writeFileSync("/proc/self/comm", "omp")
 const flag = (name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
-assert.ok(flag("--only-mcp")?.split(",").includes("lasso-chat"), "only its own servers")
+assert.ok(flag("--only-mcp")?.split(",").includes("throne-chat"), "only its own servers")
 // Its servers must outlive omp's five-minute idle stop, as its own children.
 const overlay = Bun.YAML.parse(readFileSync(flag("--config")!, "utf8")) as {
   mcp: { shared: boolean; idleStopMinutes: number }
@@ -87,7 +87,7 @@ writeFileSync(join(process.env.HOME!, "omp-launches.log"), `${JSON.stringify(arg
   flag: "a",
 })
 
-// omp reaches lasso-chat over HTTP, as its .mcp.json says.
+// omp reaches throne-chat over HTTP, as its .mcp.json says.
 const client = await botChat({ name: "omp", version: "1" })
 // And its other servers by name, the first entry of a name winning, from
 // .omp/mcp.json, .omp/.mcp.json, then .mcp.json, each with the session's
@@ -106,7 +106,7 @@ for (const name of files) {
 }
 for (const id of only) {
   const entry = entries.get(id)
-  if (id === "lasso-chat" || !entry?.command) continue
+  if (id === "throne-chat" || !entry?.command) continue
   Bun.spawn([entry.command, ...(entry.args ?? [])], {
     env: { ...process.env, ...entry.env },
     stdio: ["ignore", "ignore", "inherit"],
@@ -115,7 +115,7 @@ for (const id of only) {
 // The terminal reports omp's state to herdr-core, as omp's own integration does.
 process.stdout.write("\x1b]7501;state=idle:app=omp\x1b\\")
 
-/** One turn: the event as the extension hands it, answered with lasso-chat's reply tool. */
+/** One turn: the event as the extension hands it, answered with throne-chat's reply tool. */
 async function turn(text: string) {
   const event = parseLine(text)
   logEvent(event)
@@ -129,8 +129,8 @@ async function turn(text: string) {
   }
   if (meta.event !== "message") return
   if (content === "SEND FILE") {
-    mkdirSync(".lasso-chat/outbox", { recursive: true })
-    writeFileSync(".lasso-chat/outbox/report.txt", "the omp report\n")
+    mkdirSync(".throne-chat/outbox", { recursive: true })
+    writeFileSync(".throne-chat/outbox/report.txt", "the omp report\n")
     await reply("Here it is.", { attachments: ["report.txt"] })
     return
   }
@@ -149,7 +149,7 @@ async function turn(text: string) {
   appendFileSync(file, entry("user", text) + entry("assistant", answer))
 }
 
-// The parts of omp's extension API lasso's extension uses.
+// The parts of omp's extension API throne's extension uses.
 const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>()
 const anything: any = new Proxy(() => anything, { get: () => anything, apply: () => anything })
 const ctx = {
@@ -165,7 +165,7 @@ const pi = {
   on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) =>
     handlers.set(event, [...(handlers.get(event) ?? []), fn]),
   // As omp's: an idle session's call settles only when the turn it starts
-  // ends, which here outlasts the time lasso waits for an answer.
+  // ends, which here outlasts the time throne waits for an answer.
   sendUserMessage: async (text: string, options?: { deliverAs?: string }) => {
     assert.equal(options?.deliverAs, "aside")
     await Bun.sleep(11_000)

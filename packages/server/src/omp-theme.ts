@@ -1,4 +1,4 @@
-// omp's (Oh My Pi's) theme, following lasso's. omp picks between two named
+// omp's (Oh My Pi's) theme, following throne's. omp picks between two named
 // themes (config.yml's theme.dark and theme.light) by the terminal's ground,
 // and repaints a running session when the file of the theme it shows changes.
 // Keep the palettes separate: another screen reporting its scheme must not
@@ -6,16 +6,16 @@
 // scheme change instead rewrites the live agents' overlays (api.ts).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { builtInThemeFiles, mixHex, type ThemeFile } from "@lasso/protocol"
+import { builtInThemeFiles, mixHex, type ThemeFile } from "@throne/protocol"
 import type { Scheme } from "./claude-theme.ts"
 
-const names = { dark: "lasso-dark", light: "lasso-light" } as const
+const names = { dark: "throne-dark", light: "throne-light" } as const
 export const ompThemePin = { theme: names }
 
 /** Terminal labels holding the overlay paths of a live omp agent and its stay shell. */
 export const ompOverlayLabels = {
-  agent: "lasso.ompConfig",
-  shell: "lasso.ompShellConfig",
+  agent: "throne.ompConfig",
+  shell: "throne.ompShellConfig",
 } as const
 
 /**
@@ -37,17 +37,17 @@ export const repinOmpOverlay = (text: string, scheme: Scheme): string | undefine
 }
 
 /** The environment variable pointing a standalone `omp` at the overlay for its terminal's screen. */
-export const ompConfigEnv = "LASSO_OMP_CONFIG"
+export const ompConfigEnv = "THRONE_OMP_CONFIG"
 
 /**
- * A PATH shim for `omp` in a shell lasso leaves behind: it adds the
+ * A PATH shim for `omp` in a shell throne leaves behind: it adds the
  * terminal's pinned theme overlay to every run. herdr-core answers the OSC 11
- * query with its own dark default whatever lasso shows, so an `omp` started
+ * query with its own dark default whatever throne shows, so an `omp` started
  * without an overlay picks the wrong palette; this shim makes it moot, also
  * behind the person's own omp function (which ends in `command omp`).
  */
 export const ompShim = `#!/bin/sh
-# lasso's omp: pins the palette of the screen this terminal began on.
+# throne's omp: pins the palette of the screen this terminal began on.
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IFS=:
 for d in $PATH; do
@@ -55,8 +55,8 @@ for d in $PATH; do
   same=$(CDPATH= cd -- "$d" 2>/dev/null && pwd) || continue
   [ "$same" != "$dir" ] || continue
   [ -f "$d/omp" ] && [ -x "$d/omp" ] || continue
-  if [ -n "\${LASSO_OMP_CONFIG:-}" ] && [ -r "$LASSO_OMP_CONFIG" ]; then
-    exec "$d/omp" --config "$LASSO_OMP_CONFIG" "$@"
+  if [ -n "\${THRONE_OMP_CONFIG:-}" ] && [ -r "$THRONE_OMP_CONFIG" ]; then
+    exec "$d/omp" --config "$THRONE_OMP_CONFIG" "$@"
   fi
   exec "$d/omp" "$@"
 done
@@ -65,31 +65,31 @@ exit 127
 `
 
 /**
- * The rcfile of the shell lasso leaves after an omp agent exits: the login
- * profile and the person's own rc as a login bash reads them, then lasso's omp
+ * The rcfile of the shell throne leaves after an omp agent exits: the login
+ * profile and the person's own rc as a login bash reads them, then throne's omp
  * shim first on PATH (a login profile resets PATH, so the shim has to go on
  * after the rc, not before the shell starts).
  */
-export const ompBashrc = `# lasso's shell after an omp agent exits.
+export const ompBashrc = `# throne's shell after an omp agent exits.
 if [ -f /etc/profile ]; then . /etc/profile; fi
 if [ -f "$HOME/.bash_profile" ]; then . "$HOME/.bash_profile"
 elif [ -f "$HOME/.bash_login" ]; then . "$HOME/.bash_login"
 elif [ -f "$HOME/.profile" ]; then . "$HOME/.profile"
 fi
-if [ -d "$HOME/.lasso/omp/bin" ]; then export PATH="$HOME/.lasso/omp/bin:$PATH"; fi
+if [ -d "$HOME/.throne/omp/bin" ]; then export PATH="$HOME/.throne/omp/bin:$PATH"; fi
 `
 
 const themeSchema =
   "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json"
 
 /**
- * A lasso theme as an omp theme file: every token omp requires, each from the
- * interface role that plays the same part in lasso (accent for borders that
+ * A throne theme as an omp theme file: every token omp requires, each from the
+ * interface role that plays the same part in throne (accent for borders that
  * need the person, mauve for headings, the diff inks for diffs). Tool frames
  * are the panel washed a tenth toward their outcome's hue.
  */
 export const ompTheme = (scheme: Scheme, picked?: ThemeFile): string => {
-  // The picked theme is gone: lasso's built-in one for the scheme.
+  // The picked theme is gone: throne's built-in one for the scheme.
   const u = (
     picked ??
     builtInThemeFiles.find((one) => one.scheme === scheme) ??
@@ -206,7 +206,7 @@ const pinned = (text: string): boolean => {
 export interface OmpThemeDeps {
   /** ~/.omp/agent on this machine: config.yml and themes/ live there. */
   readonly home: string
-  /** Writes lasso's omp theme file on another machine; rejects when it cannot. */
+  /** Writes throne's omp theme file on another machine; rejects when it cannot. */
   readonly writeOn: (machine: string, file: string, body: string) => Promise<void>
 }
 
@@ -258,7 +258,7 @@ export class OmpTheme {
     const path = join(this.deps.home, "config.yml")
     const text = existsSync(path) ? readFileSync(path, "utf8") : ""
     if (pinned(text)) return
-    writeFileSync(`${path}.lasso`, pinnedConfig(text))
-    renameSync(`${path}.lasso`, path)
+    writeFileSync(`${path}.throne`, pinnedConfig(text))
+    renameSync(`${path}.throne`, path)
   }
 }

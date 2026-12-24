@@ -57,10 +57,10 @@ describe("Setup sections", () => {
       refused
         .resolve(
           LoadSkills,
-          BotSkillsMessage.FailedLoadSkills({ absent: false, reason: "lasso did not answer" }),
+          BotSkillsMessage.FailedLoadSkills({ absent: false, reason: "throne did not answer" }),
         )
         .expect(HtmlLocator.role("alert"))
-        .toHaveText("lasso did not answer")
+        .toHaveText("throne did not answer")
     }),
   )
 
@@ -69,8 +69,8 @@ describe("Setup sections", () => {
       const s = yield* HtmlScene.make(BotPeople, { bot: "stub", now: epoch + 3600_000 })
       const listed = {
         people: [{ email: "dana@example.com", invited_at: at(0) }],
-        url: "https://lasso.example.com/b/stub/",
-        access: { app: "lasso-bot-stub", drifted: false },
+        url: "https://throne.example.com/b/stub/",
+        access: { app: "throne-bot-stub", drifted: false },
       }
       s.resolve(LoadPeople, BotPeopleMessage.SucceededLoadPeople({ people: listed }))
         .expect(HtmlLocator.role("region", { name: "People" }))
@@ -83,12 +83,12 @@ describe("Setup sections", () => {
       assert.deepStrictEqual(s.pending[0]?.command.args, { bot: "stub", email: "lee@example.com" })
       s.resolve(InvitePerson, BotPeopleMessage.SucceededInvitePerson({ email: "lee@example.com" }))
         .resolve(LoadPeople, BotPeopleMessage.SucceededLoadPeople({ people: listed }))
-        .expect(Locator.text("https://lasso.example.com/b/stub/"))
+        .expect(Locator.text("https://throne.example.com/b/stub/"))
         .toExist()
     }),
   )
 
-  it.effect("MCP servers: what each runs or where it is, and which lasso wrote", () =>
+  it.effect("MCP servers: what each runs or where it is, and which throne wrote", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BotMcp, { bot: "stub" })
       s.resolve(
@@ -98,7 +98,7 @@ describe("Setup sections", () => {
             {
               name: "chat",
               kind: "stdio",
-              command: "lasso",
+              command: "throne",
               args: ["channel", "--bot", "stub"],
               url: null,
               env: {},
@@ -119,7 +119,7 @@ describe("Setup sections", () => {
         }),
       )
         .expect(HtmlLocator.role("list"))
-        .toHaveText(/chat.*stdio.*lasso channel --bot stub.*written by lasso/s)
+        .toHaveText(/chat.*stdio.*throne channel --bot stub.*written by throne/s)
         .expect(HtmlLocator.role("list"))
         .toHaveText(/todoist.*http.*https:\/\/ai\.todoist\.net\/mcp.*Authorization.*the bot's own/s)
         .expect(HtmlLocator.role("link", { name: "Ask the bot to change it" }))

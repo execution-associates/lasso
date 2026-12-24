@@ -12,7 +12,7 @@ import {
   groupMembers,
   inboxTag,
   isOmpAgent,
-  lassoThemeFonts,
+  throneThemeFonts,
   type NeedsMe,
   type Parked,
   type PlanSnapshot,
@@ -21,7 +21,7 @@ import {
   type Terminal,
   themeJsonSchema,
   themeSchemaPath,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { Effect, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
@@ -364,7 +364,7 @@ export const MakeDoc = Command.make("app/MakeDoc", {}, () =>
   }),
 )
 
-/** Puts a Library page's closed tab back in its pane, as lasso kept it, then goes to it (`to`, an href). */
+/** Puts a Library page's closed tab back in its pane, as throne kept it, then goes to it (`to`, an href). */
 export const ReopenLibraryPage = Command.make(
   "app/ReopenLibraryPage",
   { args: { page: Schema.String, id: Schema.String, to: Schema.String } },
@@ -396,7 +396,7 @@ const replace = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Comman
  */
 /**
  * A hit on a rhythm drawn at once, in the Plan and in what Now draws, before
- * lasso answers: today's, or a past day's with `day`.
+ * throne answers: today's, or a past day's with `day`.
  */
 const hitLogged = (model: AppModel, id: string, on: boolean, day?: string): AppModel => {
   const plan = model.plan
@@ -563,7 +563,7 @@ const withPane = (model: AppModel, page: string, change: PaneChange): AppModel =
   return { ...model, panes: { ...model.panes, [page]: merged as Pane } }
 }
 
-/** What of that change lasso keeps for the page (not what is this page's only). */
+/** What of that change throne keeps for the page (not what is this page's only). */
 const savePane = (page: string, change: PaneChange) =>
   SavePane.make({
     page,
@@ -779,7 +779,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
   items.push({
     id: "log",
     label: "Go to the Log",
-    hint: "What passed through lasso: pushes, messages, tool calls",
+    hint: "What passed through throne: pushes, messages, tool calls",
     group: "Actions",
   })
   items.push({
@@ -1236,7 +1236,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   appearanceStored: "unknown",
   systemDark: true,
   customThemes: [],
-  themesDir: "~/.config/lasso/themes",
+  themesDir: "~/.config/throne/themes",
   themeProblems: [],
   fx: { key: "", glow: "", grain: "" },
   themeCard: "execution-associates",
@@ -1557,7 +1557,7 @@ export const App = Html.component({
       made: next.made + 1,
     })
     /**
-     * One change to tasks, drawn at once and sent to lasso, with each task's
+     * One change to tasks, drawn at once and sent to throne, with each task's
      * way back for the notice's Undo. Tasks it would not change are left out.
      */
     const changeTasks = (base: AppModel, ids: ReadonlyArray<string>, change: TaskChange) => {
@@ -1595,7 +1595,7 @@ export const App = Html.component({
       ...model,
       world: { ...world, ...change },
     })
-    /** The world's asks once lasso learns of `ask`: held while open, kept for Done once settled. */
+    /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => ({
       askRev: world.askRev + 1,
       asks: withAsk(world.asks, ask, now),
@@ -1610,7 +1610,7 @@ export const App = Html.component({
       let out: AppModel = next
       for (const ask of fresh) {
         const page = askPage(out, ask)
-        // This device's only, and given back once none are open: lasso keeps the tab
+        // This device's only, and given back once none are open: throne keeps the tab
         // the person picked. Not while they type in a terminal beside the agent.
         if (page !== undefined && !typingBeside(out, page)) {
           const pane = out.panes[page]
@@ -1629,7 +1629,7 @@ export const App = Html.component({
 
     /**
      * A terminal (its address) or a bot (bot:<name>) pinned to the sidebar, or
-     * unpinned: on screen at once, kept by lasso for every device.
+     * unpinned: on screen at once, kept by throne for every device.
      */
     const pin = (key: string, pinned: boolean) => {
       const rev = model.pinRev + 1
@@ -1688,7 +1688,7 @@ export const App = Html.component({
       return run
     }
 
-    // An agent's Chat or Terminal, shown at once and kept by lasso for every reload and device.
+    // An agent's Chat or Terminal, shown at once and kept by throne for every reload and device.
     // A phone keeps no pick: it never shows an agent's terminal, so its Chat would
     // overwrite the desktop's Terminal.
     const saveView = (base: AppModel, id: string, view: "chat" | "terminal") => {
@@ -1712,7 +1712,7 @@ export const App = Html.component({
         // A dialog owns the terminal, so /api/draft won't touch its prompt.
         terminal.status?.state === "blocked" ||
         terminal.address.includes("/") ||
-        terminal.labels["lasso.sdk"] ||
+        terminal.labels["throne.sdk"] ||
         !(terminal.program === "claude" || isOmpAgent(terminal)) ||
         viewOf(model, terminal) === view ||
         (view === "terminal" && (!original || model.draftTransfers[id] === "conflict"))
@@ -1825,7 +1825,7 @@ export const App = Html.component({
     const dropAsk = (askId: string) => {
       const ask = world.asks.find((one) => one.id === askId)
       if (!ask || ask.state !== "open") return $.set(model)
-      // A dialog's questions go together: lasso dismisses the rest with this one.
+      // A dialog's questions go together: throne dismisses the rest with this one.
       const gone = Object.fromEntries(groupMembers(world.asks, ask).map((one) => [one.id, true]))
       return $.set(
         notice(
@@ -1858,7 +1858,7 @@ export const App = Html.component({
       const lead = world.asks.find((one) => one.id === leadId)
       if (!lead) return $.set(model)
       const members = groupMembers(world.asks, lead)
-      // Not before every question has arrived: lasso would refuse a part of the dialog.
+      // Not before every question has arrived: throne would refuse a part of the dialog.
       if (groupArrived([...world.asks, ...world.closedAsks], lead) < (lead.group?.size ?? 1))
         return $.set(model)
       const answers: Array<{ ask: string; choice: string | null; other: string | null }> = []
@@ -1872,7 +1872,7 @@ export const App = Html.component({
           answers.push({ ask: one.id, choice: pick, other: null })
         else return $.set(model)
       }
-      // The answers stay held until lasso has them: a refused Submit loses nothing.
+      // The answers stay held until throne has them: a refused Submit loses nothing.
       return $.set(
         notice(
           {
@@ -1932,7 +1932,7 @@ export const App = Html.component({
 
     /**
      * A shell under the page's agent, in its folder: the server starts it as
-     * the agent's child, and it is shown as a tab once lasso names it (Started).
+     * the agent's child, and it is shown as a tab once throne names it (Started).
      */
     const newTerminal = (page: string) => {
       const parent = hostOf(world, page)
@@ -2069,7 +2069,7 @@ export const App = Html.component({
             }),
       ).run(BotAction.make({ name, action }))
 
-    /** Takes a bot's outage out of the Inbox now; lasso's next list agrees. */
+    /** Takes a bot's outage out of the Inbox now; throne's next list agrees. */
     const dismissBot = (name: string) =>
       $.set(
         notice(
@@ -2146,7 +2146,7 @@ export const App = Html.component({
         }
         const chatLink = chatLinkOf(route) ?? oldLinkOf(route)
         if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
-        // A bot with no tab opens on the view last picked for it, once lasso's kept state is read.
+        // A bot with no tab opens on the view last picked for it, once throne's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
           return $.set({ ...model, route }).run(
             replace(botRoute(route.params.name, botViewOf(model, route.params.name))),
@@ -2220,7 +2220,7 @@ export const App = Html.component({
           session && held?.state !== "absent"
             ? next.run(LoadTranscript.make({ address: session.address, after: held?.cursor ?? "" }))
             : next
-        // A bot's Chat or Terminal, once picked, is kept by lasso for every visit, reload and device.
+        // A bot's Chat or Terminal, once picked, is kept by throne for every visit, reload and device.
         if (
           route._tag === "BotTab" &&
           (route.params.tab === "chat" || route.params.tab === "terminal") &&
@@ -2739,7 +2739,7 @@ export const App = Html.component({
             }),
           )
         }
-        // A rhythm's hit today, taken back: drawn at once, then told to lasso.
+        // A rhythm's hit today, taken back: drawn at once, then told to throne.
         const unlog = model.notice?.unlog
         if (unlog !== undefined)
           return $.set({ ...hitLogged(model, unlog, false), notice: null }).run(
@@ -2782,7 +2782,7 @@ export const App = Html.component({
       case "LoadedPlan":
         return $.set({ ...model, plan: message.plan, planState: "present" })
       case "FailedPlan":
-        // A lasso with no Plan says so once; any other failure keeps what was read.
+        // A throne with no Plan says so once; any other failure keeps what was read.
         return message.status === 404
           ? $.set({ ...model, planState: model.plan === null ? "absent" : model.planState })
           : model
@@ -2830,7 +2830,7 @@ export const App = Html.component({
         )
       }
       case "CompletedTask": {
-        // Pressed again within the moment: it stays open, and lasso never hears of it.
+        // Pressed again within the moment: it stays open, and throne never hears of it.
         if (model.completing.includes(message.id))
           return $.set({
             ...model,
@@ -3019,7 +3019,7 @@ export const App = Html.component({
           const parent = fleet.terminals.find((one) => one.address === parentOf(kid))
           if (!parent) return base
           const page = pageOf(parent)
-          // The side area shows for it here; what lasso keeps stays as it was.
+          // The side area shows for it here; what throne keeps stays as it was.
           return withPane(base, page, { selected: terminalTab(kid.address), hidden: false })
         }, model)
         const next: AppModel = {
@@ -3064,7 +3064,7 @@ export const App = Html.component({
         const exited =
           shown !== undefined &&
           fleet.connected &&
-          shown.labels["lasso.kind"] === "terminal" &&
+          shown.labels["throne.kind"] === "terminal" &&
           !fleet.terminals.some((one) => one.address === shown.address)
         if (exited) {
           return $.set(notice(settled, `Closed ${titleOf(shown)}.`)).run(go(nowRoute))
@@ -3122,7 +3122,7 @@ export const App = Html.component({
       }
       case "SavedPins":
         return message.rev === model.pinRev ? $.set({ ...model, pins: message.pins }) : model
-      // The pin never landed: the next read puts back what lasso holds.
+      // The pin never landed: the next read puts back what throne holds.
       case "FailedPin":
         return message.rev === model.pinRev
           ? $.set(
@@ -3431,7 +3431,7 @@ export const App = Html.component({
         // Another session (/clear, a resume): the last one's reply is not this one's.
         const moved =
           message.session != null && kept.session != null && message.session !== kept.session
-        // The stream began again (a tap's buffer swept, or its lasso restarted): its offset went back.
+        // The stream began again (a tap's buffer swept, or its throne restarted): its offset went back.
         // Only omp's own stream is started over: a Claude Code read that misses once keeps its reply.
         const reset =
           message.next < message.from &&
@@ -3529,7 +3529,7 @@ export const App = Html.component({
         return model.remote[message.address] === message.url
           ? $.model
           : $.set({ ...model, remote: { ...model.remote, [message.address]: message.url } })
-      // Lasso's is the one state; the first read seeds an empty one from what this browser kept.
+      // Throne's is the one state; the first read seeds an empty one from what this browser kept.
       case "LoadedUiState": {
         const panes = model.uiStateRead
           ? catchUpPages(model, message.panes)
@@ -3541,7 +3541,7 @@ export const App = Html.component({
             SaveUiState.make({ agentOrder: kept }),
           )
         }
-        // lasso's views, but a switch made here and not yet kept stays as it was made.
+        // throne's views, but a switch made here and not yet kept stays as it was made.
         const saving = Object.fromEntries(
           Object.keys(model.agentViewSaving).flatMap((id) => {
             const view = model.agentView[id]
@@ -3758,7 +3758,7 @@ export const App = Html.component({
       case "CreatedAgent": {
         const machine =
           message.machine === "" || message.machine === world.core ? null : message.machine
-        // Saved as lasso's defaults once the agent starts: the next dialog, anywhere, starts here.
+        // Saved as throne's defaults once the agent starts: the next dialog, anywhere, starts here.
         const git = message.kind === "git"
         const picks = {
           ...(message.kind === "terminal"
@@ -3896,7 +3896,7 @@ export const App = Html.component({
         if (!terminal || !hasClaudeSession(terminal)) return model
         return keepView(idOf(terminal), viewOf(model, terminal) === "chat" ? "terminal" : "chat")
       }
-      // A page's pane shown or put away, its Files opened or switched; each change kept by lasso.
+      // A page's pane shown or put away, its Files opened or switched; each change kept by throne.
       case "ToggledPane":
         return togglePane(message.page)
       case "PressedTogglePane": {
@@ -3942,7 +3942,7 @@ export const App = Html.component({
       // An agent's or a bot's open_file: its own pane shows Files with the file,
       // whatever page is on screen; no other page's pane moves. Away from its
       // page a notice offers to go there (the page is never taken away). When
-      // lasso cannot tell which agent asked, only a notice says so.
+      // throne cannot tell which agent asked, only a notice says so.
       case "AskedOpenFile": {
         const place = placeOf(model.route)
         const here =
@@ -4100,7 +4100,7 @@ export const App = Html.component({
       }
       // Typed into the session's terminal: a bracketed paste, then Enter. The chat shows it once the transcript does.
       // Attached files go with it as their paths on the agent's machine, space-separated
-      // after the words as today's lasso sends them: Claude Code reads each, and loads an image.
+      // after the words as today's throne sends them: Claude Code reads each, and loads an image.
       case "SentChat": {
         if (model.draftTransfers[message.id] || model.chatSending[message.id]) return model
         const key = `chat:${message.id}`
@@ -4419,8 +4419,8 @@ export const App = Html.component({
           const { next, kept } = showTab(model, stored.page, tab)
           return $.set(next).run(savePane(stored.page, kept)).run(go(owner))
         }
-        // Its tab had closed: lasso puts it back in the pane as it kept it, and
-        // this page shows it now, as open_page's tab, at the time lasso keeps.
+        // Its tab had closed: throne puts it back in the pane as it kept it, and
+        // this page shows it now, as open_page's tab, at the time throne keeps.
         const { next } = showTab(model, stored.page, tab, {
           pages: {
             ...model.panes[stored.page]?.pages,
@@ -4771,7 +4771,7 @@ export const App = Html.component({
       case "AskedDeleteBot":
         return askDelete(message.name)
       case "CancelledDeleteBot":
-        // Stopping a running bot takes seconds: the dialog stays, saying so, until lasso answers.
+        // Stopping a running bot takes seconds: the dialog stays, saying so, until throne answers.
         return model.deletingBot?.busy === true ? model : $.set({ ...model, deletingBot: null })
       case "ConfirmedDeleteBot":
         return model.deletingBot === null ||
@@ -5026,7 +5026,7 @@ export const App = Html.component({
       case "ChangedThemeScheme": {
         const theme = model.customThemes.find((one) => one.id === message.id)
         if (!theme || theme.scheme === message.scheme) return model
-        // A scheme that used it falls back to lasso's own, as a deleted theme's does.
+        // A scheme that used it falls back to throne's own, as a deleted theme's does.
         const a = model.appearance
         return editTheme(message.id, (one) => ({ ...one, scheme: message.scheme }), {
           appearance: {
@@ -5058,7 +5058,7 @@ export const App = Html.component({
           fonts: {
             ...theme.fonts,
             [message.key]:
-              message.value.trim() === "" ? lassoThemeFonts[message.key] : message.value,
+              message.value.trim() === "" ? throneThemeFonts[message.key] : message.value,
           },
         }))
       case "EditedThemeTerminal":
@@ -5166,7 +5166,7 @@ export const App = Html.component({
         return refreshTheme(next)
       }
       case "OpenedThemeEditor": {
-        // Lasso's own themes open too, on their General tab: their backdrop and texture are the person's.
+        // Throne's own themes open too, on their General tab: their backdrop and texture are the person's.
         const theme = allThemes(model).find((one) => one.id === message.id)
         if (!theme) return model
         return $.set({
@@ -5195,7 +5195,7 @@ export const App = Html.component({
           name: n === 1 ? "My theme" : `My theme ${n}`,
           scheme: from.scheme,
           ...paletteFrom(from.scheme, from.ui.accent),
-          fonts: { ...lassoThemeFonts },
+          fonts: { ...throneThemeFonts },
           texture: "subtle",
           backdrop: "none",
           dim: 0.7,
@@ -5544,7 +5544,7 @@ export const App = Html.component({
           )
         : false
     })(),
-    // The rail's Jobs mark and RUNNING: lasso has no stream for runs yet, so it is read.
+    // The rail's Jobs mark and RUNNING: throne has no stream for runs yet, so it is read.
     model.visible &&
       Subscription.make("job-runs", "3 seconds", (every) =>
         Stream.tick(every).pipe(
@@ -5836,9 +5836,9 @@ export const App = Html.component({
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
-    // Only a worktree lasso made goes with its agent; any other folder is never touched.
-    const confirmCheckout = confirming?.labels["lasso.checkout"] !== undefined
-    const confirmPlain = confirming?.labels["lasso.kind"] === "terminal"
+    // Only a worktree throne made goes with its agent; any other folder is never touched.
+    const confirmCheckout = confirming?.labels["throne.checkout"] !== undefined
+    const confirmPlain = confirming?.labels["throne.kind"] === "terminal"
     const gone = (what: string) => {
       const loading = !world.fleetLoaded && what === "This agent"
       if (loading)
@@ -6396,7 +6396,7 @@ export const App = Html.component({
                         "It ends for good, and its folder ",
                         h.span
                           .class("mono font-mono text-12")
-                          .children(confirming.labels["lasso.checkout"] ?? confirming.cwd ?? ""),
+                          .children(confirming.labels["throne.checkout"] ?? confirming.cwd ?? ""),
                         " is deleted.",
                         confirmChanges > 0
                           ? h.strong
@@ -6456,7 +6456,7 @@ export const App = Html.component({
                 ],
         }),
         // One dialog for every Delete of a bot: its row's menu and its Settings' Delete bot….
-        // What it says is what delete_bot does: lasso stops it and forgets it, nothing else.
+        // What it says is what delete_bot does: throne stops it and forgets it, nothing else.
         Modal(h, {
           key: "delete-bot",
           open: deleting !== undefined,
@@ -6478,9 +6478,9 @@ export const App = Html.component({
                         h.span
                           .class("delete-running")
                           .children("It is running: deleting stops it first. "),
-                      "lasso forgets it. Its folder ",
+                      "throne forgets it. Its folder ",
                       h.span.class("mono font-mono text-12").children(deleting.folder),
-                      ` on ${whereOf(deleting, world.core)} stays as it is, with its instructions, skills and fnox secrets; its chat inbox and conversation stay in lasso's chat, and its sessions in Claude Code's history.`,
+                      ` on ${whereOf(deleting, world.core)} stays as it is, with its instructions, skills and fnox secrets; its chat inbox and conversation stay in throne's chat, and its sessions in Claude Code's history.`,
                     ),
                   model.deletingBot.error !== null &&
                     h.p
@@ -6554,7 +6554,7 @@ const libraryOwners = (model: AppModel): ReadonlyArray<LibraryOwner> => {
 }
 
 /**
- * The panes lasso keeps, read as the page loads, each merged under what this
+ * The panes throne keeps, read as the page loads, each merged under what this
  * page changed before the read came: its own changes stay as made.
  */
 const keptPanes = (

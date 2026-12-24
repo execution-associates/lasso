@@ -20,7 +20,7 @@ describe("a job UI's state", () => {
     expect(setAt(state, "/__proto__/x", 1)).toBe(state)
   })
 
-  it("never lets a spec write lasso's paths", () => {
+  it("never lets a spec write throne's paths", () => {
     expect(
       applyOps({}, [
         { path: "/output/x", value: 1 },
@@ -116,7 +116,7 @@ describe("a job UI's actions", () => {
     expect(chained.ops).toEqual([{ path: "/kept", value: { id: "run_1" } }])
   })
 
-  it("opens lasso paths and https only, and matches watches over and under a path", () => {
+  it("opens throne paths and https only, and matches watches over and under a path", () => {
     expect(openable("/jobs/x")).toBe("app")
     expect(openable("https://example.com")).toBe("web")
     for (const href of ["//evil.com", "/\\evil.com", "/\t/evil.com", "javascript:x"])

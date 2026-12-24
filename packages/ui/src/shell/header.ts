@@ -2,7 +2,7 @@
 // and Changes, and one menu button; every other action is an item of that
 // menu. The buttons drawn and the menu's items are cut from one list, so
 // nothing shows twice.
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import { archivable, forkable, terminalOfBot } from "../domain/fleet.ts"
 import type { AppModel } from "../model.ts"
 

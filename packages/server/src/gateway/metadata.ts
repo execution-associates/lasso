@@ -4,7 +4,7 @@ import { metadataPath, secureURL, type Registry } from "./registry.ts"
 function documentFor(callback: string, id: string) {
   return {
     client_id: id,
-    client_name: "Lasso MCP gateway",
+    client_name: "Throne MCP gateway",
     redirect_uris: [callback],
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],

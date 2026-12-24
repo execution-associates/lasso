@@ -18,7 +18,7 @@
 //   single-select question has no review.
 // - Permission: 1 is "Yes" (once). "No" is the row whose label is No; its
 //   number varies with the dialog, so it is read off the screen.
-import type { DialogQuestion, PermissionDialog } from "@lasso/protocol"
+import type { DialogQuestion, PermissionDialog } from "@throne/protocol"
 
 export interface DialogDeps {
   readonly keys: (key: string) => Promise<void>

@@ -1,4 +1,4 @@
-// Lasso's "work in flight" mark: thinking-orbs' dotted orb, its `working`
+// Throne's "work in flight" mark: thinking-orbs' dotted orb, its `working`
 // state, drawn on a canvas by the package's framework-free engine (the
 // package's React component is not used). The design is tuned at 20px; a
 // smaller orb paints that design into a smaller box rather than picking

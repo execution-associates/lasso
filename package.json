@@ -1,6 +1,6 @@
 {
-  "name": "lasso",
-  "version": "11.8.0",
+  "name": "throne",
+  "version": "12.0.0",
   "private": true,
   "workspaces": [
     "packages/docs",

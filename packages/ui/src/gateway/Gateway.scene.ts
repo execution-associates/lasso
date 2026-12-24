@@ -136,7 +136,7 @@ describe("MCP gateway requests", () => {
     assert.deepStrictEqual(await listGrants(), {
       ok: false,
       absent: false,
-      reason: "lasso's answer made no sense",
+      reason: "throne's answer made no sense",
     })
   })
   it("sends a target on revoke", async () => {

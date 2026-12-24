@@ -1,6 +1,6 @@
 import { Html } from "@effect/ui/html"
 import type { View } from "@effect/ui"
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 import {
   addressOf,
   botPage,
@@ -37,7 +37,7 @@ import { Segmented } from "../ui/Segmented.ts"
 // until the person turns it; one view at a time on a phone. The divider drags
 // and takes the arrow keys, and the tabs drag along their bar to reorder. The
 // header's pane button puts the side area away and shows it again. What the
-// person arranges is kept by lasso, per page.
+// person arranges is kept by throne, per page.
 
 const boxes = new Map<string, ReturnType<typeof makeBox>>()
 const makeBox = (page: string) => Html.ref(`Pane.box.${page}`, "div")
@@ -60,7 +60,7 @@ export interface PaneOptions<R = never> {
   readonly mainLabel: string
   /** The agent's side: its chat or its terminal. */
   readonly main: View.Input<AppMessage, R>
-  /** Where its Files are rooted, on which machine; null while lasso does not know the folder. */
+  /** Where its Files are rooted, on which machine; null while throne does not know the folder. */
   readonly files: { readonly host: string | null; readonly root: string } | null
   /** What changed in its folder, a view of its Files, where the folder is a repository. */
   readonly changes?: () => View.Input<AppMessage, never>
@@ -466,7 +466,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                           ? filesView === "tree" &&
                               h.p
                                 .class("px-3 py-2 text-13 text-muted")
-                                .children("Lasso does not know its folder yet.")
+                                .children("Throne does not know its folder yet.")
                           : h.div
                               .key("tree")
                               .class(
@@ -543,7 +543,7 @@ const Divider = (
     )
 
 /** What a dragged tab carries: its page and itself, so a drop on another page's bar is refused. */
-const tabType = "application/x-lasso-pane-tab"
+const tabType = "application/x-throne-pane-tab"
 
 /**
  * The side area's 28px bar: its tabs (each with its ×, dragged along the bar

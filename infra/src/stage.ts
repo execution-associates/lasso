@@ -18,7 +18,7 @@ import { withSecrets } from "./deploy-env.ts"
 
 export const BUN_VERSION = "1.4.4"
 
-/** Which program alchemy.run.ts declares: lasso's machine, a checkout's sandbox, the Mac app's release, the iPhone app's. */
+/** Which program alchemy.run.ts declares: throne's machine, a checkout's sandbox, the Mac app's release, the iPhone app's. */
 export type Target = "host" | "sandbox" | "mac" | "ios"
 
 export interface AlchemyRun {
@@ -36,10 +36,10 @@ export interface AlchemyRun {
 }
 
 const infraHome = () =>
-  process.env.LASSO_INFRA_DIR ??
+  process.env.THRONE_INFRA_DIR ??
   join(process.env.XDG_DATA_HOME ?? join(process.env.HOME ?? "", ".local/share"), "lasso-infra")
 
-/** Where a target's stack is staged: lasso's machine in `stack`, as it always has been. */
+/** Where a target's stack is staged: throne's machine in `stack`, as it always has been. */
 export const stageDir = (target: Exclude<Target, "sandbox">): string =>
   join(infraHome(), target === "host" ? "stack" : target)
 
@@ -117,7 +117,7 @@ export const alchemy = async (options: AlchemyRun): Promise<number> => {
   await stageStack(dir, checkout)
 
   const ci =
-    process.env.CI === "true" || process.env.CI === "1" || process.env.LASSO_DEPLOY_YES === "1"
+    process.env.CI === "true" || process.env.CI === "1" || process.env.THRONE_DEPLOY_YES === "1"
   const args: Array<string> = [options.action]
   if (options.action !== "plan" && (options.yes || ci)) args.push("--yes")
   const argv = withSecrets([
@@ -134,9 +134,9 @@ export const alchemy = async (options: AlchemyRun): Promise<number> => {
   ])
   const env = {
     ...options.env,
-    LASSO_TARGET: options.target,
-    LASSO_SOURCE: checkout,
-    LASSO_UNITS: join(dir, "units"),
+    THRONE_TARGET: options.target,
+    THRONE_SOURCE: checkout,
+    THRONE_UNITS: join(dir, "units"),
     ALCHEMY_STAGE: options.stage,
   }
 

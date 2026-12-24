@@ -7,7 +7,7 @@
 // ends nothing; closing a terminal's ends that terminal.
 import { Schema } from "effect"
 import { botOf, type Fleetish, idOf, splitHostById, terminalOfBot } from "./fleet.ts"
-import type { Terminal } from "@lasso/protocol"
+import type { Terminal } from "@throne/protocol"
 
 /**
  * A view's tab: the agent's Files, which show its folder's tree or what
@@ -73,7 +73,7 @@ export const Pane = Schema.Struct({
 })
 export type Pane = typeof Pane.Type
 
-/** A page's pane as lasso keeps it (`/api/ui-state`'s panes). */
+/** A page's pane as throne keeps it (`/api/ui-state`'s panes). */
 export const PaneKept = Schema.Struct({
   orientation: Schema.optionalKey(Orientation),
   size: Schema.optionalKey(Schema.Number),

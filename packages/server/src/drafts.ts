@@ -1,4 +1,5 @@
-// The editor calls out to its own Lasso. Never persist a draft or put it on the fleet.
+import { headerOf } from "@throne/protocol"
+// The editor calls out to its own Throne. Never persist a draft or put it on the fleet.
 type Job = { id: string; expected?: string; text?: string; cursor?: number }
 type Reply = {
   status: "ok" | "conflict" | "unavailable"
@@ -149,7 +150,7 @@ export class Drafts {
     if (request.method !== "POST") return json({}, 405)
     if (path === "/api/draft/mine" || path === "/api/draft/mine/result") {
       if (!local) return json({}, 403)
-      const terminal = request.headers.get("x-lasso-terminal") ?? ""
+      const terminal = headerOf(request.headers, "x-throne-terminal") ?? ""
       if (!/^t[0-9a-z]{1,32}$/.test(terminal)) return json({}, 400)
       if (path === "/api/draft/mine") return this.listen(terminal, request.signal)
       const body = (await request.json().catch(() => null)) as (Reply & { id: string }) | null

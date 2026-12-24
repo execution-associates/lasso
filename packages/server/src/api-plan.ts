@@ -1,6 +1,6 @@
 import { Schema as S } from "effect"
 import { Mark, TaskStatus, ProjectState, planRules } from "../../protocol/src/plan.ts"
-import { action, ActionError, type LassoAction } from "./actions.ts"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { gatewayContext } from "./gateway/http.ts"
 import { plus } from "./plan-capture.ts"
 import { needsMe, planOwner } from "./plan-derive.ts"
@@ -79,7 +79,7 @@ export function planActions(
   gateway?: Pick<Gateway, "callTool">,
   /** The person's whole Inbox, agents' and bots' asks (the inbox tool's entries). */
   inbox?: () => Promise<ReadonlyArray<unknown>>,
-): readonly LassoAction[] {
+): readonly ThroneAction[] {
   return [
     action({
       name: "import_reminders",
@@ -111,7 +111,7 @@ export function planActions(
       method: "GET",
       path: "plan/needs-me",
       description:
-        "What needs my attention? inbox: everything in the Lasso Inbox, every open ask from agents and bots (answer with inbox_answer, dismiss with inbox_drop); then my tasks and rhythms today, tasks to file, and the five worst slips. asks are the plan's tasks blocked on me.",
+        "What needs my attention? inbox: everything in the Throne Inbox, every open ask from agents and bots (answer with inbox_answer, dismiss with inbox_drop); then my tasks and rhythms today, tasks to file, and the five worst slips. asks are the plan's tasks blocked on me.",
       run: async () => {
         const who = actor()
         const mine = needsMe(await plan.read(undefined, undefined, who))

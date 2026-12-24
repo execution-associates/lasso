@@ -1,45 +1,45 @@
-// `lasso secret`: how an agent, a script or a job on this machine reads the
-// secrets lasso keeps (agent-secrets.ts), from lasso at $LASSO_URL, else this
-// machine's (127.0.0.1:$LASSO_PORT, 8390 by default). A value goes to stdout or
+// `throne secret`: how an agent, a script or a job on this machine reads the
+// secrets throne keeps (agent-secrets.ts), from throne at $THRONE_URL, else this
+// machine's (127.0.0.1:$THRONE_PORT, 8390 by default). A value goes to stdout or
 // into one command's environment, never to an argument or a log.
 //
-// Whoever runs it here is trusted: the person, or a session lasso started
+// Whoever runs it here is trusted: the person, or a session throne started
 // (an agent or a bot alike). It says who it is for the read log: its
 // terminal ($HC_TERMINAL_ID), its bot, else your shell. A value it prints
-// reaches the model only masked as ⟨secret NAME⟩ (lasso's tap), unless the
+// reaches the model only masked as ⟨secret NAME⟩ (throne's tap), unless the
 // session unmasked it (unmask_secret).
 import { envNameRule } from "./fnox.ts"
 
-export const usage = `lasso secret: the secrets lasso keeps, on this machine.
+export const usage = `throne secret: the secrets throne keeps, on this machine.
 
-  lasso secret get NAME                 prints one secret's value (a session's model
+  throne secret get NAME                 prints one secret's value (a session's model
                                         reads it as ⟨secret NAME⟩; exec is still best)
-  lasso secret exec [ITEM]... -- COMMAND [ARG]...
+  throne secret exec [ITEM]... -- COMMAND [ARG]...
                                         runs COMMAND with secrets in its environment.
                                         ITEM is NAME (sets NAME) or VAR=NAME (sets VAR).
-  lasso secret list                     the secrets' names and notes, never a value
-  lasso secret set NAME [--note TEXT]   adds or changes one; the value comes on stdin,
-                                        kept in lasso, or op://vault/item/field to read
+  throne secret list                     the secrets' names and notes, never a value
+  throne secret set NAME [--note TEXT]   adds or changes one; the value comes on stdin,
+                                        kept in throne, or op://vault/item/field to read
                                         it from 1Password
-  lasso secret rm NAME                  removes one (in its vault, too, when it is linked)
-  lasso secret otp LOGIN                prints a linked login's current one-time code
-  lasso secret login LOGIN [--password] prints a linked login's username, or its password
+  throne secret rm NAME                  removes one (in its vault, too, when it is linked)
+  throne secret otp LOGIN                prints a linked login's current one-time code
+  throne secret login LOGIN [--password] prints a linked login's username, or its password
                                         (LOGIN: its id, or words of its title or url)
 
-  --fresh (get, exec) asks 1Password again rather than lasso's hour-old copy.
+  --fresh (get, exec) asks 1Password again rather than throne's hour-old copy.
 `
 
 const base = (): string => {
-  const url = process.env.LASSO_URL?.trim()
+  const url = process.env.THRONE_URL?.trim()
   if (url) return url.replace(/\/+$/, "")
-  return `http://127.0.0.1:${process.env.LASSO_PORT?.trim() || "8390"}`
+  return `http://127.0.0.1:${process.env.THRONE_PORT?.trim() || "8390"}`
 }
 
-/** Who is reading, for lasso's read log: a session's terminal, a bot, else your shell. */
+/** Who is reading, for throne's read log: a session's terminal, a bot, else your shell. */
 export function readerOf(env: Record<string, string | undefined> = process.env): string {
   const terminal = env.HC_TERMINAL_ID?.trim()
-  if (terminal) return env.LASSO_BOT ? `bot ${env.LASSO_BOT} (${terminal})` : terminal
-  if (env.LASSO_BOT) return `bot ${env.LASSO_BOT}`
+  if (terminal) return env.THRONE_BOT ? `bot ${env.THRONE_BOT} (${terminal})` : terminal
+  if (env.THRONE_BOT) return `bot ${env.THRONE_BOT}`
   return "your shell"
 }
 
@@ -59,18 +59,18 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
       method,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
-        "x-lasso-reader": readerOf(),
+        "x-throne-reader": readerOf(),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(60_000),
     })
   } catch {
-    throw new CliError(`lasso does not answer at ${base()}`)
+    throw new CliError(`throne does not answer at ${base()}`)
   }
   const parsed = (await answer.json().catch(() => ({}))) as { error?: unknown }
   if (!answer.ok && answer.status !== 404) {
     throw new CliError(
-      typeof parsed.error === "string" ? parsed.error : `lasso answered ${answer.status}`,
+      typeof parsed.error === "string" ? parsed.error : `throne answered ${answer.status}`,
     )
   }
   if (answer.status === 404 && typeof parsed.error === "string") throw new CliError(parsed.error)
@@ -89,7 +89,7 @@ async function values(
   const got = (await call("POST", "secrets/values", { names, fresh })) as ValuesAnswer
   const missing = Object.entries(got.missing ?? {})
   if (missing.length > 0) {
-    throw new CliError(missing.map(([asked, why]) => `lasso secret: ${asked}: ${why}`).join("\n"))
+    throw new CliError(missing.map(([asked, why]) => `throne secret: ${asked}: ${why}`).join("\n"))
   }
   return got.values ?? {}
 }
@@ -97,7 +97,7 @@ async function values(
 const readStdin = async (): Promise<string> => {
   if (process.stdin.isTTY) {
     throw new CliError(
-      'lasso secret set: give the value on stdin (printf %s "$VALUE" | lasso secret set NAME)',
+      'throne secret set: give the value on stdin (printf %s "$VALUE" | throne secret set NAME)',
       2,
     )
   }
@@ -112,9 +112,9 @@ export function planExec(items: ReadonlyArray<string>): Map<string, string> {
     const variable = at === -1 ? item : item.slice(0, at)
     const name = at === -1 ? item : item.slice(at + 1)
     if (!envNameRule.test(variable))
-      throw new CliError(`lasso secret exec: ${item} names no variable`, 2)
+      throw new CliError(`throne secret exec: ${item} names no variable`, 2)
     if (!envNameRule.test(name)) {
-      throw new CliError(`lasso secret exec: ${item}: not a secret's name`, 2)
+      throw new CliError(`throne secret exec: ${item}: not a secret's name`, 2)
     }
     plan.set(variable, name)
   }
@@ -124,7 +124,7 @@ export function planExec(items: ReadonlyArray<string>): Map<string, string> {
 async function exec(args: ReadonlyArray<string>, fresh: boolean): Promise<number> {
   const split = args.indexOf("--")
   if (split === -1 || split === args.length - 1) {
-    throw new CliError("lasso secret exec: give the command after --", 2)
+    throw new CliError("throne secret exec: give the command after --", 2)
   }
   const plan = planExec(args.slice(0, split))
   const got = await values([...new Set(plan.values())], fresh)
@@ -153,10 +153,10 @@ const flag = (args: ReadonlyArray<string>, name: string, usage: string): string 
   return value
 }
 
-/** Runs `lasso secret …`; answers the exit code. */
+/** Runs `throne secret …`; answers the exit code. */
 export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number> {
   const fresh = argv.includes("--fresh")
-  // --fresh is lasso secret's own only before a command's --.
+  // --fresh is throne secret's own only before a command's --.
   const split = argv.indexOf("--")
   const own = (split === -1 ? argv : argv.slice(0, split)).filter((one) => one !== "--fresh")
   const args = split === -1 ? own : [...own, ...argv.slice(split)]
@@ -165,7 +165,7 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
     switch (verb) {
       case "get": {
         const name = rest[0]
-        if (!name || rest.length !== 1) throw new CliError("lasso secret get NAME", 2)
+        if (!name || rest.length !== 1) throw new CliError("throne secret get NAME", 2)
         process.stdout.write((await values([name], fresh))[name] ?? "")
         return 0
       }
@@ -190,26 +190,26 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
         return 0
       }
       case "set": {
-        const setUsage = "lasso secret set NAME [--note TEXT], the value on stdin"
+        const setUsage = "throne secret set NAME [--note TEXT], the value on stdin"
         const name = rest[0]
         if (!name || name.startsWith("-")) throw new CliError(setUsage, 2)
         const note = flag(rest, "--note", setUsage)
         const value = await readStdin()
         await call("PUT", "secrets", { name, value, ...(note === undefined ? {} : { note }) })
-        console.error(`lasso secret: ${name} is set`)
+        console.error(`throne secret: ${name} is set`)
         return 0
       }
       case "rm":
       case "remove": {
         const name = rest[0]
-        if (!name || rest.length !== 1) throw new CliError("lasso secret rm NAME", 2)
+        if (!name || rest.length !== 1) throw new CliError("throne secret rm NAME", 2)
         await call("DELETE", `secrets/${encodeURIComponent(name)}`)
-        console.error(`lasso secret: ${name} is removed`)
+        console.error(`throne secret: ${name} is removed`)
         return 0
       }
       case "otp":
       case "login": {
-        const loginUsage = `lasso secret ${verb} LOGIN${verb === "login" ? " [--password]" : ""}`
+        const loginUsage = `throne secret ${verb} LOGIN${verb === "login" ? " [--password]" : ""}`
         const password = verb === "login" && rest.includes("--password")
         const words = rest.filter((one) => one !== "--password")
         if (words.length === 0) throw new CliError(loginUsage, 2)
@@ -221,7 +221,7 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
         const out = verb === "otp" ? got.otp?.code : password ? got.password : got.username
         if (out === undefined) {
           throw new CliError(
-            `lasso secret ${verb}: that login has no ${verb === "otp" ? "one-time code" : password ? "password" : "username"}`,
+            `throne secret ${verb}: that login has no ${verb === "otp" ? "one-time code" : password ? "password" : "username"}`,
           )
         }
         process.stdout.write(out)
@@ -234,7 +234,7 @@ export async function runSecretCli(argv: ReadonlyArray<string>): Promise<number>
   } catch (error) {
     if (error instanceof CliError) {
       console.error(
-        error.message.startsWith("lasso secret") ? error.message : `lasso secret: ${error.message}`,
+        error.message.startsWith("throne secret") ? error.message : `throne secret: ${error.message}`,
       )
       return error.code
     }

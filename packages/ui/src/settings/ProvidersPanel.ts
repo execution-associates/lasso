@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Provider } from "@lasso/protocol"
+import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
@@ -180,7 +180,7 @@ export const ProvidersPanel = Html.component({
   props: Schema.Struct({
     open: OpenRow,
     providers: Schema.Array(Provider),
-    /** Whether lasso has answered for them yet (absent: it has). */
+    /** Whether throne has answered for them yet (absent: it has). */
     loaded: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({
@@ -350,7 +350,7 @@ export const ProvidersPanel = Html.component({
         baseUrl: draft.baseUrl.trim().replace(/\/+$/, ""),
         key: draft.key.trim(),
         ...(kept?.headers ? { headers: kept.headers } : {}),
-        // A model kept keeps what lasso knew of it (its window, its reasoning).
+        // A model kept keeps what throne knew of it (its window, its reasoning).
         models: ids.map((id) => kept?.models.find((one) => one.id === id) ?? { id }),
       }
       const providers =
@@ -417,7 +417,7 @@ export const ProvidersPanel = Html.component({
         title: "Providers",
         hook: "providers",
         description:
-          "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through lasso's gateway.",
+          "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through throne's gateway.",
         actions:
           model.editing === null
             ? [Button(h, { label: "Add a provider" }).on("click", M.ClickedAdd())]
@@ -632,7 +632,7 @@ export const ProvidersPanel = Html.component({
                 Hint(
                   h,
                   model.editing === "new"
-                    ? "lasso reads them from the endpoint's model list, and again every hour; ticked ones are on."
+                    ? "throne reads them from the endpoint's model list, and again every hour; ticked ones are on."
                     : "Saved models stay; ask again to tick or untick what the endpoint offers now.",
                 ),
                 Button(h, {

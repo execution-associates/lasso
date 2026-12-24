@@ -32,7 +32,7 @@ const call = async <T>(method: string, params: Record<string, unknown>): Promise
 }
 
 const folder = () => {
-  const dir = mkdtempSync(join(tmpdir(), "lasso-files-"))
+  const dir = mkdtempSync(join(tmpdir(), "throne-files-"))
   mkdirSync(join(dir, "src"))
   writeFileSync(join(dir, "README.md"), "# hi\n")
   writeFileSync(join(dir, ".env"), "SECRET=1\n")
@@ -102,7 +102,7 @@ test("a save over the version it read writes; over a newer copy it is a 409 and 
 
 test("a save never goes through a symlink, the file's or its folder's", async () => {
   const dir = folder()
-  const outside = mkdtempSync(join(tmpdir(), "lasso-outside-"))
+  const outside = mkdtempSync(join(tmpdir(), "throne-outside-"))
   writeFileSync(join(outside, "target.txt"), "keep\n")
   symlinkSync(join(outside, "target.txt"), join(dir, "linked.txt"))
   symlinkSync(outside, join(dir, "out"))
@@ -167,7 +167,7 @@ test("open_file: the terminal named comes before its session, and no agent shows
     shown: 1,
   })
   expect(heard[0]?.terminal).toBe("t5")
-  // A terminal lasso does not know: the session finds it.
+  // A terminal throne does not know: the session finds it.
   expect(await run({ path: "plan.md", session: "s1", terminal: "t404" })).toMatchObject({
     path: "/w/fork/plan.md",
     shown: 1,

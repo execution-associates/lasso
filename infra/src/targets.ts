@@ -1,4 +1,4 @@
-// The stack's programs other than lasso's machine (alchemy.run.ts has that
+// The stack's programs other than throne's machine (alchemy.run.ts has that
 // one): what each target declares.
 import * as Effect from "effect/Effect"
 import { sandboxName } from "./checkout.ts"
@@ -9,8 +9,8 @@ import { GitHubRelease, IosBuild, MacApp } from "./release/resources.ts"
 export type Target = "host" | "sandbox" | "mac" | "ios"
 
 const version = (): string => {
-  const value = process.env.LASSO_RELEASE_VERSION
-  if (!value) throw new Error("LASSO_RELEASE_VERSION is not set (infra/release.ts sets it)")
+  const value = process.env.THRONE_RELEASE_VERSION
+  if (!value) throw new Error("THRONE_RELEASE_VERSION is not set (infra/release.ts sets it)")
   return value
 }
 

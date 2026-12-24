@@ -5,10 +5,10 @@
 // (runner.ts), then `end`. A part that stops to wait answers when to look
 // again; between parts the workflow sleeps durably until then, or until
 // something wakes it (an event sent, a child run ending): a `wake` message.
-// Then the next part replays the script, whose finished steps lasso answers
+// Then the next part replays the script, whose finished steps throne answers
 // from job_run_steps without running them again. A part cut off by a crash
 // runs again on recovery the same way, and so does one a restart cut off:
-// the runner leaves a part unanswered once lasso is stopping, so no
+// the runner leaves a part unanswered once throne is stopping, so no
 // `part#N` is checkpointed for it.
 //
 // A run that fails with retries left (settings.retries) goes on past its
@@ -55,7 +55,7 @@ const EndAnswer = S.Struct({
   retryIn: S.optionalKey(S.Number),
 })
 
-/** What the workflow needs of lasso; the runner (runner.ts) gives it. Nothing here rejects. */
+/** What the workflow needs of throne; the runner (runner.ts) gives it. Nothing here rejects. */
 export interface JobWorkService {
   readonly begin: (run: string, input: RunInput) => Promise<{ name: string }>
   readonly part: (run: string, n: number) => Promise<PartEnd>
@@ -71,7 +71,7 @@ export interface JobWorkService {
   readonly dropRetry: (run: string) => Promise<void>
 }
 
-export class JobWork extends Context.Service<JobWork, JobWorkService>()("lasso/JobWork") {}
+export class JobWork extends Context.Service<JobWork, JobWorkService>()("throne/JobWork") {}
 
 /** Parts a run may take: each sleep, wait or child run is one more. */
 const mostParts = 2000

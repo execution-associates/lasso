@@ -13,7 +13,7 @@ describe("htmlAsMarkdown", () => {
       [
         '<div align="center">',
         "",
-        '<img src="brand/mark.png" alt="lasso: the mark" width="460">',
+        '<img src="brand/mark.png" alt="throne: the mark" width="460">',
         "",
         "**Run agents.",
         "Answer with a tap.**",
@@ -24,7 +24,7 @@ describe("htmlAsMarkdown", () => {
       ].join("\n"),
     )
     expect(out).not.toMatch(/<\/?div|<img/)
-    expect(out).toContain("![lasso: the mark](brand/mark.png)")
+    expect(out).toContain("![throne: the mark](brand/mark.png)")
     expect(out).toContain("[Developing](docs/development.md)")
   })
 
@@ -54,9 +54,9 @@ describe("htmlAsMarkdown", () => {
 
   it("never touches code, fenced or inline", () => {
     const text =
-      "Its `lasso-<os>-<arch>` asset.\n\n```html\n<div><b>kept</b></div>\n```\n\n<b>bold</b>"
+      "Its `throne-<os>-<arch>` asset.\n\n```html\n<div><b>kept</b></div>\n```\n\n<b>bold</b>"
     const out = htmlAsMarkdown(text)
-    expect(out).toContain("`lasso-<os>-<arch>`")
+    expect(out).toContain("`throne-<os>-<arch>`")
     expect(out).toContain("<div><b>kept</b></div>")
     expect(out).toContain("**bold**")
   })

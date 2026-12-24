@@ -1,5 +1,5 @@
-import { shareErrors } from "@lasso/protocol"
-import type { Db } from "@lasso/chat-server/pg"
+import { shareErrors } from "@throne/protocol"
+import type { Db } from "@throne/chat-server/pg"
 import { randomBytes } from "node:crypto"
 import { CloudflareError, type CfAccounts } from "./cf-accounts.ts"
 import { setupRedirect, shareOrigin } from "./share-redirect.ts"
@@ -54,7 +54,7 @@ export async function setup(
   const install = (await db.get<{ value: string }>(
     "SELECT value FROM kv WHERE key='share_install'",
   ))!.value
-  const name = `lasso-share-${install}`
+  const name = `throne-share-${install}`
   const domain = (
     await cf.request<{ hostname: string; service: string }[]>(
       root + "/workers/domains?hostname=" + encodeURIComponent(host),

@@ -107,7 +107,7 @@ export async function resume(
       sub.id,
       sub.state,
     )
-    // One delivered to an address of lasso's registers anew: the peer may name it otherwise now.
+    // One delivered to an address of throne's registers anew: the peer may name it otherwise now.
     if (sub.mode === "webhook") {
       await writeSecret(rt.db, secretKey(sub.id, "in"), "")
       await rt.db.run(

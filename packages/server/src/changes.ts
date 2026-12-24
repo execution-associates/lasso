@@ -1,7 +1,7 @@
 // What a terminal's folder has changed: its branch, the files that differ
 // from the last commit, and the diff. Read through herdr-core's exec, so it
 // works the same for a terminal on this machine, another one, or a sandbox.
-import type { ChangedFile, Changes } from "@lasso/protocol"
+import type { ChangedFile, Changes } from "@throne/protocol"
 
 export interface Exec {
   (params: {

@@ -1,5 +1,5 @@
 // An agent's turn as it streams (read_sdk_stream): an Agent SDK agent's
-// partial messages, or Claude Code's through lasso's tap, folded into the
+// partial messages, or Claude Code's through throne's tap, folded into the
 // blocks of the reply being written, text and thinking growing delta by
 // delta, a tool call's input as it builds up. The finished conversation is
 // the transcript's; this is only the message under way.

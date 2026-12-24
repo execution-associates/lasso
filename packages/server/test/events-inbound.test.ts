@@ -144,7 +144,7 @@ test("a webhook binds before activation, deduplicates signed deliveries, renews 
     await db.run(
       "UPDATE mcp_event_policy SET policy=?",
       JSON.stringify({
-        callbackOrigin: "https://lasso.example",
+        callbackOrigin: "https://throne.example",
         allowedUrls: [target],
         grants: [],
         pollFloorMs: 1000,
@@ -172,7 +172,7 @@ test("a webhook binds before activation, deduplicates signed deliveries, renews 
     expect(grant - due).toBeGreaterThan(700000)
     expect(grant - due).toBeLessThanOrEqual(720001)
     expect(calls[0]?.delivery.url).toMatch(
-      /^https:\/\/lasso\.example\/hooks\/mcp-events\/[a-zA-Z0-9_-]{43}$/,
+      /^https:\/\/throne\.example\/hooks\/mcp-events\/[a-zA-Z0-9_-]{43}$/,
     )
     expect(validSecret(calls[0]!.delivery.secret!)).toBe(true)
     expect((await post("msg_verification_b", verification)).status).toBe(204)

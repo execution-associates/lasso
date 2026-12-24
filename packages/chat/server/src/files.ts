@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { type Attachment, Limits, type Message } from "@lasso/chat-protocol"
+import { type Attachment, Limits, type Message } from "@throne/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
 import { newId } from "./ids.ts"
 import type { ConversationRow, DeviceAuth, Store, StoreOptions } from "./store.ts"

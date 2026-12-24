@@ -1,6 +1,6 @@
 // The app's commands get permissions of their own (allow-<command>), so a
 // capability names which page may call which: the bundled connect page calls
-// servers, connect and forget; a lasso server's page only desktop-info,
+// servers, connect and forget; a throne server's page only desktop-info,
 // switch-server, notify, notify-permission and open-notification-settings
 // (lib.rs, `grant`).
 fn main() {

@@ -1,5 +1,5 @@
 import { memoryStore } from "../src/store.ts"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { afterEach, expect, test } from "bun:test"
 import { PageEvents, pageEventLine, pageEventProvider } from "../src/page-events.ts"
 import type { PageEventsConfig } from "../src/page-event-types.ts"
@@ -114,7 +114,7 @@ test("one counted line per burst in a tab, including after a restart", async () 
     key: "a",
     address: "t1",
     until: 60_000,
-    line: '[lasso page] "Board" (board) pick ×6 by owner',
+    line: '[throne page] "Board" (board) pick ×6 by owner',
   })
   clock.now += 60_000
   await events.accept(event)
@@ -144,7 +144,7 @@ test("page lines quote the title and never type embedded controls", () => {
       id: "bo\x1bard",
       data: { s: "a\nb" },
     }),
-  ).toBe('[lasso page] "A\\" B" (bo ard) pi ck by own er: {"s":"a b"}')
+  ).toBe('[throne page] "A\\" B" (bo ard) pi ck by own er: {"s":"a b"}')
 })
 
 test("push disabled keeps declared events available only for pull", async () => {
@@ -164,7 +164,7 @@ test("JSON titles, keys and nested values escape file mentions while preserving 
   const title = "@/path"
   const data = { "@key": ["@file", "mail@example.com", { value: "\\@test" }] }
   const line = pageEventLine(title, { ...event, who: "me@example.org", data })
-  expect(line).toStartWith('[lasso page] "\\u0040/path" (board) pick by me\\u0040example.org: ')
+  expect(line).toStartWith('[throne page] "\\u0040/path" (board) pick by me\\u0040example.org: ')
   const json = line.split(": ")[1]!
   expect(json).not.toContain("@")
   expect(JSON.parse(json)).toEqual(data)
@@ -203,7 +203,7 @@ test("typing holds survive restart, exclude pulls and configured holds, and undo
   const restarted = open()
   expect(await restarted.notice("a", "host/t1")).toMatchObject({
     through: 2,
-    line: "[lasso page] 2 earlier events are held. Read them with page_events.",
+    line: "[throne page] 2 earlier events are held. Read them with page_events.",
   })
   expect(await restarted.notice("a", "host/t2")).toBeUndefined()
   expect(await restarted.notice("other", "host/t1")).toBeUndefined()

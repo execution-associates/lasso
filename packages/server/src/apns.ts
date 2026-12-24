@@ -1,25 +1,25 @@
-// Apple's push service (APNs), for lasso's iPhone app (mobile/): a transport
+// Apple's push service (APNs), for throne's iPhone app (mobile/): a transport
 // beside Web Push in chat's notifier, so the app's devices take what every
 // other device does, through the same PushGate, in the same words
-// (@lasso/protocol's notice.ts) and under the same tags.
+// (@throne/protocol's notice.ts) and under the same tags.
 //
 // An APNs subscription keeps its three fields as this file reads them: the
 // endpoint is the device token, p256dh the APNs environment the app was built
-// for, and auth the lasso origin the app registered from, which a tap opens.
+// for, and auth the throne origin the app registered from, which a tap opens.
 // The token is a capability to notify that phone: never returned, never logged.
 //
 // The provider key (a .p8 from the Apple developer account) is the setting
-// LASSO_APNS_KEY_P8, a secret that may be a reference (op://, env:); with its
+// THRONE_APNS_KEY_P8, a secret that may be a reference (op://, env:); with its
 // key id and team id. Nothing is sent while any of the three is unset.
 import { createPrivateKey, sign } from "node:crypto"
 import { type ClientHttp2Session, connect } from "node:http2"
-import type { SendResult, Subscription, Transport } from "@lasso/chat-server"
-import { askLink } from "@lasso/protocol"
+import type { SendResult, Subscription, Transport } from "@throne/chat-server"
+import { askLink } from "@throne/protocol"
 import { resolveRef } from "./secrets.ts"
 
 export const apnsTransport = "apns"
 
-/** The bundle id of lasso's iPhone app, the topic its pushes go to. */
+/** The bundle id of throne's iPhone app, the topic its pushes go to. */
 export const defaultTopic = "com.orangecountyai.Lasso.ios"
 
 export type ApnsEnvironment = "production" | "development"
@@ -39,7 +39,7 @@ export const apnsFields = (sub: Subscription) => ({
   origin: sub.auth,
 })
 
-/** What lasso pushes (a Notice, chat's bot-ask payload, or `{close}`) as an APNs request. */
+/** What throne pushes (a Notice, chat's bot-ask payload, or `{close}`) as an APNs request. */
 export function apnsRequest(
   payload: string,
   origin: string,
@@ -59,7 +59,7 @@ export function apnsRequest(
     const tags = data.close.filter((tag): tag is string => typeof tag === "string")
     return { type: "background", body: { aps: { "content-available": 1 }, close: tags } }
   }
-  // The same reading as lasso's service worker (sw.js): a bot's ask from
+  // The same reading as throne's service worker (sw.js): a bot's ask from
   // chat's notifier carries its ask id and bot, a Notice its tag and page.
   // An ask opens at its card (askLink).
   const ask = text("type") === "ask" ? text("ask_id") : undefined
@@ -73,7 +73,7 @@ export function apnsRequest(
     tag,
     body: {
       aps: {
-        alert: { title: text("title") || "lasso", body: text("body") ?? "" },
+        alert: { title: text("title") || "throne", body: text("body") ?? "" },
         sound: "default",
         ...(tag ? { "thread-id": tag } : {}),
       },
@@ -91,7 +91,7 @@ interface Credentials {
 }
 
 export interface ApnsOptions {
-  /** The settings as they are now; the environment's LASSO_APNS_* by default. */
+  /** The settings as they are now; the environment's THRONE_APNS_* by default. */
   readonly settings?: () => {
     keyId?: string | undefined
     teamId?: string | undefined
@@ -108,10 +108,10 @@ export interface ApnsOptions {
 }
 
 const fromEnv = () => ({
-  keyId: process.env.LASSO_APNS_KEY_ID,
-  teamId: process.env.LASSO_APNS_TEAM_ID,
-  key: process.env.LASSO_APNS_KEY_P8,
-  topic: process.env.LASSO_APNS_TOPIC,
+  keyId: process.env.THRONE_APNS_KEY_ID,
+  teamId: process.env.THRONE_APNS_TEAM_ID,
+  key: process.env.THRONE_APNS_KEY_P8,
+  topic: process.env.THRONE_APNS_TOPIC,
 })
 
 /**

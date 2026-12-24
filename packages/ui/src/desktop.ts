@@ -1,11 +1,11 @@
-// Lasso's desktop app (desktop/ in the repository) shows this UI from the
+// Throne's desktop app (desktop/ in the repository) shows this UI from the
 // server in a window of its own. Web Push needs a service worker its webview
 // does not have, so there the page raises the Inbox's notifications itself,
 // with the app's notification plugin, in the words and under the tags the
-// server's push uses (@lasso/protocol's notice.ts). Which kinds interrupt it
+// server's push uses (@throne/protocol's notice.ts). Which kinds interrupt it
 // is chosen in Settings › Notifications and kept on this computer.
-import type { InboxItem, Kinds, Notice, NoticeAsk, NoticeBot, PushKind } from "@lasso/protocol"
-import { defaultKinds, inboxNotice, pushKinds } from "@lasso/protocol"
+import type { InboxItem, Kinds, Notice, NoticeAsk, NoticeBot, PushKind } from "@throne/protocol"
+import { defaultKinds, inboxNotice, pushKinds } from "@throne/protocol"
 import { Stream } from "effect"
 import { remember, remembered } from "./storage.ts"
 import { openableLink } from "./terminal/links.ts"
@@ -18,7 +18,7 @@ interface Internals {
 const internals = (): Internals | undefined =>
   (globalThis as { __TAURI_INTERNALS__?: Internals }).__TAURI_INTERNALS__
 
-/** Whether this page runs in lasso's desktop app. */
+/** Whether this page runs in throne's desktop app. */
 export const isDesktop = (): boolean => internals() !== undefined
 
 /**
@@ -56,7 +56,7 @@ export const linksToBrowser = (): void => {
   document.addEventListener("auxclick", follow)
 }
 
-const kindsKey = "lasso.desktop.kinds"
+const kindsKey = "throne.desktop.kinds"
 
 /** The kinds this computer takes: what was chosen here, else a new device's choice. */
 export const desktopKinds = (): Kinds => {
@@ -192,7 +192,7 @@ let asked = false
 
 /**
  * Raises what entered the Inbox since the last call, unless the person is
- * looking at lasso. A subscription keyed by the notices runs it each time
+ * looking at throne. A subscription keyed by the notices runs it each time
  * they change.
  */
 export const keepDesktopNotices = (now: ReadonlyArray<Noticed>) =>

@@ -1,6 +1,6 @@
 {
-  "name": "lasso",
-  "short_name": "lasso",
+  "name": "throne",
+  "short_name": "throne",
   "description": "Orchestrate coding agents across your machines.",
   "start_url": "/now",
   "scope": "/",
@@ -13,7 +13,7 @@
       "type": "image/png"
     },
     {
-      "src": "/lasso-icon.png?v=5",
+      "src": "/throne-icon.png?v=5",
       "sizes": "1024x1024",
       "type": "image/png"
     }

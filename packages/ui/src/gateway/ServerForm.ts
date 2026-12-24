@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { GatewayInput, GatewayView } from "@lasso/protocol"
+import { GatewayInput, GatewayView } from "@throne/protocol"
 import { Effect, Schema as S } from "effect"
 import { Button } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
@@ -130,7 +130,7 @@ export const SaveServer = Command.make(
     }),
 )
 const reference =
-  "Typed values work anywhere. References like op://vault/item/field or env:NAME only work when you open lasso locally."
+  "Typed values work anywhere. References like op://vault/item/field or env:NAME only work when you open throne locally."
 export const ServerForm = Html.component({
   name: "GatewayServerForm",
   props: S.Struct({ server: S.NullOr(GatewayView), ids: S.Array(S.String), callback: S.String }),
@@ -311,7 +311,7 @@ export const ServerForm = Html.component({
                 field(
                   "command",
                   "Command",
-                  "The program to run, for example uvx or /usr/bin/python3. Lasso starts it on first use and again if it exits. It writes MCP on stdout and logs on stderr.",
+                  "The program to run, for example uvx or /usr/bin/python3. Throne starts it on first use and again if it exits. It writes MCP on stdout and logs on stderr.",
                 ),
               stdio &&
                 area("args", "Arguments", "One argument a line.", "server.py\n--transport\nstdio"),
@@ -333,7 +333,7 @@ export const ServerForm = Html.component({
                 field(
                   "host",
                   "Machine",
-                  "A machine lasso reaches, to run the command there. Blank: this machine.",
+                  "A machine throne reaches, to run the command there. Blank: this machine.",
                 ),
               !stdio &&
                 FormRow(

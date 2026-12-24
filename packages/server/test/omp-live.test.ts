@@ -12,7 +12,7 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
   const before = {
     HOME: process.env.HOME,
     HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
-    LASSO_URL: process.env.LASSO_URL,
+    THRONE_URL: process.env.THRONE_URL,
   }
   const on = new Map<string, (event: object, ctx: object) => void>()
   let file = join(home, ".omp/agent/sessions/-scratch/first.jsonl")
@@ -27,7 +27,7 @@ test("a local omp Chat can join before JSONL exists, follow a reply once, and sw
     Object.assign(process.env, {
       HOME: home,
       HC_TERMINAL_ID: "t55",
-      LASSO_URL: "http://127.0.0.1:1",
+      THRONE_URL: "http://127.0.0.1:1",
     })
     // Load the same standalone file omp receives, not a source module in this checkout.
     const install = (await import(await prepareOmpExtension(home))).default
@@ -102,18 +102,18 @@ test("a local omp agent takes the chat's queue between steps and says when its t
   const before = {
     HOME: process.env.HOME,
     HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
-    LASSO_URL: process.env.LASSO_URL,
+    THRONE_URL: process.env.THRONE_URL,
   }
   const calls: Array<{ path: string; terminal: string | null; body: unknown }> = []
   let queued: string | null = "also fix the tests"
-  const lasso = Bun.serve({
+  const throne = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname
       calls.push({
         path,
-        terminal: request.headers.get("x-lasso-terminal"),
+        terminal: request.headers.get("x-throne-terminal"),
         body: await request.json(),
       })
       if (!path.endsWith("/take")) return Response.json({ ok: true })
@@ -129,7 +129,7 @@ test("a local omp agent takes the chat's queue between steps and says when its t
     Object.assign(process.env, {
       HOME: home,
       HC_TERMINAL_ID: "t55",
-      LASSO_URL: `http://127.0.0.1:${lasso.port}/`,
+      THRONE_URL: `http://127.0.0.1:${throne.port}/`,
     })
     const install = (await import(await prepareOmpExtension(home))).default
     install({
@@ -163,7 +163,7 @@ test("a local omp agent takes the chat's queue between steps and says when its t
       { path: "/api/chat-queue/mine/turn", body: { over: false } },
     ])
   } finally {
-    lasso.stop(true)
+    throne.stop(true)
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value

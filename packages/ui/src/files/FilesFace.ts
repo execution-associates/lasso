@@ -1,9 +1,9 @@
 // A page's Files tab: a folder's tree, read a level at a time, and the
 // file picked from it, shown (text with its lines, Markdown read, a picture)
-// and edited in place. As in today's lasso, a save goes over the version the
+// and edited in place. As in today's throne, a save goes over the version the
 // file was read at (a newer copy on disk is never overwritten), and a file an
 // agent opens (open_file) never replaces edits not yet saved: the person is
-// asked first. The folder is on the agent's machine, through lasso's files API.
+// asked first. The folder is on the agent's machine, through throne's files API.
 // The tree starts at the agent's folder; the person can go up from it, or type
 // a path (~ is the home folder there) to go to a folder or open a file. A
 // folder's right click shows that folder in the tree; a file's opens or
@@ -62,7 +62,7 @@ export const OpenAsk = Schema.Struct({
 })
 
 const FilesFaceProps = Schema.Struct({
-  /** The machine the folder is on; null for lasso's own. */
+  /** The machine the folder is on; null for throne's own. */
   host: Schema.NullOr(Schema.String),
   /** The folder the tree starts at: the agent's working folder. */
   root: Schema.String,
@@ -192,7 +192,7 @@ export const ListDir = Command.make(
       try {
         return M.ListedDir({ path, entries: decodeList(answer.body).entries })
       } catch {
-        return M.FailedListDir({ path, reason: "lasso's answer made no sense" })
+        return M.FailedListDir({ path, reason: "throne's answer made no sense" })
       }
     }),
 )
@@ -211,7 +211,7 @@ export const FindPath = Command.make(
       try {
         return M.Found(decodeFound(answer.body))
       } catch {
-        return M.FailedFind({ reason: "lasso's answer made no sense" })
+        return M.FailedFind({ reason: "throne's answer made no sense" })
       }
     }),
 )
@@ -226,7 +226,7 @@ export const ReadFileCmd = Command.make(
       try {
         return M.ReadFile({ content: decodeContent(answer.body) })
       } catch {
-        return M.FailedRead({ path, reason: "lasso's answer made no sense" })
+        return M.FailedRead({ path, reason: "throne's answer made no sense" })
       }
     }),
 )
@@ -254,7 +254,7 @@ export const WriteFile = Command.make(
       try {
         return M.Saved(decodeSaved(answer.body))
       } catch {
-        return M.FailedSave({ reason: "lasso's answer made no sense", conflict: false })
+        return M.FailedSave({ reason: "throne's answer made no sense", conflict: false })
       }
     }),
 )
@@ -871,7 +871,7 @@ const sizeOf = (bytes: number) =>
         ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
         : `${(bytes / 1024 ** 3).toFixed(1)} GB`
 
-/** A file's bytes as lasso serves them for the viewer (Range for video), or as a download. */
+/** A file's bytes as throne serves them for the viewer (Range for video), or as a download. */
 /**
  * A Markdown file read as GitHub shows it: its HTML as the Markdown it stands
  * for, its pictures fetched from beside it on its machine, and a link to

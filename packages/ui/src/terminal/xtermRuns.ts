@@ -40,14 +40,14 @@ const sizeRuns = (code: string): string => {
   const [, column, length] = loop
   const [, spans, span] = end
   const helpers =
-    `let lassoEdge=0;const lassoSize=col=>{` +
+    `let throneEdge=0;const throneSize=col=>{` +
     `const edge=Math.round(col*${width}*64)/64;` +
-    `${spans}[${spans}.length-1].style.width=(edge-lassoEdge)+"px";lassoEdge=edge};`
+    `${spans}[${spans}.length-1].style.width=(edge-throneEdge)+"px";throneEdge=edge};`
   return code
     .replace(loop[0], helpers + loop[0])
     .replace(
       end[0],
-      `${spans}.length&&lassoSize(${column}),${end[0]}${span}&&lassoSize(${length}),`,
+      `${spans}.length&&throneSize(${column}),${end[0]}${span}&&throneSize(${length}),`,
     )
 }
 
@@ -59,8 +59,8 @@ export const splitGlyphRuns = (code: string): string => {
   }
   const [found, span, cell] = site
   const next =
-    `this._lassoWasFill=this._lassoIsFill,this._lassoIsFill=${isFill}(${cell}.getCode()),` +
+    `this._throneWasFill=this._throneIsFill,this._throneIsFill=${isFill}(${cell}.getCode()),` +
     `!${span})${span}=this._document.createElement("span");` +
-    `else if(this._lassoWasFill===this._lassoIsFill&&`
+    `else if(this._throneWasFill===this._throneIsFill&&`
   return sizeRuns(code.slice(0, site.index) + next + code.slice(site.index + found.length))
 }

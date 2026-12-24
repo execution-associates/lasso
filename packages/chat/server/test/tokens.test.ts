@@ -114,9 +114,9 @@ describe("the server and the CLI as processes", () => {
       cwd: root,
       env: {
         PATH: process.env.PATH ?? "",
-        LASSO_DATABASE_URL: database,
-        LASSO_CHAT_DATA: data,
-        LASSO_CHAT_PORT: "0",
+        THRONE_DATABASE_URL: database,
+        THRONE_CHAT_DATA: data,
+        THRONE_CHAT_PORT: "0",
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -131,15 +131,15 @@ describe("the server and the CLI as processes", () => {
       url = /listening on (http:\S+)/.exec(log)?.[1] ?? ""
     }
     const cli = (...args: string[]) =>
-      run(["cli/src/main.ts", ...args], { LASSO_DATABASE_URL: database, LASSO_CHAT_DATA: data })
+      run(["cli/src/main.ts", ...args], { THRONE_DATABASE_URL: database, THRONE_CHAT_DATA: data })
 
     expect((await cli("person", "add", "Ann")).out).toMatch(/^person u_\S+ Ann\n$/)
     const bot = await cli("bot", "add", "jess")
-    const botToken = /LASSO_CHAT_TOKEN=(pb_\S+)/.exec(bot.out)?.[1] as string
+    const botToken = /THRONE_CHAT_TOKEN=(pb_\S+)/.exec(bot.out)?.[1] as string
     expect(botToken).toBeDefined()
     expect((await cli("grant", "Ann", "jess", "--owner")).code).toBe(0)
     const device = await cli("device", "add", "Ann", "phone")
-    const deviceToken = /LASSO_CHAT_DEVICE_TOKEN=(pd_\S+)/.exec(device.out)?.[1] as string
+    const deviceToken = /THRONE_CHAT_DEVICE_TOKEN=(pd_\S+)/.exec(device.out)?.[1] as string
     expect(deviceToken).toBeDefined()
     const listing = await cli("list")
     expect(listing.out).toContain('"owner": true')
@@ -209,10 +209,10 @@ describe("the server and the CLI as processes", () => {
   test("the server refuses to listen anywhere but loopback", async () => {
     const r = await run(["server/src/main.ts"], {
       // Refused before it would connect: nothing listens on this one.
-      LASSO_DATABASE_URL: "postgresql://nobody@127.0.0.1:1/none",
-      LASSO_CHAT_DATA: join(h.dir, "x"),
-      LASSO_CHAT_HOST: "0.0.0.0",
-      LASSO_CHAT_PORT: "0",
+      THRONE_DATABASE_URL: "postgresql://nobody@127.0.0.1:1/none",
+      THRONE_CHAT_DATA: join(h.dir, "x"),
+      THRONE_CHAT_HOST: "0.0.0.0",
+      THRONE_CHAT_PORT: "0",
     })
     expect(r.code).not.toBe(0)
     expect(r.err).toContain("loopback only")

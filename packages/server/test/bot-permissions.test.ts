@@ -2,8 +2,8 @@
 // once, known by one id while it is up, and pressed only while the very
 // command it was filed for is on screen.
 import { expect, test } from "bun:test"
-import type { Store } from "@lasso/chat-server"
-import type { PermissionDialog, Terminal } from "@lasso/protocol"
+import type { Store } from "@throne/chat-server"
+import type { PermissionDialog, Terminal } from "@throne/protocol"
 import { BotPermissions } from "../src/bot-permissions.ts"
 import { chatByLines, chatLabel } from "../src/bot-place.ts"
 import { permissionDialog } from "../src/dialogs.ts"
@@ -35,7 +35,7 @@ function world() {
     blocked: true,
     read: true,
     refuse: undefined as string | undefined,
-    labels: { "lasso.kind": "bot", "lasso.bot": "echo", [chatLabel]: chatByLines } as Record<
+    labels: { "throne.kind": "bot", "throne.bot": "echo", [chatLabel]: chatByLines } as Record<
       string,
       string
     >,

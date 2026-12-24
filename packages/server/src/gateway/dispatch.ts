@@ -1,4 +1,4 @@
-import { mcpMediaError, validateVersion, versions } from "@lasso/protocol"
+import { mcpMediaError, validateVersion, versions } from "@throne/protocol"
 import { active, codeCall, codeTools } from "./codemode.ts"
 import { offers } from "./events/catalog.ts"
 import { dispatchEvents } from "./events/dispatch.ts"
@@ -36,7 +36,7 @@ function route(value: unknown, direct?: string) {
   if (split < 1) throw new RpcError(-32602, "Expected a namespaced name")
   return { id: value.slice(0, split), name: value.slice(split + 1) }
 }
-const wrap = (id: string, uri: unknown) => `lasso-gw://${id}/${uri}`
+const wrap = (id: string, uri: unknown) => `throne-gw://${id}/${uri}`
 async function dispatch(
   gateway: Gateway,
   caller: Caller,
@@ -82,7 +82,7 @@ async function dispatch(
   if (method === "resources/read") {
     if (typeof params.uri !== "string") throw new RpcError(-32602, "Expected URI")
     if (direct) return gateway.invoke(caller, direct, method, params)
-    const match = /^lasso-gw:\/\/([a-z0-9-]+)\/(.+)$/.exec(params.uri)
+    const match = /^throne-gw:\/\/([a-z0-9-]+)\/(.+)$/.exec(params.uri)
     if (!match?.[1]) throw new RpcError(-32602, "Expected gateway URI")
     const id = match[1],
       result = await gateway.invoke(caller, id, method, { ...params, uri: match[2] })

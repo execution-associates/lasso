@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
+import type { Db } from "@throne/chat-server/pg"
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { LassoAction } from "../src/actions.ts"
+import type { ThroneAction } from "../src/actions.ts"
 import { AgentSecrets } from "../src/agent-secrets.ts"
 import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
@@ -47,7 +47,7 @@ const settled = <T>(p: Promise<T>): Promise<() => T> =>
     },
   )
 
-const named = (actions: ReadonlyArray<LassoAction>, name: string) => {
+const named = (actions: ReadonlyArray<ThroneAction>, name: string) => {
   const found = actions.find((one) => one.name === name)
   if (!found) throw new Error(`no ${name}`)
   return (args: Record<string, unknown> = {}) => (found.run as (a: unknown) => unknown)(args)
@@ -327,7 +327,7 @@ describe("masking", () => {
     })
     expect(rulesOf({ generation: "g", rules: [], masks: [{ name: 1 }] })).toBeUndefined()
     expect(rulesOf({ generation: "g", rules: [], unmasked: { s: [2] } })).toBeUndefined()
-    // An older lasso hands no masks: none.
+    // An older throne hands no masks: none.
     expect(rulesOf({ generation: "g", rules: [] })).toEqual({
       generation: "g",
       rules: [],
@@ -425,7 +425,7 @@ describe("the tap's side", () => {
     expect(seen).toHaveLength(0)
   })
 
-  test("a session's environment trusts the system's authorities with lasso's only while a host is listed", () => {
+  test("a session's environment trusts the system's authorities with throne's only while a host is listed", () => {
     const plain = tapEnv({ proxy: "http://127.0.0.1:8380", ca: "/t/trust.pem" })
     expect(plain.NODE_EXTRA_CA_CERTS).toBe("/t/trust.pem")
     expect(plain.SSL_CERT_FILE).toBeUndefined()
@@ -515,7 +515,7 @@ describe.if(hasOpenssl)("the tap's authorities", () => {
       expect(readFileSync(listed.bundle!, "utf8")).toBe(`-----SYSTEM-----\n${ours}`)
       // The path agents are given stays the same as hosts come and go.
       expect(listed.ca).toBe(none.ca)
-      // The last host gone, the bundle stays for the sessions that name it, lasso's part up to date.
+      // The last host gone, the bundle stays for the sessions that name it, throne's part up to date.
       const after = writeTrust(dir, [], [system])
       expect(after.bundle).toBeUndefined()
       expect(readFileSync(join(dir, "system-trust.pem"), "utf8")).toBe(

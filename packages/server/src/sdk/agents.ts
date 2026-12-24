@@ -1,6 +1,6 @@
-// Lasso's side of an SDK agent (runner.ts): its folder under lasso's state,
-// the spec and key it starts from, the messages and interrupts lasso sends it,
-// and the events lasso streams to the Chat view.
+// Throne's side of an SDK agent (runner.ts): its folder under throne's state,
+// the spec and key it starts from, the messages and interrupts throne sends it,
+// and the events throne streams to the Chat view.
 import { randomBytes } from "node:crypto"
 import { chmod, mkdir, open, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -8,7 +8,7 @@ import { join } from "node:path"
 import type { SdkSpec, SdkState } from "./runner.ts"
 
 /** Where SDK agents keep their files. */
-export const sdkRoot = (): string => process.env.LASSO_SDK_DIR ?? join(homedir(), ".lasso", "sdk")
+export const sdkRoot = (): string => process.env.THRONE_SDK_DIR ?? join(homedir(), ".throne", "sdk")
 
 export const sdkDir = (id: string): string => {
   if (!/^[a-z0-9]{6,32}$/.test(id)) throw new Error("not an SDK agent id")

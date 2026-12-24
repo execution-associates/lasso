@@ -1,7 +1,7 @@
 // The rules over terminals and bots that every view shares: what needs the
 // person, what works, what is quiet, how a terminal is named and grouped.
 // What needs the person is the Inbox's rule, shared with the server's push
-// gate (@lasso/protocol's inbox.ts).
+// gate (@throne/protocol's inbox.ts).
 import {
   attention,
   type Attention,
@@ -20,7 +20,7 @@ import {
   Terminal,
   trustMessage,
   workingFor,
-} from "@lasso/protocol"
+} from "@throne/protocol"
 import { type Ask, openAsks } from "./chat.ts"
 import type { AskQuestion } from "./world.ts"
 
@@ -60,7 +60,7 @@ export const machineOf = (address: string): string | null => {
 
 /** The bot a terminal belongs to, by name. */
 export const botOf = (terminal: Terminal): string | null =>
-  isBot(terminal) ? (terminal.labels["lasso.bot"] ?? terminal.name) : null
+  isBot(terminal) ? (terminal.labels["throne.bot"] ?? terminal.name) : null
 
 /** A running bot's terminal. */
 export const terminalOfBot = (
@@ -95,7 +95,7 @@ export const groupName = (
 export const projectOf = (terminal: Terminal): string =>
   groupName(
     machineOf(terminal.address),
-    terminal.labels["lasso.project"] || terminal.project || undefined,
+    terminal.labels["throne.project"] || terminal.project || undefined,
     terminal.cwd,
   )
 
@@ -155,9 +155,9 @@ export const besideTitleOf = (terminal: Terminal, title: string): string => {
     : project
 }
 
-/** Who started a child: the person (lasso's split), or the agent itself. */
+/** Who started a child: the person (throne's split), or the agent itself. */
 export const starterOf = (terminal: Terminal): "agent" | "you" => {
-  const by = terminal.labels["lasso.by"]
+  const by = terminal.labels["throne.by"]
   if (by === "agent" || by === "you") return by
   return terminal.parent ? "agent" : "you"
 }
@@ -289,7 +289,7 @@ export const questionOf = (terminal: Terminal): Question | undefined =>
     : undefined
 
 /**
- * Every question an agent is blocked on: the dialog's full set, which lasso
+ * Every question an agent is blocked on: the dialog's full set, which throne
  * reads from the session's transcript, else the one herdr-core's status carries.
  */
 export const questionsOf = (terminal: Terminal): ReadonlyArray<AskQuestion> => {
@@ -353,8 +353,8 @@ export const permissionAsked = (terminal: Terminal): PermissionAsked | undefined
 }
 
 /**
- * Whether the terminal can be parked: an agent lasso started, and not in the
- * middle of a turn. A bot is kept running, and a foreign terminal is not lasso's to end.
+ * Whether the terminal can be parked: an agent throne started, and not in the
+ * middle of a turn. A bot is kept running, and a foreign terminal is not throne's to end.
  */
 export const parkable = (terminal: Terminal): boolean =>
   archivable(terminal) && attention(terminal) !== "working"
@@ -365,9 +365,9 @@ export const parkable = (terminal: Terminal): boolean =>
  * shell or an API-credits agent.
  */
 export const forkable = (terminal: Terminal): boolean =>
-  terminal.live && !isTerminal(terminal) && terminal.labels["lasso.harness"] !== "claude-sdk"
+  terminal.live && !isTerminal(terminal) && terminal.labels["throne.harness"] !== "claude-sdk"
 
-/** Whether the terminal can be archived at all: an agent lasso started, working or not (its header's Archive interrupts a turn). */
+/** Whether the terminal can be archived at all: an agent throne started, working or not (its header's Archive interrupts a turn). */
 export const archivable = (terminal: Terminal): boolean =>
   terminal.live && terminal.labels[kindLabel] === "agent"
 
@@ -375,8 +375,8 @@ export const archivable = (terminal: Terminal): boolean =>
 export const endLabel = (terminal: Terminal): "Delete" | "Close" =>
   terminal.labels[kindLabel] === "agent" ? "Delete" : "Close"
 
-/** Whether lasso started the terminal, and so may close it. */
-export const startedByLasso = (terminal: Terminal): boolean => kindLabel in terminal.labels
+/** Whether throne started the terminal, and so may close it. */
+export const startedByThrone = (terminal: Terminal): boolean => kindLabel in terminal.labels
 
 /** The status line under an agent's title. */
 export const statusLine = (terminal: Terminal): string => {
@@ -393,7 +393,7 @@ export const statusLine = (terminal: Terminal): string => {
   }
   if (attention(terminal) === "needs-you") return terminal.status?.msg ?? "Waiting for you"
   if (isTerminal(terminal) && attention(terminal) === "quiet") {
-    return terminal.labels["lasso.command"] || terminal.program || "Shell"
+    return terminal.labels["throne.command"] || terminal.program || "Shell"
   }
   switch (attention(terminal)) {
     case "working":
@@ -404,7 +404,7 @@ export const statusLine = (terminal: Terminal): string => {
       return terminal.status?.msg ?? "Stopped on an error"
     default: {
       if (!agentPrograms.has(terminal.program ?? "")) return "Shell"
-      // herdr-core's word, or that it has none: lasso does not call a silent agent idle.
+      // herdr-core's word, or that it has none: throne does not call a silent agent idle.
       const word = terminal.status?.state
       if (word === undefined) return "No status yet"
       return word === "idle" ? "Idle, waiting for a prompt" : (terminal.status?.msg ?? word)
@@ -554,8 +554,8 @@ export const botState = (world: Asking, bot: Bot): BotState => {
 export const whereOf = (bot: Bot, core: string): string => bot.machine ?? (core || "this machine")
 
 /**
- * How lasso reaches a machine, in words: `via ssh <target>`, or the command
- * it was added with. Null for this machine or one lasso does not know.
+ * How throne reaches a machine, in words: `via ssh <target>`, or the command
+ * it was added with. Null for this machine or one throne does not know.
  */
 export const reachOf = (
   machine: string | null,

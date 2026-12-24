@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import { inboxItems, type Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import { inboxItems, type Terminal } from "@throne/protocol"
 import { AgentAsks, lineOf } from "../src/agent-asks.ts"
 import {
   agentAskTools,
@@ -32,7 +32,7 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   status: null,
   statusMs: null,
   turn: 1,
-  labels: { "lasso.kind": "agent" },
+  labels: { "throne.kind": "agent" },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -53,7 +53,7 @@ const setup = async (now = { ms: 1_000_000 }) => {
     body?: unknown,
     headers: Record<string, string> = {},
   ) => {
-    const request = new Request(`http://lasso.test${path}`, {
+    const request = new Request(`http://throne.test${path}`, {
       method,
       headers: { "content-type": "application/json", ...headers },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -66,14 +66,14 @@ const setup = async (now = { ms: 1_000_000 }) => {
     } catch {}
     return { status: response.status, body: parsed as Record<string, any> }
   }
-  const agent = { "x-lasso-terminal": "t7", "x-lasso-session": "11111111-2222" }
+  const agent = { "x-throne-terminal": "t7", "x-throne-session": "11111111-2222" }
   return { asks, deps, filed, call, agent, now }
 }
 
 test("a bot's terminal ask opens its bot page, including asks saved with an agent link", async () => {
   const address = "t1j4"
-  const ledger = terminal(address, { labels: { "lasso.kind": "bot", "lasso.bot": "ledger" } })
-  const request = new Request("http://lasso.test", { headers: { "x-lasso-terminal": address } })
+  const ledger = terminal(address, { labels: { "throne.kind": "bot", "throne.bot": "ledger" } })
+  const request = new Request("http://throne.test", { headers: { "x-throne-terminal": address } })
   const asker = askerOf(request, [ledger])!
   expect(asker.page).toBe("/bot/ledger")
   const asks = new AgentAsks(await freshDb(), { terminals: () => [ledger] })
@@ -95,7 +95,7 @@ test("an agent's ask is filed as its terminal, with its title and page, and read
     agent,
   )
   expect(made.status).toBe(201)
-  expect(made.body.wait_command).toBe(`lasso-ask-wait ${made.body.ask_id}`)
+  expect(made.body.wait_command).toBe(`throne-ask-wait ${made.body.ask_id}`)
   expect(filed).toEqual([made.body.ask_id])
   const listed = await call("GET", "/api/agent-asks")
   const ask = listed.body.asks[0]
@@ -114,7 +114,7 @@ test("an agent's ask is filed as its terminal, with its title and page, and read
   expect(status.body.state).toBe("open")
   // Another terminal does not see it.
   const other = await call("GET", `/api/agent-asks/mine/${ask.id}`, undefined, {
-    "x-lasso-terminal": "t9",
+    "x-throne-terminal": "t9",
   })
   expect(other.status).toBe(404)
   // No asker, no ask: the terminal is never a field the model fills.
@@ -132,7 +132,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
   const c = (
     await call("POST", "/api/agent-asks/mine", { question: "Other?", options: ["Ok"] }, agent)
   ).body.ask_id as string
-  await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  lasso-two" })
+  await call("POST", `/api/agent-asks/${a}/answer`, { other: "call it  throne-two" })
   await call("POST", `/api/agent-asks/${c}/answer`, { choice: "ok" })
   const dropped = await call("POST", `/api/agent-asks/${b}/drop`)
   expect(dropped.body.ask.state).toBe("dropped")
@@ -142,7 +142,7 @@ test("own words, a dismissal that reads open until its undo has run out, and the
   expect((await call("POST", `/api/agent-asks/${b}/reopen`)).body.ask.state).toBe("open")
   await call("POST", `/api/agent-asks/${b}/drop`)
   const first = await call("GET", "/api/agent-asks/wait?terminal=t7&timeout=0")
-  expect(first.body).toBe(`${a} answered - call it lasso-two\n${c} answered ok Ok\n# cursor 2\n`)
+  expect(first.body).toBe(`${a} answered - call it throne-two\n${c} answered ok Ok\n# cursor 2\n`)
   now.ms += 61_000
   const later = await call("GET", "/api/agent-asks/wait?terminal=t7&after=2&timeout=0")
   expect(later.body).toBe(`${b} dismissed\n# cursor 3\n`)
@@ -213,7 +213,7 @@ test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn w
   // A session outside herdr-core is named by its session id; its title is what the mod says.
   const outside = askerOf(
     new Request("http://x", {
-      headers: { "x-lasso-session": "abcdef12-3456", "x-lasso-title": "scratch" },
+      headers: { "x-throne-session": "abcdef12-3456", "x-throne-title": "scratch" },
     }),
     [],
   )
@@ -222,12 +222,12 @@ test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn w
     title: "scratch",
     session: "abcdef12-3456",
   })
-  // A terminal-only ask (a permission prompt elsewhere) is shown, never answered from lasso.
+  // A terminal-only ask (a permission prompt elsewhere) is shown, never answered from throne.
   const shown = await call(
     "POST",
     "/api/agent-asks/mine",
     { question: "Bash: rm -rf build", source: "hook", terminal_only: true, allow_other: false },
-    { "x-lasso-session": "abcdef12-3456" },
+    { "x-throne-session": "abcdef12-3456" },
   )
   expect(
     (await call("POST", `/api/agent-asks/${shown.body.ask_id}/answer`, { other: "x" })).status,
@@ -413,7 +413,7 @@ test("the mod's /asks lists what the person can answer from the asker's session:
     "POST",
     "/api/agent-asks/mine",
     { question: "Theirs?", options: ["A"] },
-    { "x-lasso-terminal": "t9", "x-lasso-session": "99999999-0000" },
+    { "x-throne-terminal": "t9", "x-throne-session": "99999999-0000" },
   )
   const open = await call("GET", "/api/agent-asks/mine/open", undefined, agent)
   expect(open.status).toBe(200)
@@ -426,17 +426,17 @@ test("the mod's /asks lists what the person can answer from the asker's session:
   })
   // A resumed session's new terminal still lists what its session asked.
   const resumed = await call("GET", "/api/agent-asks/mine/open", undefined, {
-    "x-lasso-terminal": "t8",
-    "x-lasso-session": agent["x-lasso-session"],
+    "x-throne-terminal": "t8",
+    "x-throne-session": agent["x-throne-session"],
   })
   expect(resumed.body.asks.map((one: any) => one.id)).toEqual([made.body.ask_id])
-  // A bot's asks are chat's: lasso adds them for the terminal that runs the bot.
+  // A bot's asks are chat's: throne adds them for the terminal that runs the bot.
   const withBot: AgentAskDeps = {
     ...deps,
     botAsks: async (address) =>
       address === "t7" ? [{ id: "ask_1", bot: "exa", question: "Send?" }] : [],
   }
-  const request = new Request("http://lasso.test/api/agent-asks/mine/open", { headers: agent })
+  const request = new Request("http://throne.test/api/agent-asks/mine/open", { headers: agent })
   const both = (await (
     (await serveAgentAsks(request, new URL(request.url), withBot)) as Response
   ).json()) as { asks: Array<{ id: string }> }
@@ -508,17 +508,17 @@ test("an option may carry a link: kept, checked by scheme, and reported with the
   }
 })
 
-test("lasso-ask's form keeps --option and --option-url in the order given", async () => {
+test("throne-ask's form keeps --option and --option-url in the order given", async () => {
   const { deps } = await setup()
   const form = new URLSearchParams()
   form.append("question", "Text Curtis?")
   form.append("option_url", "Send to Curtis=sms:+15551234567&body=a=b")
   form.append("option", "Not now")
-  const request = new Request("http://lasso.test/api/agent-asks/mine", {
+  const request = new Request("http://throne.test/api/agent-asks/mine", {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
-      "x-lasso-terminal": "t7",
+      "x-throne-terminal": "t7",
     },
     body: form.toString(),
   })
@@ -540,7 +540,7 @@ test("closing or archiving an agent takes back its open asks, and only its own",
     "POST",
     "/api/agent-asks/mine",
     { question: "Theirs" },
-    { "x-lasso-terminal": "t8" },
+    { "x-throne-terminal": "t8" },
   )
   expect(await asks.withdrawTerminal("t7")).toBe(1)
   expect((await asks.get(mine.body.ask_id)).state).toBe("withdrawn")

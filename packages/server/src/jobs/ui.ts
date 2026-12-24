@@ -1,7 +1,7 @@
-// A job's HTML UI (spec.ui.html), served for its UI tab's frame: from lasso's
+// A job's HTML UI (spec.ui.html), served for its UI tab's frame: from throne's
 // own origin but always a sandbox without allow-same-origin (pageHeaders), so
-// it reads no cookie of lasso's and its requests to /api are cross-site, which
-// guard.ts refuses. What it knows of the job comes through window.lasso.job
+// it reads no cookie of throne's and its requests to /api are cross-site, which
+// guard.ts refuses. What it knows of the job comes through window.throne.job
 // (ui-bridge.js), from the tab that frames it.
 import bridge from "./ui-bridge.js" with { type: "text" }
 import { pageHeaders } from "../page-document.ts"
@@ -12,7 +12,7 @@ const keyRule = /^[A-Za-z0-9-]{1,64}$/
 
 /** The document with the bridge first in its head, its doctype kept first. */
 export function withBridge(html: string, key: string): string {
-  const script = `<script>window.__lassoJobKey=${JSON.stringify(key)};\n${bridge}</script>`
+  const script = `<script>window.__throneJobKey=${JSON.stringify(key)};\n${bridge}</script>`
   const start =
     /^(?:\s+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>)*(?:<!doctype[^>]*>)?(?:\s*<html\b[^>]*>)?(?:\s*<head\b[^>]*>)?/i.exec(
       html,
@@ -31,7 +31,7 @@ export async function serveJobUi(
   const ui = job?.spec.ui
   if (!job || !ui || !("html" in ui)) return new Response("no such UI", { status: 404 })
   const key = new URL(request.url).searchParams.get("k") ?? ""
-  const headers = { ...pageHeaders, "Lasso-Page-Version": String(job.revision) }
+  const headers = { ...pageHeaders, "Throne-Page-Version": String(job.revision) }
   return new Response(
     request.method === "HEAD" ? null : withBridge(ui.html, keyRule.test(key) ? key : ""),
     { headers },

@@ -15,7 +15,7 @@ export interface Input {
   name?: string
   data?: unknown
   seq?: number
-  lasso?: number
+  throne?: number
 }
 type Row = { key: string; value: string | null; rev: number; by: string; source: string }
 const change = ({ key, value, rev, by, source }: Row, scope = "shared") => ({
@@ -250,14 +250,14 @@ export class Store {
         ? { ok: true, value: JSON.parse(old.value) as unknown, rev: old.rev }
         : { ok: true, rev: 0 }
     if ((op !== "set" && op !== "delete") || (!viewer && !canEdit)) return bad("Operation denied")
-    const source = link ? "lasso" : "edge"
+    const source = link ? "throne" : "edge"
     // A page-wide Lamport clock issues local revisions. Merge per key, retaining
     // shared tombstones so an offline update cannot resurrect a newer deletion.
     const clock = Number(this.sql.exec("SELECT rev FROM counters").one().rev)
     const rev = link ? m.rev : clock + 1
     if (!rev || !Number.isSafeInteger(rev) || rev < 1 || rev >= Number.MAX_SAFE_INTEGER)
       return bad("Invalid revision")
-    if (link && old && (old.rev > rev || (old.rev === rev && old.source === "lasso")))
+    if (link && old && (old.rev > rev || (old.rev === rev && old.source === "throne")))
       return { ok: true, rev: old.rev, current: change(old) }
     if (!link && op === "delete" && old?.value == null) return { ok: true, rev: 0 }
     const value = op === "delete" ? null : JSON.stringify(m.value)

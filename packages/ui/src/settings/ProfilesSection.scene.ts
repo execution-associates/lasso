@@ -15,7 +15,7 @@ import {
 
 const cyber = {
   name: "cyber",
-  baseUrl: "lasso",
+  baseUrl: "throne",
   model: "refuseless/deepseek-v4.1-flash-abliterated",
   opus: "refuseless/glm-5.3-abliterated",
   sonnet: "",
@@ -34,7 +34,7 @@ describe("Settings › Agents › Profiles", () => {
       const s = yield* HtmlScene.make(ProfilesSection, { providers: [] })
       s.resolve(ListProfiles, ProfilesSectionMessage.SucceededList({ profiles: [cyber] }))
         .expect(HtmlLocator.role("table", { name: "Profiles" }))
-        .toHaveText(/cyber.*lasso's gateway.*refuseless\/deepseek-v4\.1-flash-abliterated/s)
+        .toHaveText(/cyber.*throne's gateway.*refuseless\/deepseek-v4\.1-flash-abliterated/s)
     }),
   )
 
@@ -57,7 +57,7 @@ describe("Settings › Agents › Profiles", () => {
       s.click(button("Add profile")).expectExact(SaveProfile)
       const { draft } = s.pending[0]!.command.args as { draft: Parameters<typeof bodyOf>[0] }
       assert.deepStrictEqual(bodyOf(draft), {
-        baseUrl: "lasso",
+        baseUrl: "throne",
         model: "refuseless/glm-5.3-abliterated",
         opus: "codex/gpt-6.3-astra",
         sonnet: "",

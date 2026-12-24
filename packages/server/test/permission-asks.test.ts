@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Db } from "@lasso/chat-server/pg"
-import type { PermissionDialog, Terminal } from "@lasso/protocol"
+import type { Db } from "@throne/chat-server/pg"
+import type { PermissionDialog, Terminal } from "@throne/protocol"
 import { AgentAsks, type AgentAskView } from "../src/agent-asks.ts"
 import {
   PermissionAsks,
@@ -32,7 +32,7 @@ const blocked = (more: Partial<Terminal> = {}, dialog: PermissionDialog = bash):
   status: { state: "blocked", kind: "permission", msg: "permission prompt", permission: dialog },
   statusMs: 1000,
   turn: 1,
-  labels: { "lasso.kind": "agent" },
+  labels: { "throne.kind": "agent" },
   cols: 80,
   rows: 24,
   createdMs: 0,
@@ -42,7 +42,7 @@ const blocked = (more: Partial<Terminal> = {}, dialog: PermissionDialog = bash):
 test("a permission prompt is filed for; a plan, a folder's trust, a bot's and a split's are not", () => {
   expect(promptOf(blocked())).toEqual(bash)
   // An agent working for another asks the person as any agent does.
-  expect(promptOf(blocked({ labels: { "lasso.kind": "agent", "lasso.parent": "t0" } }))).toEqual(
+  expect(promptOf(blocked({ labels: { "throne.kind": "agent", "throne.parent": "t0" } }))).toEqual(
     bash,
   )
   // The plan's approval is the mod's own ask.
@@ -60,7 +60,7 @@ test("a permission prompt is filed for; a plan, a folder's trust, a bot's and a 
       }),
     ),
   ).toBeUndefined()
-  expect(promptOf(blocked({ labels: { "lasso.kind": "bot" } }))).toBeUndefined()
+  expect(promptOf(blocked({ labels: { "throne.kind": "bot" } }))).toBeUndefined()
   expect(promptOf(blocked({ parent: "t0" }))).toBeUndefined()
   expect(promptOf(blocked({ live: false }))).toBeUndefined()
   // Not read off its screen yet: nothing says what would be allowed.
@@ -92,11 +92,11 @@ test("the ask names the call, by the status when it names one, else the dialog",
   expect(permissionAsk(named, bash, "k").question).toBe("Allow Bash: rm -rf build?")
   const mcp = {
     title: "Tool use",
-    body: 'claude.ai lasso - connect_gateway_server(id: "mailcal") (MCP)',
+    body: 'claude.ai throne - connect_gateway_server(id: "mailcal") (MCP)',
     question: "Do you want to proceed?",
   }
   expect(permissionAsk(blocked({}, mcp), mcp, "k")).toMatchObject({
-    question: 'Allow claude.ai lasso - connect_gateway_server(id: "mailcal") (MCP)?',
+    question: 'Allow claude.ai throne - connect_gateway_server(id: "mailcal") (MCP)?',
     options: [
       { id: "allow", label: "Yes, allow once" },
       { id: "deny", label: "No" },
@@ -183,7 +183,7 @@ test("an answer pressed once; one that cannot be pressed is reported once, never
   await w.permission.pass()
   expect(w.pressed).toEqual(["1"])
 
-  // The next prompt is answered in lasso after the terminal moved on: nothing is pressed.
+  // The next prompt is answered in throne after the terminal moved on: nothing is pressed.
   const next = blocked({ statusMs: 2000 }, { ...bash, body: "git push" })
   w.set([next])
   await w.permission.pass()
@@ -223,7 +223,7 @@ test("a dialog's countdown ticks: still one ask, and its answer is pressed", asy
   expect(w.pressed).toEqual(["2"])
 })
 
-test("a prompt not read off its screen again yet keeps its ask: lasso just started", async () => {
+test("a prompt not read off its screen again yet keeps its ask: throne just started", async () => {
   const w = await fleetWith(() => "")
   await w.permission.pass()
   const [filed] = await w.asks.listOpen()

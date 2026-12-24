@@ -177,7 +177,7 @@ describe("provisioning a bot without the CLI", () => {
 
     const grant = await admin("PUT", `/grants/${personId}/jess`, { owner: true })
     expect(grant.json).toEqual({ granted: true, owner: true })
-    const device = await admin("POST", `/people/${personId}/devices`, { label: "lasso" })
+    const device = await admin("POST", `/people/${personId}/devices`, { label: "throne" })
     expect(device.status).toBe(201)
     expect(device.json.device.token).toMatch(/^pd_/)
 

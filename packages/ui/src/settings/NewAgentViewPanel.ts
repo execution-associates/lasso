@@ -1,6 +1,6 @@
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
-import { Machine } from "@lasso/protocol"
+import { Machine } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import {
   loadAgentDefaults,

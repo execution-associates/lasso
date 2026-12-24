@@ -4,7 +4,7 @@ import {
   applyGuestUpdate,
   claimGuestClients,
   stampGuestAwareness,
-} from "@lasso/docs"
+} from "@throne/docs"
 import * as Y from "yjs"
 import type { Guests } from "./guests.ts"
 
@@ -68,7 +68,7 @@ export class DocRoom {
     this.sql = ctx.storage.sql
     this.cursors = new DocCursors(ctx, (ws, payload, email, clock) => {
       const { level, peer } = ws.deserializeAttachment()
-      // Lasso stamps the authenticated address for the owner's editors itself.
+      // Throne stamps the authenticated address for the owner's editors itself.
       // Guests see addresses only among invited people, never on a public Doc.
       const shown =
         this.guests.config()?.visibility === "people"
@@ -131,7 +131,7 @@ export class DocRoom {
     else this.sql.exec("INSERT INTO doc_deltas(bytes) VALUES(?)", delta.slice().buffer)
   }
   // Each Yjs client ID belongs to the guest who first wrote under it. Every
-  // other ID present in the state belongs to lasso: the owner or an agent.
+  // other ID present in the state belongs to throne: the owner or an agent.
   private accept(doc: Y.Doc, update: Uint8Array, email: string) {
     const fresh = claimGuestClients(
       doc,
@@ -346,7 +346,7 @@ export class DocRoom {
     this.flush()
   }
   // Only one unconfirmed update travels upstream. An explicit refusal fences
-  // dependent edits until lasso supplies a fresh authoritative snapshot.
+  // dependent edits until throne supplies a fresh authoritative snapshot.
   private flush() {
     const ws = this.link()
     if (!ws) return
@@ -404,7 +404,7 @@ export class DocRoom {
     if (bytes[0] !== 0 || bytes.length > maxUpdate + 1) return ws.close(1007)
     const payload = bytes.subarray(1)
     if (m.snapshot === true) {
-      // Guests already hold everything confirmed. If lasso lost some of it (an
+      // Guests already hold everything confirmed. If throne lost some of it (an
       // owner edit relayed before a crash), merging would keep it for them
       // and not for anyone who joins later, so they all take fresh replicas.
       const regressed = !!this.confirmed && behind(payload, this.confirmed)

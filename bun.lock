@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "lasso",
+      "name": "throne",
       "devDependencies": {
         "@types/bun": "latest",
         "oxfmt": "latest",
@@ -12,44 +12,44 @@
       },
     },
     "packages/chat/cli": {
-      "name": "@lasso/chat-cli",
+      "name": "@throne/chat-cli",
       "version": "0.1.0",
       "bin": {
         "chat": "./src/main.ts",
       },
       "dependencies": {
-        "@lasso/chat-server": "workspace:*",
+        "@throne/chat-server": "workspace:*",
       },
     },
     "packages/chat/e2e": {
-      "name": "@lasso/chat-e2e",
+      "name": "@throne/chat-e2e",
       "version": "0.3.0",
       "devDependencies": {
-        "@lasso/chat-server": "workspace:*",
-        "@lasso/protocol": "workspace:*",
+        "@throne/chat-server": "workspace:*",
+        "@throne/protocol": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.20.0",
       },
     },
     "packages/chat/protocol": {
-      "name": "@lasso/chat-protocol",
+      "name": "@throne/chat-protocol",
       "version": "0.1.0",
       "dependencies": {
         "effect": "^4.2.1",
       },
     },
     "packages/chat/server": {
-      "name": "@lasso/chat-server",
+      "name": "@throne/chat-server",
       "version": "0.1.0",
       "dependencies": {
-        "@lasso/chat-protocol": "workspace:*",
-        "@lasso/protocol": "workspace:*",
+        "@throne/chat-protocol": "workspace:*",
+        "@throne/protocol": "workspace:*",
         "@types/pg": "8.23.1",
         "effect": "^4.2.1",
         "pg": "8.23.1",
       },
     },
     "packages/docs": {
-      "name": "@lasso/docs",
+      "name": "@throne/docs",
       "dependencies": {
         "@tiptap/core": "3.35.2",
         "@tiptap/extension-collaboration": "3.35.2",
@@ -67,22 +67,22 @@
       },
     },
     "packages/protocol": {
-      "name": "@lasso/protocol",
+      "name": "@throne/protocol",
       "dependencies": {
         "effect": "^4.2.1",
       },
     },
     "packages/server": {
-      "name": "@lasso/server",
+      "name": "@throne/server",
       "dependencies": {
         "@anthropic-ai/claude-agent-sdk": "0.3.332",
         "@babel/parser": "8.1.9",
         "@babel/types": "8.1.8",
         "@dbos-inc/dbos-sdk": "5.3.0",
         "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
-        "@lasso/chat-server": "workspace:*",
-        "@lasso/docs": "workspace:*",
-        "@lasso/protocol": "workspace:*",
+        "@throne/chat-server": "workspace:*",
+        "@throne/docs": "workspace:*",
+        "@throne/protocol": "workspace:*",
         "@modelcontextprotocol/sdk": "1.32.2",
         "ajv": "8.20.0",
         "ajv-formats": "3.0.1",
@@ -99,9 +99,9 @@
       },
     },
     "packages/share": {
-      "name": "@lasso/share",
+      "name": "@throne/share",
       "dependencies": {
-        "@lasso/docs": "workspace:*",
+        "@throne/docs": "workspace:*",
         "lib0": "0.2.121",
         "yjs": "13.6.33",
       },
@@ -113,7 +113,7 @@
       },
     },
     "packages/ui": {
-      "name": "@lasso/ui",
+      "name": "@throne/ui",
       "dependencies": {
         "@codemirror/commands": "6.11.2",
         "@codemirror/lang-javascript": "6.2.5",
@@ -123,8 +123,8 @@
         "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
         "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0",
         "@json-render/core": "0.24.0",
-        "@lasso/docs": "workspace:*",
-        "@lasso/protocol": "workspace:*",
+        "@throne/docs": "workspace:*",
+        "@throne/protocol": "workspace:*",
         "@lezer/highlight": "1.2.5",
         "@tiptap/core": "3.35.2",
         "@tiptap/extension-collaboration": "3.35.2",
@@ -317,23 +317,23 @@
 
     "@json-render/core": ["@json-render/core@0.24.0", "", { "dependencies": { "zod": "^4.3.6" } }, "sha512-RoKG8fNTXJ2ovwT1tvb3f6xyjDrzqZo9LTelZZoYnssuMA50oxTlWyBgjWJNy4TP+C/iFNNaI/Qcv/JPS7Te1w=="],
 
-    "@lasso/chat-cli": ["@lasso/chat-cli@workspace:packages/chat/cli"],
+    "@throne/chat-cli": ["@throne/chat-cli@workspace:packages/chat/cli"],
 
-    "@lasso/chat-e2e": ["@lasso/chat-e2e@workspace:packages/chat/e2e"],
+    "@throne/chat-e2e": ["@throne/chat-e2e@workspace:packages/chat/e2e"],
 
-    "@lasso/chat-protocol": ["@lasso/chat-protocol@workspace:packages/chat/protocol"],
+    "@throne/chat-protocol": ["@throne/chat-protocol@workspace:packages/chat/protocol"],
 
-    "@lasso/chat-server": ["@lasso/chat-server@workspace:packages/chat/server"],
+    "@throne/chat-server": ["@throne/chat-server@workspace:packages/chat/server"],
 
-    "@lasso/docs": ["@lasso/docs@workspace:packages/docs"],
+    "@throne/docs": ["@throne/docs@workspace:packages/docs"],
 
-    "@lasso/protocol": ["@lasso/protocol@workspace:packages/protocol"],
+    "@throne/protocol": ["@throne/protocol@workspace:packages/protocol"],
 
-    "@lasso/server": ["@lasso/server@workspace:packages/server"],
+    "@throne/server": ["@throne/server@workspace:packages/server"],
 
-    "@lasso/share": ["@lasso/share@workspace:packages/share"],
+    "@throne/share": ["@throne/share@workspace:packages/share"],
 
-    "@lasso/ui": ["@lasso/ui@workspace:packages/ui"],
+    "@throne/ui": ["@throne/ui@workspace:packages/ui"],
 
     "@lezer/common": ["@lezer/common@1.5.7", "", {}, "sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg=="],
 

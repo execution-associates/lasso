@@ -1,4 +1,4 @@
-// Alchemy for lasso's app releases, run on titan: the stack's `mac` target
+// Alchemy for throne's app releases, run on titan: the stack's `mac` target
 // (the Mac app on GitHub release v<version>) and `ios` target (the iPhone app
 // on TestFlight), both built on the Mac over ssh (infra/src/release/). Each is
 // idempotent per version: running a published version again changes nothing,
@@ -17,7 +17,7 @@
 //   bun infra/release.ts ios wait <build>           wait until Apple has processed that build
 //
 // The version defaults to package.json's. The iPhone build number is the UTC
-// time (YYYYMMDDHHMM), so every upload is new and higher (LASSO_BUILD_NUMBER
+// time (YYYYMMDDHHMM), so every upload is new and higher (THRONE_BUILD_NUMBER
 // overrides it, to retry within the same minute). The release workflow creates
 // each GitHub release from its tag without marking it Latest; a wrap starts the
 // Mac release as soon as the tag is pushed, so the build overlaps the workflow
@@ -45,7 +45,7 @@ const stack = (target: "mac" | "ios", version: string, plan: boolean) => {
     action: plan ? "plan" : "deploy",
     yes: true,
     checkout: root,
-    env: { LASSO_RELEASE_VERSION: version },
+    env: { THRONE_RELEASE_VERSION: version },
   })
 }
 

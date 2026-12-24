@@ -1,4 +1,4 @@
-import { shareErrors, shareErrorText } from "@lasso/protocol"
+import { shareErrors, shareErrorText } from "@throne/protocol"
 import { Component, Command, UiSchema, Subscription } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -557,7 +557,7 @@ export const ShareDialog = Html.component({
                           ),
                         note(
                           d.visibility === "private"
-                            ? `Only you can open this ${item} in lasso.`
+                            ? `Only you can open this ${item} in throne.`
                             : d.visibility === "people"
                               ? "Only invited people can open the link."
                               : isDoc
@@ -685,7 +685,7 @@ export const ShareDialog = Html.component({
                           note(
                             data.local
                               ? "Leave blank for the shared host."
-                              : "Only configured hosts are available here. Set up a subdomain from local lasso.",
+                              : "Only configured hosts are available here. Set up a subdomain from local throne.",
                           ),
                         ),
                       !current &&

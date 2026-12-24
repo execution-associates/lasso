@@ -1,8 +1,8 @@
-// Lasso's own tables, as ordered steps recorded in `schema_migrations`. A new
+// Throne's own tables, as ordered steps recorded in `schema_migrations`. A new
 // step is appended, never edited. Chat's tables (`chat_…`) have steps of
 // their own (packages/chat/server/src/db.ts). Step 1 is the schema as it
-// stood when lasso moved from SQLite to Postgres.
-import { type Db, migrate } from "@lasso/chat-server/pg"
+// stood when throne moved from SQLite to Postgres.
+import { type Db, migrate } from "@throne/chat-server/pg"
 
 export const steps: readonly string[] = [
   `
@@ -266,7 +266,7 @@ export const steps: readonly string[] = [
     PRIMARY KEY (page, page_id)
   );
   CREATE INDEX library_pages_by_time ON library_pages(opened_at);`,
-  // A bot whose channel servers push through lasso (bots.ts, `pushViaLasso`).
+  // A bot whose channel servers push through throne (bots.ts, `pushViaThrone`).
   `ALTER TABLE bots ADD COLUMN push_via_lasso BIGINT NOT NULL DEFAULT 0;`,
   // Plan stores each wire record without its derived fields. Generated keys
   // enforce references while leaving notes, aliases and wait details together.
@@ -507,7 +507,7 @@ export const steps: readonly string[] = [
   // Each bot's chat job (chat_jobs) as the Job it became, a bot job
   // (jobs/bot-target.ts, migrateBotJobs): moved once, at a start.
   `CREATE TABLE job_bot_moves (chat_job TEXT PRIMARY KEY, job_id TEXT NOT NULL, at BIGINT NOT NULL);`,
-  // The log (log/log.ts): what passes through lasso, searchable. The trigram
+  // The log (log/log.ts): what passes through throne, searchable. The trigram
   // index makes searches for part of a word quick; a server without the
   // extension does them slower.
   `CREATE TABLE log_entries(
@@ -552,7 +552,7 @@ export const steps: readonly string[] = [
      at BIGINT NOT NULL, entry BIGINT, PRIMARY KEY(source,id));
    CREATE INDEX push_seen_at ON push_seen(at);`,
   // A route's decision (decisions/rules.ts), and what it came to for each delivery.
-  // `held_to`: the last delivery there was when lasso held the route, which waits with those before it.
+  // `held_to`: the last delivery there was when throne held the route, which waits with those before it.
   `ALTER TABLE push_routes ADD COLUMN decision JSONB;
    ALTER TABLE push_routes ADD COLUMN held_to BIGINT;
    ALTER TABLE push_deliveries ADD COLUMN verdict JSONB;
@@ -578,5 +578,5 @@ export const steps: readonly string[] = [
    CREATE INDEX push_deliveries_entry ON push_deliveries(entry);`,
 ]
 
-/** Brings lasso's tables up to date. Safe on every start. */
-export const migrateLasso = (db: Db): Promise<void> => migrate(db, "schema_migrations", steps)
+/** Brings throne's tables up to date. Safe on every start. */
+export const migrateThrone = (db: Db): Promise<void> => migrate(db, "schema_migrations", steps)

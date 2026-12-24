@@ -4,7 +4,7 @@ import {
   applyAwarenessUpdate,
   encodeAwarenessUpdate,
   removeAwarenessStates,
-} from "@lasso/docs"
+} from "@throne/docs"
 import * as Y from "yjs"
 import type { DocAccess, DocLevel } from "./doc-access.ts"
 import { DocError, docStateLimit, type DocStore } from "./docs.ts"

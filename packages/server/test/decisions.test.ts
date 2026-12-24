@@ -135,7 +135,7 @@ test("models are kept with references to their keys, never keys", async () => {
     { ...models.jev!, name: "Jev!" },
     { ...models.clef!, account: "x" },
     { ...models.own!, url: "http://example.org" },
-    // What is in lasso's environment does not go to an address someone gives.
+    // What is in throne's environment does not go to an address someone gives.
     { ...models.own!, key: "env:HOME", url: "https://example.org/x" },
     { ...models.own!, url: "https://u:p@example.org" },
     { ...models.jev!, timeout_ms: 1 },

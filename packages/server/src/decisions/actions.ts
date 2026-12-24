@@ -1,7 +1,7 @@
 // The tools over decision models: which there are, whether one answers, and
 // asking one.
 import { Schema as S } from "effect"
-import { action, ActionError, type LassoAction } from "../actions.ts"
+import { action, ActionError, type ThroneAction } from "../actions.ts"
 import { admin } from "../gateway/http.ts"
 import type { Decisions } from "./decide.ts"
 import { DecisionError, providers, type Questions } from "./model.ts"
@@ -83,7 +83,7 @@ export function decisionActions({
   decisions,
   moved,
   wait,
-}: DecisionDeps): ReadonlyArray<LassoAction> {
+}: DecisionDeps): ReadonlyArray<ThroneAction> {
   const said = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
       return await run()

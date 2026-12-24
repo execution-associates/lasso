@@ -2,14 +2,14 @@
 // builds, signs and notarizes it (desktop/scripts/release-mac.ts, over ssh),
 // and its DMG and update archive come back into desktop/dist. Only one run
 // builds on the Mac at a time (macLock); another waits for it. No runner on
-// the Mac listens to GitHub: lasso's repo is public, and a fork's workflow
+// the Mac listens to GitHub: throne's repo is public, and a fork's workflow
 // must never reach a logged-in Mac.
 import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { must, tree } from "../checkout.ts"
 import { MAC, macEnv, macLock, macUnlock, quote, remoteDir, ssh, syncMac } from "../mac.ts"
 
-/** Builds Lasso <version> on the Mac into `root`/desktop/dist; that folder. */
+/** Builds Throne <version> on the Mac into `root`/desktop/dist; that folder. */
 /** The file in desktop/dist that names the tree a finished build came from. */
 export const builtTree = ".built-tree"
 
@@ -28,8 +28,8 @@ export const buildMac = async (root: string, version: string): Promise<string> =
   await must(["rsync", "-a", `${MAC}:${remote}/desktop/dist/`, `${dist}/`], { stdin: "ignore" })
   macUnlock()
   // The same DMG under a name without the version, so the download link the
-  // README uses, releases/latest/download/Lasso.dmg, always reaches the newest.
-  await Bun.write(join(dist, "Lasso.dmg"), Bun.file(join(dist, `Lasso-${version}.dmg`)))
+  // README uses, releases/latest/download/Throne.dmg, always reaches the newest.
+  await Bun.write(join(dist, "Throne.dmg"), Bun.file(join(dist, `Throne-${version}.dmg`)))
   // Written last: it says which tree this whole build came from (builtAlready).
   await Bun.write(join(dist, builtTree), tree(root) ?? "")
   console.log(`copied to ${dist}`)
