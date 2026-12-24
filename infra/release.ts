@@ -19,9 +19,9 @@
 // The version defaults to package.json's. The iPhone build number is the UTC
 // time (YYYYMMDDHHMM), so every upload is new and higher (THRONE_BUILD_NUMBER
 // overrides it, to retry within the same minute). The release workflow creates
-// each GitHub release from its tag without marking it Latest; a wrap starts the
-// Mac release as soon as the tag is pushed, so the build overlaps the workflow
-// and waits for the release to exist.
+// each GitHub release from its tag without marking it Latest; the Mac release
+// waits for the release to exist, and for Windows and Linux to be named in
+// latest.json (gh workflow run release.yml --ref v<version>).
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fail, main, root } from "./src/checkout.ts"

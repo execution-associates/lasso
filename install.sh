@@ -21,7 +21,7 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "throne: no release for $(uname -s) $(uname -m)" >&2; exit 1 ;;
 esac
 
-tag=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" |
+tag=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" |
   sed -n 's/.*"tag_name": *"\(v[^"]*\)".*/\1/p' | head -n 1)
 [ -n "$tag" ] || { echo "throne: could not find the newest release" >&2; exit 1; }
 version="${tag#v}"

@@ -11,15 +11,20 @@ name: release
 # release; no such asset exists here, so an 8.x install refuses to update
 # instead of replacing itself with this different program.
 
+# A tag publishes the server alone. The desktop apps are built only when asked,
+# for a tag that is already released: gh workflow run release.yml --ref v<version>
+
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,9 +70,9 @@ jobs:
         run: |
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          # Not Latest yet: the README links to releases/latest/download/<name>,
-          # and the desktop apps attach later. `mise run desktop:release` (infra/release.ts)
-          # marks it once every one of them is there.
+          # Not Latest: that is the newest release with the desktop apps, which the
+          # README links to (releases/latest/download/<name>). `mise run
+          # desktop:release` (infra/release.ts) marks it once every app is there.
           gh release create "$GITHUB_REF_NAME" out/* --title "throne ${GITHUB_REF_NAME}" --latest=false "$@"
 
   # The desktop app (desktop/) for Windows and Linux, attached to the same
@@ -75,7 +80,7 @@ jobs:
   # Mac build is not here: it is signed and notarized on a Mac
   # (`mise run desktop:release`, infra/release.ts, which adds the Mac to latest.json).
   desktop:
-    needs: release
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
     strategy:
       fail-fast: false
       matrix:
