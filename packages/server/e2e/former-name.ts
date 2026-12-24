@@ -60,6 +60,16 @@ export async function run(s: System) {
   assert.equal(agent.labels["throne.kind"], "agent")
   await s.until(async () => (await hc("read", address)).includes("Echo Survey"), "its first turn")
 
+  // Its session is on record before it asks, as a real one's is by its first tool call.
+  await s.until(async () => {
+    const sessions = await readdir(join(s.home, ".claude/sessions")).catch(() => [])
+    const { terminals } = await s.api<{
+      terminals: Array<{ address: string; status: { state: string } | null }>
+    }>("fleet")
+    const now = terminals.find((one) => one.address === address)
+    return sessions.length > 0 && now?.status?.state === "idle"
+  }, "the agent's session")
+
   // It asks by the command it was told of, with the address it was given, and
   // the answer is typed under the mark its session watches for.
   const asked = Bun.spawnSync(

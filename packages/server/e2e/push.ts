@@ -233,6 +233,7 @@ export async function run(s: System) {
   await page.goto(`${s.base}/bot/${bot}/setup`)
   await press("Webhooks", ".bot-settings")
   await press("New webhook", ".bot-settings")
+  await page.waitForSelector(nameField, { visible: true })
   await page.type(nameField, "Shop orders")
   await page.type(".push-form textarea", "Thank whoever bought.")
   await press("Create", ".bot-settings")
