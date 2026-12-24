@@ -71,7 +71,7 @@ jobs:
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
           # Not Latest: that is the newest release with the desktop apps, which the
-          # README links to (releases/latest/download/<name>). `mise run
+          # README links to (releases/latest/download/<name>). `bun run
           # desktop:release` (infra/release.ts) marks it once every app is there.
           gh release create "$GITHUB_REF_NAME" out/* --title "throne ${GITHUB_REF_NAME}" --latest=false "$@"
 
