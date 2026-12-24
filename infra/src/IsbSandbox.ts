@@ -38,7 +38,9 @@ export class SandboxError extends Data.TaggedError("SandboxError")<{ readonly me
 /** Makes the sandbox, or starts the one there, and readies it; its Postgres's URL. */
 export const ensureSandbox = async (props: IsbSandboxProps): Promise<string> => {
   if (props.name !== sandboxName(props.checkout))
-    throw new Error(`${props.checkout}'s sandbox is ${sandboxName(props.checkout)}, not ${props.name}`)
+    throw new Error(
+      `${props.checkout}'s sandbox is ${sandboxName(props.checkout)}, not ${props.name}`,
+    )
   return ready(props.checkout)
 }
 

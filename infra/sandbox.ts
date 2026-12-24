@@ -22,7 +22,8 @@ main(async () => {
   if (action !== "deploy" && action !== "plan" && action !== "destroy")
     fail("usage: bun infra/sandbox.ts [plan|destroy]", 2)
   if (cloud()) {
-    if (action !== "deploy") fail(`setup ${action}: there is no sandbox in a claude.ai cloud session`)
+    if (action !== "deploy")
+      fail(`setup ${action}: there is no sandbox in a claude.ai cloud session`)
     await ready(root)
     return 0
   }

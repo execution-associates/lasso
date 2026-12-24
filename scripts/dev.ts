@@ -35,6 +35,9 @@ import { attempt, fail, main, notInCloud, root, sandboxEnv } from "../infra/src/
 import { tryLock } from "../infra/src/lock.ts"
 import "../infra/src/former-name.ts"
 
+// before the exit handler below, which calls isb
+notInCloud("dev", "isb and this machine's tailnet (tailscale serve)")
+
 const env: Record<string, string> = { ...(process.env as Record<string, string>), ...sandboxEnv() }
 env.THRONE_DEV_CONTAINER = `${env.THRONE_SANDBOX}-web`
 env.THRONE_DEV_BACKEND ||= "8390"
@@ -103,7 +106,6 @@ const child = (
 }
 
 main(async () => {
-  notInCloud("dev", "isb and this machine's tailnet (tailscale serve)")
   if (!Bun.which("tailscale")) fail("dev: tailscale is required")
   let withServer = env.THRONE_DEV_SERVER ?? ""
   for (const arg of process.argv.slice(2)) {
@@ -185,7 +187,16 @@ main(async () => {
   })
   if (up.exitCode !== 0) return up.exitCode
   Bun.spawnSync(
-    ["isb", ...files, "exec", "web", "--", "bash", "-lc", "cd /home/dev/throne && . scripts/toolchain.sh && bun install"],
+    [
+      "isb",
+      ...files,
+      "exec",
+      "web",
+      "--",
+      "bash",
+      "-lc",
+      "cd /home/dev/throne && . scripts/toolchain.sh && bun install",
+    ],
     {
       cwd: root,
       env,

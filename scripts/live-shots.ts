@@ -4,7 +4,15 @@
 // sandbox only as environment of this one command. Settings from deploy.env.
 //
 //   bun scripts/live-shots.ts [--scheme light] [--sizes 1440x900] name:/path …   → packages/ui/shots/live/
-import { isbCommand, main, mustIsb, notInCloud, root, run, sandboxEnv } from "../infra/src/checkout.ts"
+import {
+  isbCommand,
+  main,
+  mustIsb,
+  notInCloud,
+  root,
+  run,
+  sandboxEnv,
+} from "../infra/src/checkout.ts"
 import { loadDeployEnv, need, withSecrets } from "../infra/src/deploy-env.ts"
 import "../infra/src/former-name.ts"
 
