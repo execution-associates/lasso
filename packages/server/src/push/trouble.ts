@@ -1,5 +1,5 @@
-// Pushes that do not arrive are told in the person's Inbox, for a bot or Duet:
-// one question while some have waited too long, taken back once they are
+// Pushes that do not arrive are told in the person's Inbox, for a bot, Duet
+// or a Claude project: one question while some have waited too long, taken back once they are
 // through, and one when some failed for good, which is the person's to settle.
 // An agent's are not: its line waits for it to be idle, and ends with it.
 import type { PushTarget } from "./model.ts"
@@ -19,6 +19,8 @@ export interface Telling {
 }
 
 interface Trouble {
+  /** Tells targets apart, as two projects of one name are. */
+  readonly key: string
   readonly who: string
   readonly n: number
   readonly error: string | null
@@ -32,6 +34,7 @@ const spoken = (who: string) =>
     .replace(/^bot:/, "")
     .replace(/^duet:Claude$/, "Duet")
     .replace(/^duet:/, "Duet ")
+    .replace(/^project:/, "the Claude project ")
 
 export class PushTrouble {
   /** The targets told of as keeping pushes waiting: one that was dismissed is not told again while it lasts. */
@@ -52,8 +55,8 @@ export class PushTrouble {
   async check(): Promise<void> {
     const at = this.now()
     const stuck = await this.find("d.state='waiting' AND d.waiting_since<?", at - patienceMs)
-    for (const { who, n, error, names } of stuck) {
-      if (this.waiting.has(who)) continue
+    for (const { key, who, n, error, names } of stuck) {
+      if (this.waiting.has(key)) continue
       await this.tell.raise({
         question: `${n} ${n === 1 ? "push has" : "pushes have"} waited over 30 minutes for ${spoken(who)}`,
         why: [
@@ -63,21 +66,21 @@ export class PushTrouble {
         ]
           .filter(Boolean)
           .join("\n\n"),
-        dedupe_key: waitingKey + who,
+        dedupe_key: waitingKey + key,
       })
-      this.waiting.add(who)
+      this.waiting.add(key)
     }
     // From the Inbox itself, so one filed before a restart is taken back too.
     for (const { id, key } of await this.tell.open(waitingKey))
-      if (!stuck.some((one) => waitingKey + one.who === key)) await this.tell.withdraw(id)
-    for (const who of this.waiting)
-      if (!stuck.some((one) => one.who === who)) this.waiting.delete(who)
+      if (!stuck.some((one) => waitingKey + one.key === key)) await this.tell.withdraw(id)
+    for (const key of this.waiting)
+      if (!stuck.some((one) => one.key === key)) this.waiting.delete(key)
 
-    for (const { who, n, error, names } of await this.find(
+    for (const { key, who, n, error, names } of await this.find(
       "d.state='failed' AND d.settled>=?",
       this.from,
     )) {
-      if (at - (this.failed.get(who) ?? 0) < againMs) continue
+      if (at - (this.failed.get(key) ?? 0) < againMs) continue
       await this.tell.raise({
         question: `${n} ${n === 1 ? "push" : "pushes"} to ${spoken(who)} could not be delivered`,
         why: [
@@ -87,9 +90,9 @@ export class PushTrouble {
         ]
           .filter(Boolean)
           .join("\n\n"),
-        dedupe_key: failedKey + who,
+        dedupe_key: failedKey + key,
       })
-      this.failed.set(who, at)
+      this.failed.set(key, at)
     }
     this.from = at
   }
@@ -105,10 +108,13 @@ export class PushTrouble {
          (array_agg(d.error ORDER BY d.id DESC) FILTER (WHERE d.error IS NOT NULL))[1] AS error,
          array_agg(DISTINCT s.name) AS names
        FROM push_deliveries d JOIN push_routes r ON r.id=d.route JOIN push_sources s ON s.id=r.source
-       WHERE r.enabled=1 AND r.mode='live' AND r.target->>'kind' IN ('bot','duet') AND ${which}
+       WHERE r.enabled=1 AND r.mode='live' AND r.target->>'kind' IN ('bot','duet','project') AND ${which}
        GROUP BY r.target`,
       since,
     )
-    return rows.map(({ target, ...row }) => ({ who: whoOfTarget(target)!, ...row }))
+    return rows.map(({ target, ...row }) => {
+      const who = whoOfTarget(target)!
+      return { key: target.kind === "project" ? `project:${target.id}` : who, who, ...row }
+    })
   }
 }

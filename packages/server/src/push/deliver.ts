@@ -18,6 +18,7 @@ export class Away extends Error {}
 export interface PushSenders {
   readonly bot: (id: string, event: { id: string; content: string }) => Promise<unknown>
   readonly duet: (channel: string, text: string) => Promise<unknown>
+  readonly project: (id: string, text: string) => Promise<unknown>
   /** What becomes of an item by its route's decision. Never rejects: what cannot be judged is delivered. */
   readonly decide?: (
     item: PushItem,
@@ -60,7 +61,7 @@ const decidingOfRoute = 3
 /** A push that has waited this long goes to an agent that is at work: it takes it at its next step. */
 const patienceMs = 5 * 60_000
 const leaseMs = 60_000
-const limits = { bot: 48_000, duet: 19_500 }
+const limits = { bot: 48_000, duet: 19_500, project: 19_500 }
 const backoff = (attempts: number) => Math.min(600_000, 2000 * 2 ** Math.min(attempts, 9))
 const selected = "id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb))"
 
@@ -127,7 +128,7 @@ export class PushDelivery {
     await this.digests()
     await this.decisions()
     const lines = new Map<string, Row[]>()
-    for (const row of await this.waiting("target->>'kind' IN ('bot','duet')")) {
+    for (const row of await this.waiting("target->>'kind' IN ('bot','duet','project')")) {
       const key = JSON.stringify(row.target)
       const line = lines.get(key)
       if (line) line.push(row)
@@ -248,7 +249,8 @@ export class PushDelivery {
     if (claimed.changes !== batch.length) return
     try {
       if (target.kind === "bot") await this.send.bot(target.id, { id, content: text })
-      else await this.send.duet(target.channel, text)
+      else if (target.kind === "duet") await this.send.duet(target.channel, text)
+      else await this.send.project(target.id, text)
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       const counted = error instanceof Away ? 0 : 1

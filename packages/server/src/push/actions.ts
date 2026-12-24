@@ -26,6 +26,8 @@ export interface PushDeps {
   readonly acting: (caller: Caller) => Caller | undefined
   /** The live bot or agent a principal names; undefined when there is none. */
   readonly target: (principal: string) => Promise<PushTarget | undefined>
+  /** The Claude project with that id or exactly that name; throws, saying which there are. */
+  readonly project: (given: string) => Promise<{ readonly id: string; readonly name: string }>
   /** Brings an event source's subscription up, or tells why it cannot be. */
   readonly watch: (source: Source, caller: Caller) => Promise<void>
   readonly unwatch: (source: Source) => Promise<void>
@@ -64,6 +66,12 @@ const To = S.Struct({
   agent: optional(S.String),
   duet: optional(
     S.String.annotate({ description: "A Duet channel; Claude is the person's main one." }),
+  ),
+  project: optional(
+    S.String.annotate({
+      description:
+        "A Claude project, by its id (chan_…) or exact name: its coordinator. list_coordinators has them.",
+    }),
   ),
 }).annotate({ description: "One of them. Left out, what comes in is only kept in the log." })
 const DigestInput = S.Struct({
@@ -156,7 +164,8 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
   const targetOf = async (to: typeof To.Type | null | undefined): Promise<PushTarget | null> => {
     const self = asking()
     const named = Object.entries(to ?? {}).filter(([, value]) => value !== undefined)
-    if (named.length > 1) throw new ActionError("a route goes to one bot, agent or Duet channel")
+    if (named.length > 1)
+      throw new ActionError("a route goes to one bot, agent, Duet channel or Claude project")
     if (named.length === 0) {
       if (self === null) return null
       return targetNamed(self)
@@ -168,6 +177,11 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       if (channel.length > 80 || /["\r\n\t]/.test(channel))
         throw new ActionError("not a Duet channel's name")
       return { kind: "duet", channel }
+    }
+    if (kind === "project") {
+      if (self !== null) throw new ActionError("a bot's pushes go to itself", 403)
+      const { id, name } = await deps.project(value)
+      return { kind: "project", id, name }
     }
     const principal = `${kind}:${value}`
     if (self !== null && principal !== self)
@@ -255,6 +269,8 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     id: route.id,
     name: route.name,
     to: whoOfTarget(route.target) ?? null,
+    // `to` has the name it had then; this is the project it is.
+    ...(route.target?.kind === "project" ? { project: route.target.id } : {}),
     filter: route.filter,
     digest: route.digest,
     ...(route.decision === null ? {} : { decision: route.decision }),
@@ -302,7 +318,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_pushes",
       description:
-        "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents and Duet. A bot sees its own.",
+        "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents, Duet and Claude projects. A bot sees its own.",
       method: "GET",
       path: "pushes",
       run: async () => {
@@ -315,7 +331,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "create_push",
       description:
-        "Push something into a long-running bot, agent or Duet as it happens. from: job makes a webhook only throne's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
+        "Push something into a long-running bot, an agent, a Duet channel or the coordinator of a Claude project as it happens. from: job makes a webhook only throne's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
       method: "POST",
       path: "pushes",
       strict: true,

@@ -15,6 +15,8 @@ export const Route = S.Struct({
   id: S.String,
   name: S.String,
   to: S.NullOr(S.String),
+  /** The id of the Claude project it goes to, whose name may have changed since. */
+  project: S.optionalKey(S.String),
   filter: S.Array(Condition),
   digest: S.NullOr(S.Struct({ times: S.Array(S.String), zone: S.String })),
   shadow: S.Boolean,
@@ -109,6 +111,17 @@ export const rotate = (source: string, auth?: Auth) =>
 export const testPush = (source: string) => done("POST", `${base}/sources/${id(source)}/test`, {})
 export const retryDelivery = (route: string, delivery: number) =>
   done("POST", `${base}/routes/${id(route)}/deliveries/${delivery}/retry`, {})
+/** The Duet channels and Claude projects a push can go to; null for one that could not be read. */
+export const listCoordinators = () =>
+  send(
+    S.decodeUnknownSync(
+      S.Struct({
+        duet: S.NullOr(S.Array(S.Struct({ channel: S.String }))),
+        projects: S.NullOr(S.Array(S.Struct({ id: S.String, name: S.String }))),
+        problem: S.optionalKey(S.String),
+      }),
+    ),
+  )("GET", "/api/coordinators")
 export const listEvents = () =>
   send(
     S.decodeUnknownSync(

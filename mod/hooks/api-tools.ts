@@ -67,7 +67,7 @@ export const API_TOOLS: ApiTool[] = [
     "subscribe_mcp_event",
     "POST",
     "mcp-events/subscriptions",
-    "Wake this session when an MCP event happens. You get one line with a number while you are idle; read_mcp_event reads it. To push events into a bot, Duet or another agent, or only some of them, use create_push.",
+    "Wake this session when an MCP event happens. You get one line with a number while you are idle; read_mcp_event reads it. To push events into a bot, Duet, a Claude project or another agent, or only some of them, use create_push.",
     {
       name: string("As list_mcp_events names it."),
       arguments: { type: "object", description: "What its inputSchema takes." },
@@ -100,7 +100,13 @@ export const API_TOOLS: ApiTool[] = [
     "list_pushes",
     "GET",
     "pushes",
-    "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents and Duet.",
+    "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents, Duet and Claude projects.",
+  ),
+  tool(
+    "list_coordinators",
+    "GET",
+    "coordinators",
+    "The Duet channels and Claude projects a push can go to: duet, each by its channel, and projects, each by its id and name. Their names can be alike but for capitals; they are different sessions.",
   ),
   tool(
     "list_webhooks",
@@ -123,14 +129,14 @@ export const API_TOOLS: ApiTool[] = [
     "create_push",
     "POST",
     "pushes",
-    'Push something into a long-running bot, agent or Duet as it happens. from is one of {"webhook": "bearer" | "standard" | "github"} (an address anything can POST to; its secret is in the answer, this once), {"event": {"name", "arguments"}} (from list_mcp_events), {"job": true} (a webhook only jobs of throne push to, by a binding in the settings.hooks of create_job), or {"source": "<name>"} (another route from one there already). What comes in is kept in the log and arrives marked as data.',
+    'Push something into a long-running bot, an agent, a Duet channel or the coordinator of a Claude project as it happens. from is one of {"webhook": "bearer" | "standard" | "github"} (an address anything can POST to; its secret is in the answer, this once), {"event": {"name", "arguments"}} (from list_mcp_events), {"job": true} (a webhook only jobs of throne push to, by a binding in the settings.hooks of create_job), or {"source": "<name>"} (another route from one there already). What comes in is kept in the log and arrives marked as data.',
     {
       name: string("What it is, such as Deploys. Shown on arrival."),
       from: { type: "object", description: "Where it comes in, as above." },
       to: {
         type: "object",
         description:
-          'One of {"bot": "<name>"}, {"agent": "<address>"}, {"duet": "Claude"}. Left out, it is only kept in the log.',
+          'One of {"bot": "<name>"}, {"agent": "<address>"}, {"duet": "<channel>"} (Claude is the main one), {"project": "<id or exact name>"} (a Claude project; list_coordinators has both). Left out, it is only kept in the log.',
       },
       filter: {
         type: "array",

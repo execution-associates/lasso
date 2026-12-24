@@ -32,6 +32,12 @@ const sent: Readonly<
     text: string(args.message),
     by: string(answer.from) || undefined,
   }),
+  send_to_claude_project: (args, answer) => ({
+    source: "project",
+    to: `project:${string(answer.project)}`,
+    text: string(args.message),
+    by: string(answer.from) || undefined,
+  }),
 }
 
 function toAgent(args: Values, fleet: Fleet): Sent | undefined {

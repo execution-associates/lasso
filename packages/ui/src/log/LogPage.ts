@@ -99,6 +99,8 @@ export const whoWord = (who: string): string => {
       return name === "" ? "agent" : `agent ${name}`
     case "duet":
       return name === "Claude" || name === "" ? "Duet" : `Duet ${name}`
+    case "project":
+      return `Project ${name}`
     default:
       return who
   }

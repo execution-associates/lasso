@@ -408,6 +408,7 @@ describe("finding throne", () => {
       "read_mcp_event",
       "unsubscribe_mcp_event",
       "list_pushes",
+      "list_coordinators",
       "list_webhooks",
       "list_webhook_log",
       "create_push",

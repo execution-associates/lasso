@@ -22,6 +22,7 @@ import {
   closeSource,
   Condition,
   createPush,
+  listCoordinators,
   listEvents,
   listWebhooks,
   type Made,
@@ -48,7 +49,7 @@ const Draft = Schema.Struct({
   auth: Outside,
   event: Schema.String,
   arguments: Schema.String,
-  /** `bot:ops`, `agent:t7`, `duet:Claude`, or "" for the log alone. */
+  /** `bot:ops`, `agent:t7`, `duet:Claude`, `project:chan_…`, or "" for the log alone. */
   to: Schema.String,
   /** All must hold. Several values are told apart by ` | `. */
   conditions: Schema.Array(DraftCondition),
@@ -86,6 +87,9 @@ const shownAs = ({ field, op, value }: Condition): typeof DraftCondition.Type =>
   op,
   value: value === undefined ? "" : typeof value === "string" ? value : value.join(" | "),
 })
+/** Where a route goes, as the form has it: a project by its id. */
+const aimOf = ({ to, project }: Route): string =>
+  project === undefined ? (to ?? "") : `project:${project}`
 /** What is there, as the form shows it. */
 export const draftOf = (source: Source, route: Route): Draft => ({
   name: source.name,
@@ -93,7 +97,7 @@ export const draftOf = (source: Source, route: Route): Draft => ({
   auth: source.auth ?? "",
   event: source.event?.name ?? "",
   arguments: "",
-  to: route.to ?? "",
+  to: aimOf(route),
   conditions: route.filter.map(shownAs),
   times: route.digest?.times.join(" ") ?? "",
   content: route.content,
@@ -114,8 +118,14 @@ const withSecret = (
   secret,
 ]
 
-const Goes = Schema.Literals(["all", "bots", "duet", "jobs"])
+const Goes = Schema.Literals(["all", "bots", "duet", "projects", "jobs"])
 type Goes = typeof Goes.Type
+/** The claude.ai coordinators a push can go to, each by its `to`. */
+const Coordinators = Schema.Struct({
+  duet: Schema.Array(Schema.String),
+  projects: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+  problem: Schema.NullOr(Schema.String),
+})
 
 export const WebhooksMessage = UiSchema.TaggedEnum({
   Ticked: {},
@@ -124,6 +134,7 @@ export const WebhooksMessage = UiSchema.TaggedEnum({
   PickedKind: { kind: Goes },
   Loaded: { sources: Schema.Array(Source) },
   LoadedEvents: { events: Schema.Array(Schema.String) },
+  LoadedCoordinators: { coordinators: Coordinators },
   Failed: { reason: Schema.String },
   /** The list could not be read again; what is shown stays. */
   FailedLoad: { reason: Schema.String },
@@ -259,7 +270,7 @@ export function changesOf(
       content: draft.content,
       instructions: draft.instructions.trim() === "" ? null : draft.instructions.trim(),
       // An agent that has ended is no target to name again.
-      ...(draft.to === (route.to ?? "") ? {} : { to: targetOf(draft.to) }),
+      ...(draft.to === aimOf(route) ? {} : { to: targetOf(draft.to) }),
     },
     auth: source.kind === "webhook" && draft.auth !== (source.auth ?? "") ? draft.auth : null,
   }
@@ -275,6 +286,32 @@ export const LoadEvents = Command.make("push/LoadEvents", {}, () =>
   Effect.promise(async () => {
     const got = await listEvents()
     return M.LoadedEvents({ events: got.ok ? got.value.events.map((one) => one.name) : [] })
+  }),
+)
+/** A project's name says which it is, but where two have the same one. */
+const projectChoice = (
+  { id, name }: { readonly id: string; readonly name: string },
+  all: ReadonlyArray<{ readonly name: string }>,
+) => ({
+  id: `project:${id}`,
+  label:
+    all.filter((one) => one.name === name).length === 1
+      ? `Project ${name}`
+      : `Project ${name} (${id})`,
+})
+export const LoadCoordinators = Command.make("push/LoadCoordinators", {}, () =>
+  Effect.promise(async () => {
+    const got = await listCoordinators()
+    const { duet, projects, problem } = got.ok
+      ? got.value
+      : { duet: null, projects: null, problem: got.reason }
+    return M.LoadedCoordinators({
+      coordinators: {
+        duet: (duet ?? []).map((one) => `duet:${one.channel}`),
+        projects: (projects ?? []).map((one) => projectChoice(one, projects ?? [])),
+        problem: problem ?? null,
+      },
+    })
   }),
 )
 const secretOf = ({ source, secret, how }: Made): typeof Secret.Type | null =>
@@ -385,7 +422,7 @@ const goes = (source: Source, kind: Goes): boolean =>
     ? source.kind === "job"
     : kind === "bots"
       ? source.kind === "channel" || source.routes.some((one) => one.to?.startsWith("bot:"))
-      : source.routes.some((one) => one.to?.startsWith("duet:")))
+      : source.routes.some((one) => one.to?.startsWith(kind === "duet" ? "duet:" : "project:")))
 const reaches = (source: Source, only: string): boolean =>
   `bot:${source.bot}` === only || source.routes.some((one) => one.to === only)
 const opWord: Readonly<Record<Condition["op"], string>> = {
@@ -417,6 +454,8 @@ export const Webhooks = Html.component({
     text: Schema.String,
     kind: Goes,
     events: Schema.NullOr(Schema.Array(Schema.String)),
+    /** Read as a form opens; null until it is. */
+    coordinators: Schema.NullOr(Coordinators),
     error: Schema.NullOr(Schema.String),
     unread: Schema.NullOr(Schema.String),
     adding: Schema.Boolean,
@@ -438,6 +477,7 @@ export const Webhooks = Html.component({
       text: "",
       kind: "all",
       events: null,
+      coordinators: null,
       error: null,
       unread: null,
       adding: false,
@@ -474,6 +514,7 @@ export const Webhooks = Html.component({
       }),
     FailedLoad: ($, { reason }) => $.evolve({ unread: reason }),
     LoadedEvents: ($, { events }) => $.evolve({ events }),
+    LoadedCoordinators: ($, { coordinators }) => $.evolve({ coordinators }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
     ClickedNew: ($, { from }) => {
       const next = $.evolve({
@@ -482,19 +523,20 @@ export const Webhooks = Html.component({
         error: null,
         draft: emptyDraft($.props.only ?? "", from),
       })
-      return $.model.events !== null ? next : next.run(LoadEvents.make())
+      const listed = $.props.only === null ? next.run(LoadCoordinators.make()) : next
+      return $.model.events !== null ? listed : listed.run(LoadEvents.make())
     },
     ClickedEdit: ($, { source, route }) => {
       const found = $.model.sources?.find((one) => one.id === source)
       const at = found?.routes.find((one) => one.id === route)
-      return found === undefined || at === undefined
-        ? $.model
-        : $.evolve({
-            adding: false,
-            editing: { source, route },
-            error: null,
-            draft: draftOf(found, at),
-          })
+      if (found === undefined || at === undefined) return $.model
+      const next = $.evolve({
+        adding: false,
+        editing: { source, route },
+        error: null,
+        draft: draftOf(found, at),
+      })
+      return $.props.only === null ? next.run(LoadCoordinators.make()) : next
     },
     ClosedForm: ($) => $.evolve({ adding: false, editing: null, error: null }),
     Edited: ($, { field, value }) =>
@@ -633,7 +675,7 @@ export const Webhooks = Html.component({
         hint !== undefined && Hint(h, hint),
       )
     const select = (
-      field: "from" | "auth" | "event" | "to" | "content",
+      field: "from" | "auth" | "event" | "content",
       label: string,
       options: ReadonlyArray<readonly [string, string]>,
       hint?: string,
@@ -731,11 +773,27 @@ export const Webhooks = Html.component({
           ? "New webhook"
           : "New event"
       const was = model.sources?.find((one) => one.id === model.editing?.source)?.auth
-      const to: ReadonlyArray<readonly [string, string]> = [
-        ["", "The log only"],
-        ["duet:Claude", "Duet"],
-        ...targets.map((one) => [one.id, one.label] as const),
-      ]
+      const { coordinators } = model
+      const of = (kind: string) => targets.filter((one) => one.id.startsWith(kind))
+      const groups = [
+        {
+          label: "Duet channels",
+          // The main one is there whatever could be read.
+          options: [...new Set(["duet:Claude", ...(coordinators?.duet ?? [])])].map((id) => ({
+            id,
+            label: whoWord(id),
+          })),
+        },
+        { label: "Claude projects", options: coordinators?.projects ?? [] },
+        { label: "Bots", options: of("bot:") },
+        { label: "Agents", options: of("agent:") },
+      ].filter((one) => one.options.length > 0)
+      const listed = groups.some((one) => one.options.some(({ id }) => id === draft.to))
+      const edited = model.sources
+        ?.find((one) => one.id === model.editing?.source)
+        ?.routes.find((one) => one.id === model.editing?.route)
+      const unlisted =
+        edited !== undefined && aimOf(edited) === draft.to ? (edited.to ?? "") : draft.to
       return Panel(
         h,
         { key: "push-form", title, hook: "push-form" },
@@ -789,10 +847,35 @@ export const Webhooks = Html.component({
                 draft.from === "event" &&
                 input("arguments", "Its arguments", '{"severity": "P1"}', "JSON. Empty: none."),
               only === null &&
-                select(
-                  "to",
-                  "Goes to",
-                  to.some(([id]) => id === draft.to) ? to : [...to, [draft.to, whoWord(draft.to)]],
+                FormRow(
+                  h,
+                  { label: "Goes to", for: h.id("push-to") },
+                  h.select
+                    .id(h.id("push-to"))
+                    .class(fieldClass("max-w-field"))
+                    .value(draft.to)
+                    .on("change", ({ value }) => M.Edited({ field: "to", value }))
+                    .children(
+                      h.option.key("").attr("value", "").children("The log only"),
+                      // Where it goes now, though it is not among those there are.
+                      draft.to !== "" &&
+                        !listed &&
+                        h.option.key(draft.to).attr("value", draft.to).children(whoWord(unlisted)),
+                      ...groups.map((group) =>
+                        h.optgroup
+                          .key(group.label)
+                          .attr("label", group.label)
+                          .children(
+                            ...group.options.map(({ id, label }) =>
+                              h.option.key(id).attr("value", id).children(label),
+                            ),
+                          ),
+                      ),
+                    ),
+                  coordinators === null
+                    ? Hint(h, "Looking for your Duet channels and Claude projects…")
+                    : coordinators.problem !== null &&
+                        Hint(h, `Some could not be listed: ${coordinators.problem}`),
                 ),
               FormRow(
                 h,
@@ -1175,6 +1258,7 @@ export const Webhooks = Html.component({
                 ["all", "All"],
                 ["bots", "To bots"],
                 ["duet", "To Duet"],
+                ["projects", "To projects"],
                 ["jobs", "Start a job"],
               ] as const
             ).map(([kind, label]) => ({
@@ -1241,7 +1325,7 @@ export const Webhooks = Html.component({
                           .children(
                             asked !== null
                               ? "That webhook is gone."
-                              : "A webhook takes what your jobs or outside services push, and hands it to a bot, an agent or Duet. Each keeps a log.",
+                              : "A webhook takes what your jobs or outside services push, and hands it to a bot, an agent, Duet or a Claude project. Each keeps a log.",
                           ),
               ),
           ),

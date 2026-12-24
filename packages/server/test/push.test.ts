@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { Db } from "@throne/chat-server/pg"
-import { runAction } from "../src/actions.ts"
+import { ActionError, runAction } from "../src/actions.ts"
 import type { EventProvider } from "../src/event-delivery.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
 import { type Caller, owner } from "../src/gateway/registry.ts"
@@ -68,6 +68,7 @@ beforeEach(async () => {
     {
       bot: (id, event) => deliver(id, event.content, event.id),
       duet: (channel, text) => deliver(channel, text),
+      project: (id, text) => deliver(id, text),
     },
     () => true,
     () => now,
@@ -88,6 +89,11 @@ const tools = () =>
           ? undefined
           : caller,
     target: async (principal) => targets[principal],
+    project: async (given) => {
+      if (given !== "Ticket 500" && given !== "chan_t")
+        throw new ActionError("no Claude project", 404)
+      return { id: "chan_t", name: "Ticket 500" }
+    },
     watch: async () => {},
     badModel: async (given) =>
       given.model === "none" ? "there is no decision model none" : undefined,
@@ -315,6 +321,35 @@ test("a target that is away is waited for, however long", async () => {
   expect(sent).toHaveLength(1)
 })
 
+test("a Claude project is sent to by its id, waits while it has no coordinator, and is named to a person", async () => {
+  await expect(make({ to: { project: "ticket-500" } })).rejects.toMatchObject({ status: 404 })
+  const { secret, source } = await make({ to: { project: "Ticket 500" } })
+  const [route] = await store.routes(source.id)
+  expect(route!.target).toEqual({ kind: "project", id: "chan_t", name: "Ticket 500" })
+  expect(source.routes[0]).toMatchObject({ to: "project:Ticket 500", project: "chan_t" })
+  await post(source.id, secret, "hello")
+  fail = new Away("no live coordinator now")
+  const asked: string[] = []
+  const trouble = new PushTrouble(
+    store,
+    {
+      raise: async ({ question }) => asked.push(question),
+      open: async () => [],
+      withdraw: async () => {},
+    },
+    () => now,
+  )
+  now += 3600_000
+  await delivery.tick()
+  await trouble.check()
+  expect(asked).toEqual(["1 push has waited over 30 minutes for the Claude project Ticket 500"])
+  fail = undefined
+  now += 3600_000
+  await delivery.tick()
+  expect(sent).toMatchObject([{ to: "chan_t" }])
+  expect(sent[0]!.text).toContain("hello")
+})
+
 test("a message sent and not marked goes again under the same id", async () => {
   const { secret, source } = await make()
   await post(source.id, secret, "one")
@@ -451,7 +486,7 @@ test("a bot makes and sees pushes to itself alone", async () => {
     status: 403,
   })
   await expect(list({ ...owner, principal: "agent:t9" })).rejects.toMatchObject({ status: 503 })
-  for (const to of [{ bot: "sales" }, { duet: "Claude" }, { agent: "t7" }])
+  for (const to of [{ bot: "sales" }, { duet: "Claude" }, { project: "chan_t" }, { agent: "t7" }])
     await expect(make({ name: "Other", to }, bot("ops"))).rejects.toMatchObject({ status: 403 })
   for (const [tool, args] of [
     ["delete_push_source", { id: theirs.source.id }],
@@ -628,7 +663,11 @@ test("one slow target holds up no other", async () => {
   const slow = Promise.withResolvers<void>()
   delivery = new PushDelivery(
     store,
-    { bot: async (id) => sent.push({ to: id, text: "" }), duet: () => slow.promise },
+    {
+      bot: async (id) => sent.push({ to: id, text: "" }),
+      duet: () => slow.promise,
+      project: async () => {},
+    },
     () => true,
     () => now,
   )
@@ -691,7 +730,7 @@ test("a route changed while a send to it fails leaves nothing that stops its tar
   const going = Promise.withResolvers<void>()
   delivery = new PushDelivery(
     store,
-    { bot: () => going.promise, duet: async () => {} },
+    { bot: () => going.promise, duet: async () => {}, project: async () => {} },
     () => true,
     () => now,
   )
@@ -709,7 +748,11 @@ test("a route changed while a send to it fails leaves nothing that stops its tar
   await post(source.id, secret, "two")
   delivery = new PushDelivery(
     store,
-    { bot: async (id, event) => sent.push({ to: id, text: event.content }), duet: async () => {} },
+    {
+      bot: async (id, event) => sent.push({ to: id, text: event.content }),
+      duet: async () => {},
+      project: async () => {},
+    },
     () => true,
     () => now,
   )
@@ -795,6 +838,7 @@ const judge = (urgent: (text: string) => number) => {
     {
       bot: async (id, event) => sent.push({ to: id, text: event.content }),
       duet: async () => {},
+      project: async () => {},
       decide: (item, given) =>
         decideItem(item, given, async () => ({
           model: "m",
@@ -955,6 +999,7 @@ test("a slow model on one route holds up no other route", async () => {
     {
       bot: async (id) => sent.push({ to: id, text: "" }),
       duet: async () => {},
+      project: async () => {},
       decide: (_item, _decision, where) =>
         where.source === "Slow"
           ? slow.promise
@@ -1082,6 +1127,7 @@ test("what the log's exclusions matched anywhere is not judged outside", async (
     {
       bot: async () => {},
       duet: async () => {},
+      project: async () => {},
       decide: async (_item, _decision, where) => {
         seen.push(where.excluded)
         return { outcome: "deliver", rule: null }
@@ -1106,6 +1152,7 @@ test("what is being asked about as its route is held is asked again, not lost", 
     {
       bot: async (id, event) => sent.push({ to: id, text: event.content }),
       duet: async () => {},
+      project: async () => {},
       decide: async () => {
         const model = by
         const wait = Promise.withResolvers<void>()
@@ -1363,6 +1410,7 @@ test("a target is told by which rule something came", async () => {
     {
       bot: async (id, event) => sent.push({ to: id, text: event.content }),
       duet: async () => {},
+      project: async () => {},
       decide: (item, decision) =>
         decideItem(item, decision, async () => Promise.reject(new Error())),
     },

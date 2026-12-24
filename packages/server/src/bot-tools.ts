@@ -130,9 +130,11 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   whoami: "admin",
   get_replies: "admin",
   notify: "admin",
-  // Stephan's Duet coordinator: finding it, and writing to it as the bot.
+  // Stephan's Duet and Claude project coordinators: finding them, and writing to them as the bot.
   get_duet_session: "open",
   send_to_duet: "open",
+  send_to_claude_project: "open",
+  list_coordinators: "open",
   get_settings: "admin",
   update_settings: "admin",
   send_bot: "admin",

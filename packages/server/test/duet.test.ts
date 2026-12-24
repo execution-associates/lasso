@@ -4,16 +4,25 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Fleet, Terminal } from "@throne/protocol"
 import { apiSegments, type ThroneAction, runAction, serveAction } from "../src/actions.ts"
+import { claudeProjects } from "../src/claude-projects.ts"
+import { claudeLogin, claudeSessions, type DuetLogin, envelope } from "../src/claude-sessions.ts"
 import {
   channelName,
-  claudeLogin,
   coordinatorTitle,
+  duet,
   duetActions,
-  type DuetLogin,
   duetTitle,
-  envelope,
   pickCoordinator,
 } from "../src/duet.ts"
+
+const actionsOver = (deps: Parameters<typeof claudeSessions>[0]) => {
+  const sessions = claudeSessions(deps)
+  return duetActions({
+    fleet: () => fleet,
+    duet: duet(sessions),
+    projects: claudeProjects(sessions),
+  })
+}
 
 const terminal = (address: string, title: string): Terminal => ({
   address,
@@ -35,8 +44,15 @@ const fleet = {
   terminals: [terminal("t7", "Fix the login page"), terminal("macmini/t7", "Sign the Mac app")],
 } as unknown as Fleet
 
-const row = (id: string, status: string, created: string, title = duetTitle) => ({
+const row = (
+  id: string,
+  status: string,
+  created: string,
+  title = duetTitle,
+  tags = ["config:aibo", "hearth-overview"],
+) => ({
   id,
+  tags,
   title,
   session_status: status,
   created_at: created,
@@ -79,7 +95,7 @@ const tools = (
     org: "org-1",
   }),
 ) => {
-  const all = duetActions({ fleet: () => fleet, fetch: fetchFn, login })
+  const all = actionsOver({ fetch: fetchFn, login })
   const by = (name: string) => all.find((one) => one.name === name) as ThroneAction
   return { get: by("get_duet_session"), send: by("send_to_duet") }
 }
@@ -100,7 +116,7 @@ test("get_duet_session asks for the hearth-overview sessions with the machine's 
   const api = fakeApi({ data: [row("session_a", "idle", "2026-12-17T01:00:00Z")] })
   const answer = (await runAction(tools(api.fetchFn).get, {})) as { session: { id: string } }
   expect(answer.session.id).toBe("session_a")
-  expect(api.seen[0]!.url).toContain("/v1/sessions?limit=50&tags=hearth-overview")
+  expect(api.seen[0]!.url).toContain("/v1/sessions?limit=100&tags=hearth-overview")
   expect(api.seen[0]!.headers.authorization).toBe("Bearer sk-ant-oat-x")
   expect(api.seen[0]!.headers["x-organization-uuid"]).toBe("org-1")
 })
@@ -250,15 +266,17 @@ test("channel picks that channel's coordinator, and no channel is still the main
   )
 })
 
-test("a channel coordinator missing from the tagged listing is found in the untagged one", async () => {
+test("a quiet channel's coordinator is found pages back, past the archived ones", async () => {
   const api = fakeApi((url: string) =>
-    url.includes("tags=")
-      ? { data: [row("session_main", "running", "2026-12-18T03:00:00Z")] }
+    url.includes("after_id=session_gone")
+      ? { data: [row("session_t500", "idle", "2026-10-18T01:00:00Z", ticket)], has_more: false }
       : {
           data: [
             row("session_main", "running", "2026-12-18T03:00:00Z"),
-            row("session_t500", "running", "2026-12-18T01:00:00Z", ticket),
+            row("session_gone", "archived", "2026-12-17T03:00:00Z", ticket),
           ],
+          has_more: true,
+          last_id: "session_gone",
         },
   )
   const answer = await runAction(tools(api.fetchFn).send, {
@@ -274,8 +292,8 @@ test("a channel coordinator missing from the tagged listing is found in the unta
   })
   const urls = api.seen.map((one) => `${one.method} ${one.url.replace(/^https:\/\/[^/]+/, "")}`)
   expect(urls).toEqual([
-    "GET /v1/sessions?limit=50&tags=hearth-overview",
-    "GET /v1/sessions?limit=50",
+    "GET /v1/sessions?limit=100&tags=hearth-overview",
+    "GET /v1/sessions?limit=100&tags=hearth-overview&after_id=session_gone",
     "POST /v1/sessions/session_t500/events",
   ])
 })
@@ -314,14 +332,27 @@ test("a channel name that could not be one is refused before anything is asked",
   expect(channelName("  ticket-500 ")).toBe("ticket-500")
 })
 
-test("the main coordinator is found only among the tagged sessions, as the relay finds it", async () => {
-  const api = fakeApi((url: string) =>
-    url.includes("tags=")
-      ? { data: [] }
-      : { data: [row("stray", "running", "2026-12-18T03:00:00Z")] },
+test("a Claude project's coordinator is never a Duet channel's, whatever the name asked for", async () => {
+  const project = (name: string) =>
+    row("session_project", "running", "2026-12-24T05:00:00Z", coordinatorTitle(name), [
+      "hearth-overview",
+    ])
+  const api = fakeApi({
+    data: [
+      project("Ticket 500"),
+      project("Claude"),
+      row("session_main", "idle", "2026-12-18T03:00:00Z"),
+      row("session_t500", "idle", "2026-12-18T01:00:00Z", ticket),
+    ],
+  })
+  const { send } = tools(api.fetchFn)
+  await expect(runAction(send, { message: "hi", channel: "Ticket 500" })).rejects.toThrow(
+    "no live Duet coordinator",
   )
-  await expect(runAction(tools(api.fetchFn).get, {})).rejects.toThrow("no live Duet coordinator")
-  expect(api.seen).toHaveLength(1)
+  expect(await runAction(send, { message: "hi" })).toMatchObject({ session: "session_main" })
+  expect(await runAction(send, { message: "hi", channel: "ticket-500" })).toMatchObject({
+    session: "session_t500",
+  })
 })
 
 test("over /api, a channel goes in the query of duet/session and the body of duet/send", async () => {
@@ -331,8 +362,7 @@ test("over /api, a channel goes in the query of duet/session and the body of due
       row("session_ocai", "running", "2026-12-18T02:00:00Z", ocai),
     ],
   })
-  const all = duetActions({
-    fleet: () => fleet,
+  const all = actionsOver({
     fetch: api.fetchFn,
     login: async () => ({ token: "t", org: "o" }),
   })
