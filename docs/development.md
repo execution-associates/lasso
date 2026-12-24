@@ -1440,7 +1440,7 @@ folder). Everything else is the server's page.
   installs it as the app quits (`install_waiting`): macOS refuses Accessibility
   on a running app whose bundle was replaced, so window managers could not move
   its window. Its public key is in
-  `tauri.conf.json`; the private key is `THRONE_DESKTOP_UPDATER_KEY` (and
+  `tauri.conf.json`; the private key is `LASSO_DESKTOP_UPDATER_KEY` (and
   `_PASSWORD`) in minime's fnox and the repository's
   `TAURI_SIGNING_PRIVATE_KEY` secret. Without it a build still runs, with
   `tauri.no-updater.conf.json`, and makes no update archive.

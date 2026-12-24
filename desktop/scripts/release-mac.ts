@@ -12,7 +12,7 @@
 // works over ssh. Secrets come from fnox by name:
 //   RECAP_SIGN_P12_B64, RECAP_SIGN_P12_PASSWORD   the Developer ID .p12 (base64) and its password
 //   RECAP_ASC_KEY_ID, RECAP_ASC_ISSUER_ID, RECAP_ASC_KEY_P8   the notary API key
-//   THRONE_DESKTOP_UPDATER_KEY, THRONE_DESKTOP_UPDATER_PASSWORD   the updater's signing key
+//   LASSO_DESKTOP_UPDATER_KEY, LASSO_DESKTOP_UPDATER_PASSWORD   the updater's signing key
 // The certificate and the notary key are Recap's (the same team).
 import { randomBytes } from "node:crypto"
 import {
@@ -93,12 +93,12 @@ try {
   // The version by value: Cargo judges package.json by its time, which rsync
   // carries over from another checkout, and could reuse the last release's build.
   const config: Array<string> = ["--config", JSON.stringify({ version })]
-  const updater = await $`fnox get THRONE_DESKTOP_UPDATER_KEY`.nothrow().quiet()
+  const updater = await $`fnox get LASSO_DESKTOP_UPDATER_KEY`.nothrow().quiet()
   if (updater.exitCode === 0 && updater.text().trim() !== "") {
     env.TAURI_SIGNING_PRIVATE_KEY = updater.text().trim()
-    env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = await fnox("THRONE_DESKTOP_UPDATER_PASSWORD")
+    env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = await fnox("LASSO_DESKTOP_UPDATER_PASSWORD")
   } else {
-    console.error("no THRONE_DESKTOP_UPDATER_KEY in fnox: building without the update archive")
+    console.error("no LASSO_DESKTOP_UPDATER_KEY in fnox: building without the update archive")
     config.push("--config", "tauri.no-updater.conf.json")
   }
   Object.assign(process.env, env)
