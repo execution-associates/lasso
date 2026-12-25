@@ -631,13 +631,16 @@ export class Services {
     return job
   }
 
-  /** How `revision` came up: "healthy", or why not. Undefined when this throne does not run it. */
+  /**
+   * How `revision` came up: "healthy", or why not and in which run. Undefined
+   * when this throne does not run it.
+   */
   async settled(
     jobId: string,
     revision: number,
     // The one before stopped, this one given its time, its last probe, and it stopped.
     waitMs = this.times.startMs + this.times.stopMs * 2 + this.times.probeTimeoutMs + 5000,
-  ): Promise<{ ok: true } | { ok: false; error: string } | undefined> {
+  ): Promise<{ ok: true } | { ok: false; error: string; run?: string } | undefined> {
     const asked = Date.now()
     const until = asked + waitMs
     while (Date.now() < until && this.deps.held() && !this.closed) {
@@ -647,7 +650,8 @@ export class Services {
       if (row && !old && Number(row.revision) === revision) {
         if (row.state === "healthy") return { ok: true }
         if (row.state === "backing_off" || row.state === "failing" || row.state === "stopped") {
-          return { ok: false, error: row.last_exit ?? "it stopped" }
+          const failed = row.run_id === null ? {} : { run: row.run_id }
+          return { ok: false, error: row.last_exit ?? "it stopped", ...failed }
         }
       }
       await Bun.sleep(100)

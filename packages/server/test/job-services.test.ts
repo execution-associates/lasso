@@ -165,10 +165,27 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   const updated = await act("update_job", { job: "notes", edits: [better] })
   expect(updated.job).toMatchObject({ revision: 2, service: { state: "healthy", port } })
   expect(await ask("/")).toContain('"word":"two"')
+  // The next start has begun, and said nothing yet, by the time the failed one's log is read.
+  const settled = services.settled.bind(services)
+  services.settled = async (...args) => {
+    const how = await settled(...args)
+    if (how && !how.ok) {
+      const job = await store.must("notes")
+      await store.beginRun({
+        id: "run_next",
+        job,
+        revision: job.revision,
+        trigger_kind: "service",
+        input: null,
+      })
+    }
+    return how
+  }
   const bad = await act("update_job", {
     job: "notes",
     files: { "word.ts": 'throw new Error("no word today")\nexport const word = ""\n' },
   })
+  services.settled = settled
   expect(bad.rolled_back).toMatchObject({ revision: 3, to: 2 })
   expect(bad.rolled_back.log).toContain("no word today")
   // Put back as a new revision: the live one is the newest there is.
