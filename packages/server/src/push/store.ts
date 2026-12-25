@@ -7,11 +7,12 @@ import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
+import { fieldOf, jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import type {
   Condition,
   Delivery,
   Digest,
+  Gather,
   Outcome,
   Payload,
   PushItem,
@@ -82,6 +83,7 @@ export interface RouteFields {
   readonly filter: ReadonlyArray<Condition>
   readonly outcome: Outcome
   readonly digest: Digest | null
+  readonly gather: Gather | null
   readonly decision: Decision | null
   readonly mode: Route["mode"]
   readonly content: Route["content"]
@@ -310,12 +312,12 @@ export class PushStore {
 
   private async writeRoute(source: string, fields: RouteFields, id: string): Promise<Route> {
     const row = await this.db.get<Parameters<typeof routeOf>[0]>(
-      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,decision,mode,content,instructions,enabled,created)
-         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?,?,?,?,?)
+      `INSERT INTO push_routes(id,source,name,target,filter,outcome,digest,gather,decision,mode,content,instructions,enabled,created)
+         VALUES (?,?,?,?::jsonb,?::jsonb,?,?::jsonb,?::jsonb,?::jsonb,?,?,?,?,?)
        ON CONFLICT (id) DO UPDATE SET name=excluded.name,target=excluded.target,filter=excluded.filter,
          outcome=excluded.outcome,
          slot=CASE WHEN push_routes.digest IS DISTINCT FROM excluded.digest THEN NULL ELSE push_routes.slot END,
-         digest=excluded.digest,decision=excluded.decision,mode=excluded.mode,content=excluded.content,
+         digest=excluded.digest,gather=excluded.gather,decision=excluded.decision,mode=excluded.mode,content=excluded.content,
          instructions=excluded.instructions,enabled=excluded.enabled,problem=NULL,held_to=NULL
        RETURNING *`,
       id,
@@ -325,6 +327,7 @@ export class PushStore {
       JSON.stringify(fields.filter),
       fields.outcome,
       fields.digest === null ? null : JSON.stringify(fields.digest),
+      fields.gather === null ? null : JSON.stringify(fields.gather),
       fields.decision === null ? null : JSON.stringify(fields.decision),
       fields.mode,
       fields.content,
@@ -462,17 +465,21 @@ export class PushStore {
         await this.enqueue(
           route,
           entry,
-          route.decision === null
+          route.decision === null && route.target?.kind !== "job"
             ? payload
             : {
                 ...payload,
+                ...(route.target?.kind === "job" && item.id !== undefined ? { id: item.id } : {}),
                 ...(item.data === undefined ? {} : { data: item.data }),
                 ...(item.facts === undefined ? {} : { facts: item.facts }),
                 text: plain(item.text.slice(0, judgedCap)),
-                headers: ruledHeaders(route.decision, item.headers),
+                ...(route.decision === null
+                  ? {}
+                  : { headers: ruledHeaders(route.decision, item.headers) }),
                 ...(excluded ? { excluded: true as const } : {}),
               },
           now,
+          route.gather === null ? null : gatherKey(item, route.gather.by),
         )
       return { entry, duplicate: false }
     })
@@ -494,6 +501,7 @@ export class PushStore {
     entry: number | null,
     payload: Payload,
     now: number,
+    key: string | null,
   ): Promise<void> {
     const outcome = route.target === null ? "log" : route.outcome
     if (route.decision !== null) {
@@ -521,25 +529,49 @@ export class PushStore {
     const open = state === "waiting" || state === "digest"
     // The burst's window opened with its first item: a stream of them does not put it off.
     const first =
-      state === "waiting"
+      state === "waiting" && route.target?.kind !== "job"
         ? await this.db.get<{ due: number }>(
             "SELECT min(due) AS due FROM push_deliveries WHERE route=? AND state='waiting' AND attempts=0 AND due>?",
             route.id,
             now,
           )
         : undefined
+    let due = first?.due ?? now + (route.target?.kind === "job" ? 0 : burstMs)
+    let since = now
+    if (state === "waiting" && route.gather !== null && key !== null) {
+      // Those of its kind not sent yet wait with it, but none past the first one's most.
+      const { quiet_seconds: quiet, most_seconds: most } = route.gather
+      const its =
+        "route=? AND gather_key=? AND state='waiting' AND batch IS NULL AND attempts=0 AND error IS NULL"
+      const had = await this.db.get<{ created: number | null }>(
+        `SELECT min(created) AS created FROM push_deliveries WHERE ${its}`,
+        route.id,
+        key,
+      )
+      due = Math.min(now + quiet * 1000, (had?.created ?? now) + most * 1000)
+      // It is late only from then on (trouble.ts).
+      since = due
+      await this.db.run(
+        `UPDATE push_deliveries SET due=?,waiting_since=? WHERE ${its}`,
+        due,
+        since,
+        route.id,
+        key,
+      )
+    }
     await this.db.run(
-      `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled,waiting_since)
-         VALUES (?,?,?::jsonb,?,?,?,?,?,?)`,
+      `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled,waiting_since,gather_key)
+         VALUES (?,?,?::jsonb,?,?,?,?,?,?,?)`,
       route.id,
       entry,
       open ? jsonText(payload) : null,
       state,
       outcome,
-      first?.due ?? now + burstMs,
+      due,
       now,
       open ? null : now,
-      state === "waiting" ? now : null,
+      state === "waiting" ? since : null,
+      key,
     )
   }
 
@@ -573,17 +605,15 @@ export class PushStore {
               ? "digest"
               : "waiting"
       const open = state === "waiting" || state === "digest"
-      const {
-        data: _data,
-        facts: _facts,
-        headers: _headers,
-        excluded: _excluded,
-        ...rest
-      } = row.payload
+      const { data, facts, headers: _headers, excluded: _excluded, ...rest } = row.payload
+      // A route pointed at a job since it was asked about: a job is given it whole.
+      const whole = route.target?.kind === "job"
       const why = verdict.unclassified === undefined ? verdict.rule : "could not be judged"
       const payload: Payload = {
         ...rest,
-        text: rest.text.slice(0, payloadCap),
+        ...(whole && data !== undefined ? { data } : {}),
+        ...(whole && facts !== undefined ? { facts } : {}),
+        text: whole ? rest.text : rest.text.slice(0, payloadCap),
         ...(why === null ? {} : { why }),
       }
       await this.db.run(
@@ -650,6 +680,12 @@ export class PushStore {
   }
 }
 
+/** What an item is gathered by: its field's value, or null for one that has none. */
+function gatherKey(item: PushItem, by: string): string | null {
+  const value = fieldOf(item, by)
+  return typeof value === "string" || typeof value === "number" ? sha(String(value)) : null
+}
+
 /** The headers a route's rules look at, but one that proves a caller. */
 function ruledHeaders(decision: Decision, headers: Headers | undefined): Record<string, string> {
   const named = decision.rules.flatMap((rule) =>
@@ -676,7 +712,7 @@ export const whoOfTarget = (target: PushTarget | null): string | undefined =>
         ? `agent:${target.address}`
         : target.kind === "duet"
           ? `duet:${target.channel}`
-          : `project:${target.name}`
+          : `${target.kind}:${target.name}`
 
 /** The headers that say what a webhook is about; never one that could carry a credential. */
 const keptHeaders = (headers: Headers): Record<string, string> =>

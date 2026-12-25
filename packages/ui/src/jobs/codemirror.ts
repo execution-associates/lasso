@@ -61,8 +61,8 @@ const highlight = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation, tags.bracket], class: "text-muted" },
 ])
 
-/** What an editor holds: the script, a UI's json-render spec, or a UI's HTML. */
-export type CodeLanguage = "ts" | "json" | "html"
+/** What an editor holds: a script, JSON (a UI's json-render spec), a UI's HTML, or other text. */
+export type CodeLanguage = "ts" | "json" | "html" | "text"
 
 /** Opens the editor in `node` with `code`; `changed` hears each edit, `save` Mod-s. */
 export const openCode = (
@@ -85,8 +85,10 @@ export const openCode = (
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
-        // JSON reads as JavaScript; HTML is left plain (no HTML grammar is bundled).
-        ...(language === "html" ? [] : [javascript({ typescript: language === "ts" })]),
+        // JSON reads as JavaScript; the rest is left plain (no other grammar is bundled).
+        ...(language === "html" || language === "text"
+          ? []
+          : [javascript({ typescript: language === "ts" })]),
         syntaxHighlighting(highlight),
         theme,
         EditorState.tabSize.of(2),

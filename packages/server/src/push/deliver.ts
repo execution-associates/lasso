@@ -4,7 +4,7 @@
 // and is tried again, later each time; past the last try it is `failed`, kept
 // for the person to send again, and the line moves on. An agent's line is
 // event-delivery.ts's, which types into its terminal only while it is idle.
-import { createHmac, randomBytes } from "node:crypto"
+import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import { hash } from "../gateway/events/model.ts"
 import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
@@ -13,18 +13,45 @@ import type { Payload, PushItem, PushTarget, Route } from "./model.ts"
 import { type PushStore, whoOfTarget } from "./store.ts"
 
 /** The target is not there now, but may be again: tried on, never counted as a failure. */
-export class Away extends Error {}
+export class Away extends Error {
+  /** `again`: when to look again. */
+  constructor(
+    message: string,
+    readonly again = 60_000,
+  ) {
+    super(message)
+  }
+}
 
 export interface PushSenders {
   readonly bot: (id: string, event: { id: string; content: string }) => Promise<unknown>
   readonly duet: (channel: string, text: string) => Promise<unknown>
   readonly project: (id: string, text: string) => Promise<unknown>
+  /** Starts a run of the job with the items as its input; the same `run` again is that run. */
+  readonly job: (id: string, run: string, input: JobInput) => Promise<unknown>
   /** What becomes of an item by its route's decision. Never rejects: what cannot be judged is delivered. */
   readonly decide?: (
     item: PushItem,
     decision: Decision,
     where: { readonly source: string; readonly target: string; readonly excluded: boolean },
   ) => Promise<Verdict>
+}
+
+/** What a job's run is given of the items that started it. */
+export interface JobInput {
+  readonly source: string
+  readonly items: ReadonlyArray<{
+    readonly id?: string
+    /** Its log entry, for read_log. */
+    readonly entry: number | null
+    readonly at: string
+    readonly from?: string
+    readonly title?: string
+    readonly text: string
+    readonly note?: string
+    readonly data?: unknown
+    readonly facts?: Record<string, unknown>
+  }>
 }
 
 interface Undecided {
@@ -45,6 +72,7 @@ interface Row {
   due: number
   lease_until: number
   batch: string | null
+  gather_key: string | null
   name: string
   target: PushTarget
   content: Route["content"]
@@ -54,6 +82,8 @@ interface Row {
 }
 
 const tries = 12
+/** The items one run of a job takes at once, and their size. */
+const runItems = { most: 100, bytes: 4 * 1024 * 1024 }
 /** Decisions asked for at once. */
 const decidingMost = 8
 /** Of those, one route's at most: a slow model holds up only the routes that ask it. */
@@ -97,6 +127,17 @@ export function lastSlot(times: ReadonlyArray<string>, zone: string, at: number)
   return passed.length === 0 ? undefined : `${day} ${passed.at(-1)}`
 }
 
+/** How many of a line's items one run takes. */
+function fitting(rows: ReadonlyArray<Row>): number {
+  let bytes = 0
+  const over = rows.findIndex(
+    (row, at) =>
+      at >= runItems.most ||
+      ((bytes += JSON.stringify(row.payload).length) > runItems.bytes && at > 0),
+  )
+  return over === -1 ? rows.length : over
+}
+
 export class PushDelivery {
   private looking: Promise<void> | undefined
   /** The targets being sent to: a slow one holds up only itself. */
@@ -128,8 +169,11 @@ export class PushDelivery {
     await this.digests()
     await this.decisions()
     const lines = new Map<string, Row[]>()
-    for (const row of await this.waiting("target->>'kind' IN ('bot','duet','project')")) {
-      const key = JSON.stringify(row.target)
+    for (const row of await this.waiting("target->>'kind' IN ('bot','duet','project','job')")) {
+      // What a job gathers is a line of its own: one chat's burst holds up no other's.
+      const key = JSON.stringify(
+        row.target.kind === "job" ? [row.target, row.route, row.gather_key] : row.target,
+      )
       const line = lines.get(key)
       if (line) line.push(row)
       else lines.set(key, [row])
@@ -213,12 +257,17 @@ export class PushDelivery {
   private waiting(which: string): Promise<Row[]> {
     return this.store.db.all<Row>(
       `SELECT * FROM (
-         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.outcome,r.name,r.target,r.content,
+         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.gather_key,d.outcome,r.name,r.target,r.content,
            r.instructions,r.digest,
-           row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
+           row_number() OVER (PARTITION BY r.target,
+             CASE WHEN r.target->>'kind'='job' THEN d.route || coalesce(':' || d.gather_key, '') END
+             ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
+         WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL
+           -- What a job is given can be large, and may gather for long: only what is due is read.
+           AND (r.target->>'kind'<>'job' OR d.due<=?)) w
        WHERE place<=200 AND ${which} ORDER BY place`,
+      this.now(),
     )
   }
 
@@ -234,10 +283,16 @@ export class PushDelivery {
       .update(String(group[0]!.id))
       .digest("hex")
       .slice(0, 12)
-    const { text, count } = message(group.map(sentOf), limits[target.kind], mark)
+    const { text, count } =
+      target.kind === "job"
+        ? { text: "", count: fitting(group) }
+        : message(group.map(sentOf), limits[target.kind], mark)
     const batch = group.slice(0, count)
     const ids = JSON.stringify(batch.map((row) => row.id))
-    const id = first.batch ?? hash(batch.map((row) => row.id))
+    // A job's run is known by it: kept before the run starts, so a crash finds that
+    // run again, and new for each other try, whose run would else be taken for this one.
+    const id =
+      first.batch ?? (target.kind === "job" ? randomUUID() : hash(batch.map((row) => row.id)))
     const { db } = this.store
     const claimed = await db.run(
       `UPDATE push_deliveries SET lease_until=?,batch=? WHERE ${selected} AND state='waiting' AND lease_until<=?`,
@@ -250,20 +305,31 @@ export class PushDelivery {
     try {
       if (target.kind === "bot") await this.send.bot(target.id, { id, content: text })
       else if (target.kind === "duet") await this.send.duet(target.channel, text)
-      else await this.send.project(target.id, text)
+      else if (target.kind === "project") await this.send.project(target.id, text)
+      else
+        await this.send.job(target.id, `run_push_${id}`, {
+          source: first.payload.source,
+          items: batch.map(({ entry, payload: { source: _source, at, ...item } }) => ({
+            ...item,
+            entry,
+            at: new Date(at).toISOString(),
+          })),
+        })
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       const counted = error instanceof Away ? 0 : 1
       const now = this.now()
       // Each by its own tries: one that joined late is not given up with the first.
       await db.run(
-        `UPDATE push_deliveries SET lease_until=0,batch=NULL,attempts=attempts+?,error=?,due=?,
+        `UPDATE push_deliveries SET lease_until=0,batch=?,attempts=attempts+?,error=?,due=?,
            state=CASE WHEN attempts+?>=? THEN 'failed' ELSE 'waiting' END,
            settled=CASE WHEN attempts+?>=? THEN ?::bigint END
            WHERE ${selected} AND state='waiting'`,
+        // Its run may have begun before a crash: while throne cannot look, it stays that run's.
+        counted === 0 && target.kind === "job" ? first.batch : null,
         counted,
         why.slice(0, 500),
-        now + (counted === 0 ? 60_000 : backoff(first.attempts + 1)),
+        now + (error instanceof Away ? error.again : backoff(first.attempts + 1)),
         counted,
         tries,
         counted,

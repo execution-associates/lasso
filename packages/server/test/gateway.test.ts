@@ -1726,7 +1726,9 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
 })
 
 test("a sign-in that names no throne is never refreshed, not even by a forced refresh", async () => {
-  const { gateway, fake, save, db } = await world()
+  const { gateway, registry, fake, save, db } = await world()
+  // Its sync ends by what it finds: on a busy machine, half a second would end it first.
+  registry.options.syncMs = 10_000
   // A sign-in asks for a sync in the background a moment later, which would
   // refresh this one-second token before its stored home is taken away.
   gateway.warm = async () => {}

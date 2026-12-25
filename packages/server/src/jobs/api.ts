@@ -86,6 +86,8 @@ export function jobActions(deps: {
     given: NonNullable<JobSettings["hooks"]>,
     /** The ids it is bound to already: one whose webhook is gone does not stop another change. */
     had: ReadonlyArray<string>,
+    /** The job, when there is one already: a webhook that starts it is refused. */
+    job?: { readonly id: string; readonly name: string },
   ) => Promise<Record<string, string>>
   /** What the webhooks with these ids are called now; one that is gone is left out. */
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
@@ -112,15 +114,13 @@ export function jobActions(deps: {
     return steps
   }
   /** Settings as they are kept: each webhook by its id. */
-  const bound = async <T extends JobSettings | undefined>(
-    settings: T,
-    was?: JobSpec,
-  ): Promise<T> => {
+  const bound = async <T extends JobSettings | undefined>(settings: T, job?: Job): Promise<T> => {
+    const was = job?.spec
     if (settings?.hooks === undefined) return settings
     if (!deps.bind) throw new JobError("webhooks cannot be bound yet", 503)
     return {
       ...settings,
-      hooks: await deps.bind(settings.hooks, was ? hooksOf(was).map(([, id]) => id) : []),
+      hooks: await deps.bind(settings.hooks, was ? hooksOf(was).map(([, id]) => id) : [], job),
     }
   }
   const hooksView = async (spec: JobSpec) => {
@@ -392,7 +392,7 @@ export function jobActions(deps: {
           await fits(current, next)
           const good = changes && (await well(current))
           if (changes) {
-            const hooks = await bound(settings, current.spec)
+            const hooks = await bound(settings, current)
             const rejected = await release(
               current,
               hooks === undefined ? next : { ...next, settings: hooks },
