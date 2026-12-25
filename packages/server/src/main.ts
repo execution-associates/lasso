@@ -145,7 +145,9 @@ import { logSends } from "./log/messages.ts"
 import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
-import { probeTools, probeViews } from "./app-probe.ts"
+import { publicHostname } from "./cloudflare.ts"
+import { AppBridge, appTools, appView, type Connection, type Peer } from "./app-bridge.ts"
+import { AppTickets } from "./app-tickets.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { botPrefixes, Chat } from "./chat.ts"
@@ -2039,21 +2041,24 @@ const askToolsFor = (role: Role, request?: Request) =>
 // The model gateway for the mod of a session that reaches throne only through
 // its connector (llm/relay.ts): `/mcp` is the admin's alone on every listener.
 const modelGateway = gatewayRelay((request, path) => serveLlm(request, path, { db: store }))
-const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyArray<Tool>> => [
-  // The Access settings change only from this machine: never a tool behind Access.
-  ...toolsFor(role, fixedTools),
-  ...askToolsFor(role, request),
-  // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
-  ...inboxTools({
-    items: inboxNow,
-    asks: agentAsks,
-    chat: (request, rest) => chat.serveAdmin(request, rest),
-  }),
-  // Every agent's asks alone, for callers that use them: inbox covers both.
-  ...inboxAskTools(agentAskDeps),
-  modelGateway,
-  ...(role === "access" ? probeTools : []),
-]
+const mcpTools =
+  (role: Role, request?: Request, email = "") =>
+  async (): Promise<ReadonlyArray<Tool>> => [
+    // The Access settings change only from this machine: never a tool behind Access.
+    ...toolsFor(role, fixedTools),
+    ...askToolsFor(role, request),
+    // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
+    ...inboxTools({
+      items: inboxNow,
+      asks: agentAsks,
+      chat: (request, rest) => chat.serveAdmin(request, rest),
+    }),
+    // Every agent's asks alone, for callers that use them: inbox covers both.
+    ...inboxAskTools(agentAskDeps),
+    modelGateway,
+    // Throne's own page inside Claude, for the person behind Access alone.
+    ...(role === "access" && email !== "" ? appTools(appBridge, email) : []),
+  ]
 
 // A question dialog's questions, read from the session's transcript once
 // it is up (herdr-core's status carries the first only), a few times while
@@ -2260,6 +2265,115 @@ function onViewerMessage(viewer: Viewer, message: string | Buffer): void {
   else if (control.type === "focus") hc.focus(channel, control.focused)
 }
 
+/** Shows a terminal to a viewer: its history, then everything it draws. */
+async function attachViewer(
+  viewer: Viewer,
+  peer: Pick<Peer, "open" | "send" | "close">,
+): Promise<void> {
+  const hc = fleet.client()
+  const closed = (reason: string) => {
+    const notice: TerminalNotice = { type: "closed", reason }
+    peer.send(JSON.stringify(notice))
+    peer.close()
+  }
+  if (!hc) return closed("herdr-core is not connected")
+  try {
+    const attached = await hc.call<{ channel: number }>("terminal.attach", {
+      terminal: viewer.terminal,
+      cols: viewer.cols,
+      rows: viewer.rows,
+      observe: viewer.observe,
+      display: { cell: [toldCell.width, toldCell.height] },
+      history: 2000,
+    })
+    if (!peer.open) {
+      hc.close(attached.channel)
+      return
+    }
+    viewer.hc = hc
+    viewer.channel = attached.channel
+    // The pictures herdr-core leaves out of the replay, sent ahead of it.
+    const kept = kittyKeep.replay(viewer.terminal)
+    if (kept) peer.send(kept)
+    const pictures = kittyKeep.reader(viewer.terminal)
+    hc.open(attached.channel, {
+      onData: (bytes) => {
+        pictures.feed(bytes)
+        peer.send(bytes, () => hc.credit(attached.channel, bytes.byteLength))
+      },
+      onClose: (reason) => {
+        viewer.channel = undefined
+        const why = (reason as { reason?: string } | undefined)?.reason ?? "closed"
+        if (peer.open) closed(why)
+      },
+    })
+    for (const message of viewer.early.splice(0)) onViewerMessage(viewer, message)
+  } catch (error) {
+    closed(error instanceof Error ? error.message : "attach failed")
+  }
+}
+
+function detachViewer({ hc, channel }: Viewer): void {
+  if (hc && channel !== undefined) hc.close(channel)
+}
+
+const viewerOf = (url: URL): Viewer | undefined => {
+  const terminal = url.searchParams.get("t")
+  return terminal
+    ? {
+        terminal,
+        cols: Number(url.searchParams.get("cols") ?? 80),
+        rows: Number(url.searchParams.get("rows") ?? 24),
+        observe: url.searchParams.get("observe") === "1",
+        early: [],
+      }
+    : undefined
+}
+
+/** The UI's sockets as throne's page inside Claude opens them (app-bridge.ts). */
+function connectApp(url: URL, email: string, peer: Peer): Connection | undefined {
+  if (url.pathname === "/ws/term") {
+    const viewer = viewerOf(url)
+    if (!viewer) return undefined
+    void attachViewer(viewer, peer)
+    return {
+      message: (data) => onViewerMessage(viewer, data),
+      closed: () => detachViewer(viewer),
+    }
+  }
+  if (url.pathname === "/ws/mods") {
+    const modsOf = url.searchParams.get("t")
+    if (!modsOf) return undefined
+    const socket = {
+      data: { modsOf },
+      get readyState() {
+        return peer.open ? 1 : 3
+      },
+      send: (text: string) => peer.send(text),
+      getBufferedAmount: () => peer.buffered(),
+    }
+    modFeeds.open(socket)
+    return {
+      message: () => undefined,
+      drained: () => modFeeds.drain(socket),
+      closed: () => modFeeds.close(socket),
+    }
+  }
+  const doc = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)?.[1]
+  if (!doc) return undefined
+  const socket = {
+    data: { doc, caller: email } as DocSocketData,
+    send: (message: string | Uint8Array) => peer.send(message),
+    getBufferedAmount: () => peer.buffered(),
+    close: (code?: number, reason?: string) => peer.close(code, reason),
+  }
+  void docSockets.open(socket)
+  return {
+    message: (data) => void docSockets.message(socket, data),
+    closed: () => void docSockets.close(socket),
+  }
+}
+
 // A listener's role decides whom it trusts. `local` trusts whoever can reach
 // loopback, as a terminal multiplexer does. `access` is what a tunnel points
 // at: every request there must carry an assertion Cloudflare Access signed.
@@ -2336,9 +2450,9 @@ function routesFor(role: Role) {
       return withCaller(entry, () =>
         serveMcp(
           request,
-          mcpTools(role, local ? request : undefined),
+          mcpTools(role, local ? request : undefined, caller?.email),
           () => gatewayInstructions(gateway),
-          local ? undefined : probeViews,
+          local ? undefined : appViews,
         ),
       )
     }),
@@ -2515,6 +2629,22 @@ function routesFor(role: Role) {
 const modFeeds = modFeed(modPanes, (address) => transcripts.session(address))
 
 const handlers = { local: routesFor("local"), access: routesFor("access"), bots: routesFor("bots") }
+const appBridge = new AppBridge({
+  tickets: new AppTickets(store),
+  serve: (entry) => Promise.resolve(handlers.access(entry)),
+  connect: connectApp,
+  origin: () => {
+    const name = publicHostname(process.env)
+    return name ? `https://${name}` : ""
+  },
+})
+const appViews = [
+  appView(async () => {
+    const page = Bun.file(embedded["/claude.html"] ?? join(uiDir, "claude.html"))
+    if (!(await page.exists())) throw new Error("throne's page for Claude is not built")
+    return page.text()
+  }),
+]
 const listen = (role: Role, hostname: string, listenPort: number) =>
   Bun.serve<Socket>({
     hostname,
@@ -2537,15 +2667,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (entry.socket) return upgrade(entry.socket)
       if (events(request)) bunServer.timeout(request, 0)
       if (role !== "bots" && url.pathname === "/ws/term") {
-        const terminal = url.searchParams.get("t")
-        if (!terminal) return new Response("no terminal", { status: 400 })
-        return upgrade({
-          terminal,
-          cols: Number(url.searchParams.get("cols") ?? 80),
-          rows: Number(url.searchParams.get("rows") ?? 24),
-          observe: url.searchParams.get("observe") === "1",
-          early: [],
-        })
+        const viewer = viewerOf(url)
+        return viewer ? upgrade(viewer) : new Response("no terminal", { status: 400 })
       }
       if (role !== "bots" && url.pathname === "/ws/mods") {
         const terminal = url.searchParams.get("t")
@@ -2564,49 +2687,16 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       async open(ws) {
         if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
         if ("modsOf" in ws.data) return modFeeds.open(ws as ServerWebSocket<ModFeedData>)
-        const viewer = ws.data
-        const hc = fleet.client()
-        const closed = (reason: string) => {
-          const notice: TerminalNotice = { type: "closed", reason }
-          ws.send(JSON.stringify(notice))
-          ws.close()
-        }
-        if (!hc) return closed("herdr-core is not connected")
-        try {
-          const attached = await hc.call<{ channel: number }>("terminal.attach", {
-            terminal: viewer.terminal,
-            cols: viewer.cols,
-            rows: viewer.rows,
-            observe: viewer.observe,
-            display: { cell: [toldCell.width, toldCell.height] },
-            history: 2000,
-          })
-          if (ws.readyState !== 1) {
-            hc.close(attached.channel)
-            return
-          }
-          viewer.hc = hc
-          viewer.channel = attached.channel
-          // The pictures herdr-core leaves out of the replay, sent ahead of it.
-          const kept = kittyKeep.replay(viewer.terminal)
-          if (kept) ws.send(kept)
-          const pictures = kittyKeep.reader(viewer.terminal)
-          hc.open(attached.channel, {
-            onData: (bytes) => {
-              pictures.feed(bytes)
-              ws.send(bytes)
-              hc.credit(attached.channel, bytes.byteLength)
-            },
-            onClose: (reason) => {
-              viewer.channel = undefined
-              const why = (reason as { reason?: string } | undefined)?.reason ?? "closed"
-              if (ws.readyState === 1) closed(why)
-            },
-          })
-          for (const message of viewer.early.splice(0)) onViewerMessage(viewer, message)
-        } catch (error) {
-          closed(error instanceof Error ? error.message : "attach failed")
-        }
+        return attachViewer(ws.data, {
+          get open() {
+            return ws.readyState === 1
+          },
+          send: (data, delivered) => {
+            ws.send(data)
+            delivered?.()
+          },
+          close: () => ws.close(),
+        })
       },
       message(ws, message) {
         if ("doc" in ws.data)
@@ -2620,8 +2710,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       close(ws) {
         if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
         if ("modsOf" in ws.data) return modFeeds.close(ws as ServerWebSocket<ModFeedData>)
-        const { hc, channel } = ws.data
-        if (hc && channel !== undefined) hc.close(channel)
+        detachViewer(ws.data)
       },
     },
   })

@@ -68,6 +68,9 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 - **Run it by voice.** Add that same MCP server to claude.ai as a connector and
   talk to Claude on your phone: ask what your agents are doing, tell one what
   to do next.
+- **Open it inside Claude.** With that connector, ask Claude on claude.ai or in its
+  desktop app to open throne, and throne itself opens in a panel beside the
+  conversation.
 - **Plain terminals too.** A dev server, a test watcher, a shell, next to the
   agents that depend on them. Over MCP, `start_terminal` opens a shell or a split
   (`parent` sets its parent). Pass its `address` or one from `list_terminals` to

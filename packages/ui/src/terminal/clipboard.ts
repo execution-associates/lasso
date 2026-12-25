@@ -3,6 +3,8 @@
 // write is copied, and a file pasted or dropped goes to the agent's machine,
 // leaving its path where it landed.
 
+import { inClaude } from "../embed/marker.ts"
+
 /** Writes text to the clipboard; without the async clipboard, through a throwaway field. */
 export const writeClipboard = (text: string): void => {
   const fallback = () => {
@@ -131,8 +133,18 @@ const browserWire: UploadWire = {
     return { status: answer.status, body: parse(await answer.text()) }
   },
   // A fetch cannot say how far its body has got, so a part is an XMLHttpRequest.
-  send: (url, part, progress) =>
-    new Promise((resolve, reject) => {
+  // Inside Claude there is only fetch (embed/shims.ts), so there a part is told when it is there.
+  send: async (url, part, progress) => {
+    if (inClaude()) {
+      const answer = await fetch(url, {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream" },
+        body: part,
+      })
+      progress(part.size)
+      return { status: answer.status, body: parse(await answer.text()) }
+    }
+    return new Promise((resolve, reject) => {
       const request = new XMLHttpRequest()
       request.open("PUT", url)
       request.setRequestHeader("content-type", "application/octet-stream")
@@ -143,7 +155,8 @@ const browserWire: UploadWire = {
       request.addEventListener("error", () => reject(new TypeError("no connection")))
       request.addEventListener("abort", () => reject(new Error("upload cancelled")))
       request.send(part)
-    }),
+    })
+  },
   wait: (ms) => new Promise((done) => setTimeout(done, ms)),
 }
 

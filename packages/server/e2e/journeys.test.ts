@@ -2,6 +2,7 @@ import { beforeAll, describe, test } from "bun:test"
 import { resolve } from "node:path"
 import { buildThrone, journey } from "./system.ts"
 import { run as restart } from "./restart.ts"
+import { run as claudeView } from "./claude-view.ts"
 import { run as docs } from "./docs.ts"
 import { run as agent } from "./agent.ts"
 import { run as bot } from "./bot.ts"
@@ -34,6 +35,11 @@ describe("Throne through Chrome and its public listeners", () => {
     "an install from before throne had its name keeps its state, agents, asks, jobs and pages",
     () => journey("former-name", formerName),
     90_000,
+  )
+  test(
+    "throne's page inside Claude answers an ask, chats, types in a terminal and edits a Doc over the connector",
+    () => journey("claude-view", claudeView),
+    120_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
   test(

@@ -64,6 +64,21 @@ test("legacy handshake and headerless calls coexist with strict modern requests"
     }),
   )
   expect(await legacy.json()).toMatchObject({ result: { protocolVersion: "2025-11-25" } })
+  // As a page of Claude's calls a connector: the method in a header, and no version.
+  const named = await serveMcp(
+    new Request(url, {
+      method: "POST",
+      headers: { ...headers, "Mcp-Method": "initialize" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-11-25" },
+      }),
+    }),
+    tools,
+  )
+  expect(await named.json()).toMatchObject({ result: { protocolVersion: "2025-11-25" } })
   const body = JSON.stringify({
     jsonrpc: "2.0",
     id: 2,
