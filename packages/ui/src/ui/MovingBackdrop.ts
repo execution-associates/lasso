@@ -7,7 +7,7 @@ import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Stream } from "effect"
 
-const still = "(prefers-reduced-motion: reduce), (max-width: 767px)"
+const still = "(prefers-reduced-motion: reduce), (max-width: 859.98px)"
 
 /** Plays the loop while it may move; a scene acknowledges it with `expectMount`. */
 export const PlayBackdrop = Mount.makeStream("PlayBackdrop", {}, (video: HTMLVideoElement) =>
@@ -55,6 +55,8 @@ export const MovingBackdrop = <M>(h: Html.H<M>, src: string, scrim: string) =>
     .key(`backdrop-${src}`)
     .class("moving-backdrop")
     .attr("aria-hidden", "true")
+    // Glass paints fixed layers last, over the page: its picture keeps to the still.
+    .attr("data-glass-skip", "")
     .children(
       h.video
         .attr("data-src", src)

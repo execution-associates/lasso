@@ -16,6 +16,17 @@ async function backdrop({ base, page, api }: System) {
   await page.waitForSelector('.moving-backdrop video[src$="/01-golden-hour.mp4"]')
   await playing()
 
+  // A phone on its side holds still.
+  const size = page.viewport()
+  await page.setViewport({ width: 852, height: 393 })
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".moving-backdrop[data-playing]") === null &&
+      document.querySelector<HTMLVideoElement>(".moving-backdrop video")?.paused === true,
+  )
+  await page.setViewport(size)
+  await playing()
+
   // Safari plays a video only from a server that answers ranges.
   const part = await fetch(`${base}/wallpapers/ocai/06-laguna-cliffs.mp4`, {
     headers: { range: "bytes=0-1" },
