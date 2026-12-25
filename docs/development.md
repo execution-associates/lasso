@@ -2017,6 +2017,13 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   to a link to throne, as links that leave the page do. Backdrops and push
   notifications are off.
 
+A Claude Code session on the person's own machine (Remote Control) shows no
+connector's panel. A claude.ai artifact opens beside one, and can hold the same
+view: a page that declares the capability
+`{mcp: {servers: [{server: "Throne", tools: ["open_throne", "throne_app"]}]}}` and calls
+`(await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {}})`.
+The person allows it once, and gives it throne whole by that, so it stays private to them.
+
 `packages/server/e2e/claude-view.ts` is its journey, with a stand-in for Claude.
 
 ### Sharing Pages and Docs
