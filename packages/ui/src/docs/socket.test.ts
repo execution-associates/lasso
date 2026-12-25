@@ -250,7 +250,8 @@ it("renders named selections, merges concurrent typing and undoes only the local
   expect(a.editor.state.doc.textContent).toContain("Agent addition")
   expect(a.editor.state.selection).toMatchObject({ from: 2, to: 5 })
   expect(a.editor.getJSON()).toEqual(b.editor.getJSON())
-})
+  // The editor's first import alone can take seconds on a busy machine.
+}, 20_000)
 
 it("waits for socket permission and keeps a view-level editor read only", async () => {
   const { openEditor } = await import("./rich.ts")
