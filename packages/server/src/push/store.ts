@@ -90,6 +90,9 @@ export interface RouteFields {
 }
 
 export class PushStore {
+  /** The last item being taken: the next waits for it. */
+  private taking: Promise<unknown> = Promise.resolve()
+
   constructor(
     readonly db: Db,
     private readonly log: Pick<EventLog, "record">,
@@ -381,89 +384,96 @@ export class PushStore {
         : /^[\x21-\x7e]{1,256}$/.test(item.id)
           ? item.id
           : `sha256:${sha(item.id)}`
-    return this.db.tx(async () => {
-      const { changes } = await this.db.run(
-        "INSERT INTO push_seen(source,id,at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
-        source.id,
-        id,
-        now,
-      )
-      if (changes === 0) {
-        const had = await this.db.get<{ entry: number | null }>(
-          "SELECT entry FROM push_seen WHERE source=? AND id=?",
+    // One at a time: a burst taken together conflicts until some run out of retries.
+    const take = () =>
+      this.db.tx(async () => {
+        const { changes } = await this.db.run(
+          "INSERT INTO push_seen(source,id,at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
+          source.id,
+          id,
+          now,
+        )
+        if (changes === 0) {
+          const had = await this.db.get<{ entry: number | null }>(
+            "SELECT entry FROM push_seen WHERE source=? AND id=?",
+            source.id,
+            id,
+          )
+          return { entry: had?.entry ?? null, duplicate: true }
+        }
+        const routes = (await this.routes(source.id)).filter(
+          (one) => one.enabled && passes(item, one.filter) && !this.wakesItself(source, one, item),
+        )
+        const to = new Set(
+          routes.map((one) => whoOfTarget(one.target)).filter((one) => one !== undefined),
+        )
+        const headers = item.headers && keptHeaders(item.headers)
+        const entry =
+          (await this.log.record({
+            at: item.at ?? now,
+            kind: "push",
+            source: `webhook:${source.id}`,
+            via: `push:${source.name}`,
+            externalId: `${source.id}:${id}`,
+            from: item.from ?? source.name,
+            to: [...to].join(" ") || source.owner,
+            title: item.title,
+            text: item.text,
+            data: {
+              ...(item.data === undefined ? {} : { data: item.data }),
+              ...(item.facts === undefined ? {} : { facts: item.facts }),
+              ...(headers === undefined ? {} : { headers }),
+              ...(item.note === undefined ? {} : { note: item.note }),
+            },
+          })) ?? null
+        const excluded =
+          entry !== null &&
+          (await this.db.get(
+            "SELECT 1 FROM log_entries WHERE id=? AND state='excluded'",
+            entry,
+          )) !== undefined
+        await this.db.run(
+          "UPDATE push_seen SET entry=? WHERE source=? AND id=?",
+          entry,
           source.id,
           id,
         )
-        return { entry: had?.entry ?? null, duplicate: true }
-      }
-      const routes = (await this.routes(source.id)).filter(
-        (one) => one.enabled && passes(item, one.filter) && !this.wakesItself(source, one, item),
-      )
-      const to = new Set(
-        routes.map((one) => whoOfTarget(one.target)).filter((one) => one !== undefined),
-      )
-      const headers = item.headers && keptHeaders(item.headers)
-      const entry =
-        (await this.log.record({
-          at: item.at ?? now,
-          kind: "push",
-          source: `webhook:${source.id}`,
-          via: `push:${source.name}`,
-          externalId: `${source.id}:${id}`,
-          from: item.from ?? source.name,
-          to: [...to].join(" ") || source.owner,
-          title: item.title,
-          text: item.text,
-          data: {
-            ...(item.data === undefined ? {} : { data: item.data }),
-            ...(item.facts === undefined ? {} : { facts: item.facts }),
-            ...(headers === undefined ? {} : { headers }),
-            ...(item.note === undefined ? {} : { note: item.note }),
-          },
-        })) ?? null
-      const excluded =
-        entry !== null &&
-        (await this.db.get("SELECT 1 FROM log_entries WHERE id=? AND state='excluded'", entry)) !==
-          undefined
-      await this.db.run(
-        "UPDATE push_seen SET entry=? WHERE source=? AND id=?",
-        entry,
-        source.id,
-        id,
-      )
-      // Now and then: a burst of webhooks would only queue up for this one row.
-      await this.db.run(
-        "UPDATE push_sources SET last=? WHERE id=? AND (last IS NULL OR last<?)",
-        now,
-        source.id,
-        now - 5000,
-      )
-      const payload: Payload = {
-        at: item.at ?? now,
-        source: source.name,
-        ...(item.from === undefined ? {} : { from: item.from }),
-        ...(item.title === undefined ? {} : { title: item.title }),
-        text: plain(item.text.slice(0, payloadCap)),
-        ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, payloadCap)) }),
-      }
-      for (const route of routes)
-        await this.enqueue(
-          route,
-          entry,
-          route.decision === null
-            ? payload
-            : {
-                ...payload,
-                ...(item.data === undefined ? {} : { data: item.data }),
-                ...(item.facts === undefined ? {} : { facts: item.facts }),
-                text: plain(item.text.slice(0, judgedCap)),
-                headers: ruledHeaders(route.decision, item.headers),
-                ...(excluded ? { excluded: true as const } : {}),
-              },
+        // Now and then: a burst of webhooks would only queue up for this one row.
+        await this.db.run(
+          "UPDATE push_sources SET last=? WHERE id=? AND (last IS NULL OR last<?)",
           now,
+          source.id,
+          now - 5000,
         )
-      return { entry, duplicate: false }
-    })
+        const payload: Payload = {
+          at: item.at ?? now,
+          source: source.name,
+          ...(item.from === undefined ? {} : { from: item.from }),
+          ...(item.title === undefined ? {} : { title: item.title }),
+          text: plain(item.text.slice(0, payloadCap)),
+          ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, payloadCap)) }),
+        }
+        for (const route of routes)
+          await this.enqueue(
+            route,
+            entry,
+            route.decision === null
+              ? payload
+              : {
+                  ...payload,
+                  ...(item.data === undefined ? {} : { data: item.data }),
+                  ...(item.facts === undefined ? {} : { facts: item.facts }),
+                  text: plain(item.text.slice(0, judgedCap)),
+                  headers: ruledHeaders(route.decision, item.headers),
+                  ...(excluded ? { excluded: true as const } : {}),
+                },
+            now,
+          )
+        return { entry, duplicate: false }
+      })
+    const taken = this.taking.then(take, take)
+    this.taking = taken.catch(() => undefined)
+    return taken
   }
 
   /** An agent's status sent to that agent would wake it, which is a status again. */
