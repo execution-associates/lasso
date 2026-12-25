@@ -1,4 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema, type View } from "@effect/ui"
+import { keyLabel } from "../domain/shortcuts.ts"
 import { Html, HtmlCommand } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
@@ -2009,13 +2010,19 @@ export const Creator = Html.component({
                               element: h.button.class(segment(git)),
                               value: "git",
                             })
-                            .children("Git", h.kbd.class("max-md:hidden").children("⌘O")),
+                            .children(
+                              "Git",
+                              h.kbd.class("max-md:hidden").children(keyLabel("git-agent")),
+                            ),
                           toggle
                             .item({
                               element: h.button.class(segment(!git)),
                               value: "scratch",
                             })
-                            .children("Scratch", h.kbd.class("max-md:hidden").children("⌘⇧O")),
+                            .children(
+                              "Scratch",
+                              h.kbd.class("max-md:hidden").children(keyLabel("scratch-agent")),
+                            ),
                         ),
                   }),
                 h.div.class("creator-close flex min-w-0 flex-1 justify-end").children(

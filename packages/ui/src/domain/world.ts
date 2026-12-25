@@ -43,6 +43,8 @@ export const UsageProvider = Schema.Struct({
   name: Schema.String,
   plan: Schema.optionalKey(Schema.String),
   limits: Schema.Array(UsageLimit),
+  /** When the figures were read: the server repeats its last ones while it cannot read new ones. */
+  asOf: Schema.optionalKey(Schema.String),
   err: Schema.optionalKey(Schema.String),
   /** Whether the footer shows it: Settings › Appearance picks. */
   shown: Schema.optionalKey(Schema.Boolean),

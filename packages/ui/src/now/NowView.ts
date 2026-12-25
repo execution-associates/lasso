@@ -1,4 +1,5 @@
 import { Mount, type View } from "@effect/ui"
+import { keyLabel } from "../domain/shortcuts.ts"
 import type { Html } from "@effect/ui/html"
 import type { Terminal } from "@throne/protocol"
 import {
@@ -767,7 +768,11 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
         done.length + busy.length + idle.length + history.length === 0 &&
         h.p
           .class("empty max-w-prose text-14 text-muted")
-          .children("No agents yet. Start one with the + below, or ⌘O."),
+          .children(
+            keyLabel("git-agent") === ""
+              ? "No agents yet. Start one with the + below."
+              : `No agents yet. Start one with the + below, or ${keyLabel("git-agent")}.`,
+          ),
     ),
   )
 }

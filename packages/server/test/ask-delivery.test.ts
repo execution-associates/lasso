@@ -341,8 +341,10 @@ test("c: delivery follows the session: a resumed agent's new terminal, an agent 
   world.terminals = [...world.terminals, terminal("t9", { createdMs: 9 })]
   world.sessions.t9 = { id: SESSION }
   pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
+  // fleetChanged starts a pass of its own; one asked for while it holds the
+  // session leaves the push to it, so wait for the line rather than a moment.
   await pusher.pass()
+  for (let tries = 0; world.sent.length === 0 && tries < 500; tries++) await Bun.sleep(10)
   expect(world.sent).toEqual([{ address: "t9", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
 })
 

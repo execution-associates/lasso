@@ -603,8 +603,11 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
   expect(seen[0]?.get("authorization")).toBe("Bearer sk-ant-oat-test")
   expect(seen[0]?.get("anthropic-beta")).toBe("oauth-2025-04-20")
   await w.http("GET", "usage")
-  expect(seen.length).toBe(1)
+  // A good reading stands for five minutes.
   now += 30_000
+  await w.http("GET", "usage")
+  expect(seen.length).toBe(1)
+  now += 5 * 60_000
   answers.push(new Response("", { status: 429 }))
   expect((await w.http("GET", "usage")).json).toEqual(first)
   now += 30_000

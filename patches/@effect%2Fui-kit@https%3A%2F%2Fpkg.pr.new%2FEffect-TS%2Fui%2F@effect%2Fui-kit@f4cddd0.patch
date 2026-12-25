@@ -1,0 +1,15 @@
+diff --git a/dist/Dialog.js b/dist/Dialog.js
+index d7df1eb118f8e7d1936eb955fc079536a2f91864..9fc5db64492691290676960783dbd578acee0b19 100644
+--- a/dist/Dialog.js
++++ b/dist/Dialog.js
+@@ -261,6 +261,10 @@ const TrackDialog = /*#__PURE__*/Mount.makeStream("TrackDialog", {
+   const focusFirst = from => {
+     const root = popup();
+     if (root.contains(from)) return;
++    // Focus already inside, put there by a press or a `focus()` before this
++    // frame came: leave it, or what is being typed moves to another element.
++    const already = focusedNow();
++    if (current.initialFocus && already !== null && already !== root && root.contains(already)) return;
+     if (!current.initialFocus) {
+       const focused = focusedNow();
+       if (focused === null || !node.contains(focused)) return;

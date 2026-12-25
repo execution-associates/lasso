@@ -1,4 +1,14 @@
 import { isSessionCommand } from "./agent/Chat.ts"
+import {
+  comboOf,
+  defaultKeys,
+  holdShortcuts,
+  keysFor,
+  mac,
+  rowsFor,
+  takenBy,
+  type ShortcutId,
+} from "./domain/shortcuts.ts"
 import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
@@ -22,7 +32,7 @@ import {
   themeJsonSchema,
   themeSchemaPath,
 } from "@throne/protocol"
-import { Effect, Schedule, Schema, Stream } from "effect"
+import { Effect, Queue, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
@@ -1221,6 +1231,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   folded: {},
   help: false,
   helpQuery: "",
+  recordingShortcut: null,
   agentOrder: "priority",
   uiStateRead: false,
   remote: {},
@@ -1467,6 +1478,88 @@ const captureContext = (model: AppModel) => {
 
 const planKey = (at: PlanAt) =>
   at.kind === "plan" ? `plan:${at.lens}${at.on ? `:${at.on}` : ""}` : `${at.kind}:${at.id}`
+
+/** The shortcut awaiting its new keys, while its row is on screen. */
+const recordingKeys = (model: AppModel): string | null =>
+  AppRoute.print(model.route).startsWith("/settings/appearance/shortcuts")
+    ? model.recordingShortcut
+    : null
+
+/** The next key press, taken before the page or the browser acts on it. */
+const recordShortcut = (id: string) =>
+  Stream.callback<AppMessage>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const take = (event: KeyboardEvent) => {
+          const bare = !event.ctrlKey && !event.metaKey && !event.altKey
+          const keys =
+            bare && (event.key === "Backspace" || event.key === "Delete") ? "" : comboOf(event)
+          const cancel = bare && event.key === "Escape"
+          if (keys === null && !cancel) return
+          event.preventDefault()
+          event.stopPropagation()
+          Queue.offerUnsafe(
+            queue,
+            keys === null
+              ? AppMessage.ClickedRecordShortcut({ id: null })
+              : AppMessage.ChangedShortcut({ id, keys }),
+          )
+        }
+        window.addEventListener("keydown", take, true)
+        return take
+      }),
+      (take) => Effect.sync(() => window.removeEventListener("keydown", take, true)),
+    ),
+  )
+
+const shortcutRows = (model: AppModel) => {
+  const on = (
+    id: ShortcutId,
+    row: { readonly message: AppMessage; readonly whileModal?: boolean },
+  ) =>
+    rowsFor(keysFor(id, model.appearance.keys ?? {})).map((keys) => ({
+      ...keys,
+      whileTyping: true,
+      ...row,
+    }))
+  const help = model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp()
+  return [
+    ...on("new-task", {
+      message: model.capture.open
+        ? AppMessage.ClosedCapture()
+        : AppMessage.OpenedCapture({ text: "" }),
+    }),
+    ...on("palette", {
+      whileModal: true,
+      message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette(),
+    }),
+    ...on("sidebar", { message: AppMessage.ToggledRail() }),
+    ...on("help", { whileModal: true, message: help }),
+    ...on("git-agent", {
+      whileModal: true,
+      message: AppMessage.OpenedCreator({ kind: "git", path: "" }),
+    }),
+    ...on("scratch-agent", {
+      whileModal: true,
+      message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
+    }),
+    ...on("terminal", {
+      whileModal: true,
+      message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
+    }),
+    ...on("pane-terminal", { message: AppMessage.PressedNewTerminal() }),
+    ...on("turn-tabs", { message: AppMessage.PressedTurnPane() }),
+    ...on("mode", { message: AppMessage.CycledMode() }),
+    ...on("expand", { message: AppMessage.PressedExpand() }),
+    ...on("agent-view", { message: AppMessage.PressedAgentView() }),
+    ...on("inbox", {
+      whileModal: true,
+      message: model.inbox ? AppMessage.ClosedInbox() : AppMessage.OpenedInbox(),
+    }),
+    ...on("now", { whileModal: true, message: AppMessage.PressedNowKey() }),
+    ...on("pane", { message: AppMessage.PressedTogglePane() }),
+  ]
+}
 
 export const App = Html.component({
   name: "App",
@@ -2143,20 +2236,22 @@ export const App = Html.component({
     switch (message._tag) {
       case "ChangedRoute": {
         const route = message.route
+        // Leaving the page stops waiting for a shortcut's keys.
+        const left = { ...model, recordingShortcut: null }
         if (route._tag === "Home" || route._tag === "NotFound") {
-          return $.set({ ...model, route }).run(replace(nowRoute))
+          return $.set({ ...left, route }).run(replace(nowRoute))
         }
         const chatLink = chatLinkOf(route) ?? oldLinkOf(route)
-        if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
+        if (chatLink) return $.set({ ...left, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once throne's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
-          return $.set({ ...model, route }).run(
+          return $.set({ ...left, route }).run(
             replace(botRoute(route.params.name, botViewOf(model, route.params.name))),
           )
         }
         const place = placeOf(route)
         const moved: AppModel = {
-          ...model,
+          ...left,
           route,
           beforeSettings:
             place.kind !== "settings"
@@ -2259,10 +2354,12 @@ export const App = Html.component({
       case "ChangedVisibility": {
         if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
         const rev = world.askRev + 1
-        const back = $.set({ ...withWorld({ askRev: rev }), visible: true })
+        const seen = $.set({ ...withWorld({ askRev: rev }), visible: true })
           .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
+        // Nothing was read while hidden, so the footer's figures would call themselves old.
+        const back = world.usageAvailable === "absent" ? seen : seen.run(LoadUsage.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
       case "ToggledRail": {
@@ -3741,10 +3838,18 @@ export const App = Html.component({
             )
           : model
       }
-      case "Resumed":
-        return $.set(
-          notice({ ...model, awaiting: message.address }, `Resumed ${message.title}.`),
+      case "Resumed": {
+        // The fleet may have listed it before the resume answered: it is opened
+        // now, as no later change need say so again.
+        const there = world.terminals.find((one) => one.live && one.address === message.address)
+        const next = $.set(
+          notice(
+            { ...model, awaiting: there ? null : message.address },
+            `Resumed ${message.title}.`,
+          ),
         ).run(LoadParked.make())
+        return there ? next.run(go(agentRoute(idOf(there)))) : next
+      }
       case "ClickedNewAgent":
         return openCreator(model, "last", message.path)
       case "OpenedCreator":
@@ -4954,6 +5059,28 @@ export const App = Html.component({
             )
           : $.set(next)
       }
+      case "ClickedRecordShortcut":
+        return $.set({ ...model, recordingShortcut: message.id })
+      case "ChangedShortcut": {
+        const { keys: chosen = {}, ...rest } = model.appearance
+        const next: Record<string, string> = { ...chosen }
+        const id = message.id as ShortcutId
+        if (message.keys === null || message.keys === defaultKeys(id)) delete next[id]
+        else next[id] = message.keys
+        // One key does one thing: whatever had it before loses it.
+        const taken = takenBy(id, next)
+        for (const one of taken) next[one.id] = ""
+        const set = {
+          ...model,
+          recordingShortcut: null,
+          appearance: Object.keys(next).length === 0 ? rest : { ...rest, keys: next },
+        }
+        return restyle(
+          taken.length === 0
+            ? set
+            : notice(set, `${taken.map((one) => one.title).join(", ")} now has no key.`),
+        )
+      }
       case "PickedSendKey": {
         const { send: _was, ...rest } = model.appearance
         return restyle({
@@ -5578,190 +5705,68 @@ export const App = Html.component({
     HtmlSubscription.onMediaQuery("(min-width: 1248px)", (on) =>
       AppMessage.ChangedWide({ at: "1248", on }),
     ),
-    HtmlSubscription.keySequences([
-      // ⌘E: a new task, from anywhere; it starts where the page is.
-      {
-        key: "e",
-        mod: true,
-        whileTyping: true,
-        message: model.capture.open
-          ? AppMessage.ClosedCapture()
-          : AppMessage.OpenedCapture({ text: "" }),
-      },
-      // g then a letter: the three places.
-      { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
-      { keys: ["g", "p"], message: AppMessage.ClickedGo({ route: planRoute() }) },
-      { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
-      {
-        key: "k",
-        mod: true,
-        whileTyping: true,
-        whileModal: true,
-        message: model.palette ? AppMessage.DismissedPalette() : AppMessage.OpenedPalette(),
-      },
-      { key: "b", mod: true, whileTyping: true, message: AppMessage.ToggledRail() },
-      { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
-      // ⌘? as well (⌘⇧/), from anywhere, a field included.
-      {
-        key: "?",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        whileModal: true,
-        message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp(),
-      },
-      {
-        key: "/",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        whileModal: true,
-        message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp(),
-      },
-      // ⌘O a Git agent, ⌘⇧O a Scratch one, the browser's open-file kept out.
-      {
-        key: "o",
-        mod: true,
-        shift: false,
-        whileTyping: true,
-        whileModal: true,
-        message: AppMessage.OpenedCreator({ kind: "git", path: "" }),
-      },
-      {
-        key: "o",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        whileModal: true,
-        message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
-      },
-      {
-        key: "O",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        whileModal: true,
-        message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
-      },
-      // ⌘I is "New terminal…"; ⌘D a new terminal beside the agent on screen, ⌘⇧D turns its tabs.
-      {
-        key: "i",
-        mod: true,
-        whileTyping: true,
-        whileModal: true,
-        message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
-      },
-      {
-        key: "d",
-        mod: true,
-        shift: false,
-        whileTyping: true,
-        message: AppMessage.PressedNewTerminal(),
-      },
-      {
-        key: "d",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        message: AppMessage.PressedTurnPane(),
-      },
-      {
-        key: "D",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        message: AppMessage.PressedTurnPane(),
-      },
-      { key: "l", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
-      { key: "L", mod: true, shift: true, whileTyping: true, message: AppMessage.CycledMode() },
-      {
-        key: "Enter",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        message: AppMessage.PressedExpand(),
-      },
-      {
-        key: "j",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        message: AppMessage.PressedAgentView(),
-      },
-      // ⌘J toggles the Inbox: it opens on what needs you, and closes it again.
-      // ⌘U is Now. A terminal never takes a ⌘ key, so both work from one too.
-      {
-        key: "j",
-        mod: true,
-        shift: false,
-        whileTyping: true,
-        whileModal: true,
-        message: model.inbox ? AppMessage.ClosedInbox() : AppMessage.OpenedInbox(),
-      },
-      {
-        key: "u",
-        mod: true,
-        whileTyping: true,
-        whileModal: true,
-        message: AppMessage.PressedNowKey(),
-      },
-      // ⌘\ puts the pane on screen away, or shows it again.
-      {
-        key: "\\",
-        mod: true,
-        whileTyping: true,
-        message: AppMessage.PressedTogglePane(),
-      },
-      {
-        key: "J",
-        mod: true,
-        shift: true,
-        whileTyping: true,
-        message: AppMessage.PressedAgentView(),
-      },
-      // Escape lets Now's picked tasks go (Plan's pages say it themselves).
-      ...(model.taskPicks.ids.length > 0 && placeOf(model.route).kind === "now"
-        ? [{ key: "Escape", message: AppMessage.PickedTasks({ ids: [], anchor: null }) }]
-        : []),
-      // Escape lets go of a pinned row being dragged, where it was.
-      ...(model.pinDrag?.active === true
-        ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledPinDrag() }]
-        : []),
-      // ⌘Z brings back the ask just dropped, while chat still lets it.
-      ...(model.lastDrop !== null
-        ? [{ key: "z", mod: true, whileModal: true, message: AppMessage.PressedUndoDrop() }]
-        : []),
-      // The Inbox's keys while it is open: the arrows move, the card's own keys answer.
-      ...(model.inbox
-        ? [
-            { key: "ArrowLeft", whileModal: true, message: AppMessage.MovedInbox({ by: -1 }) },
-            { key: "ArrowRight", whileModal: true, message: AppMessage.MovedInbox({ by: 1 }) },
-            { key: "y", whileModal: true, message: AppMessage.PressedYes() },
-            { key: "d", whileModal: true, message: AppMessage.PressedNo() },
-            { key: "x", whileModal: true, message: AppMessage.PressedDrop() },
-            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
-              key: String(n),
-              whileModal: true,
-              message: AppMessage.PickedFocused({ n }),
-            })),
-          ]
-        : []),
-      // Now's keys, while Now is on screen and nothing covers it.
-      ...(placeOf(model.route).kind === "now" && !model.inbox
-        ? [
-            { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
-            { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
-            { key: "y", message: AppMessage.PressedYes() },
-            { key: "d", message: AppMessage.PressedNo() },
-            { key: "x", message: AppMessage.PressedDrop() },
-            { key: "n", message: AppMessage.OpenedCreator({ kind: "last", path: "" }) },
-            ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
-              key: String(n),
-              message: AppMessage.PickedFocused({ n }),
-            })),
-          ]
-        : []),
-    ]),
+    recordingKeys(model) !== null &&
+      Subscription.make("record-shortcut", recordingKeys(model)!, (id) => recordShortcut(id)),
+    recordingKeys(model) === null &&
+      HtmlSubscription.keySequences([
+        // g then a letter: the three places.
+        { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
+        { keys: ["g", "p"], message: AppMessage.ClickedGo({ route: planRoute() }) },
+        { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
+        { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
+        // The ⌘/Ctrl shortcuts, on the person's keys (domain/shortcuts.ts).
+        ...shortcutRows(model),
+        // Escape lets Now's picked tasks go (Plan's pages say it themselves).
+        ...(model.taskPicks.ids.length > 0 && placeOf(model.route).kind === "now"
+          ? [{ key: "Escape", message: AppMessage.PickedTasks({ ids: [], anchor: null }) }]
+          : []),
+        // Escape lets go of a pinned row being dragged, where it was.
+        ...(model.pinDrag?.active === true
+          ? [{ key: "Escape", whileModal: true, message: AppMessage.CancelledPinDrag() }]
+          : []),
+        // ⌘Z brings back the ask just dropped, while chat still lets it.
+        ...(model.lastDrop !== null
+          ? [
+              {
+                key: "z",
+                // ⌘ on a Mac, Ctrl elsewhere: a Mac keeps Ctrl for its text fields.
+                ...(mac() ? { meta: true } : { ctrl: true }),
+                whileModal: true,
+                message: AppMessage.PressedUndoDrop(),
+              },
+            ]
+          : []),
+        // The Inbox's keys while it is open: the arrows move, the card's own keys answer.
+        ...(model.inbox
+          ? [
+              { key: "ArrowLeft", whileModal: true, message: AppMessage.MovedInbox({ by: -1 }) },
+              { key: "ArrowRight", whileModal: true, message: AppMessage.MovedInbox({ by: 1 }) },
+              { key: "y", whileModal: true, message: AppMessage.PressedYes() },
+              { key: "d", whileModal: true, message: AppMessage.PressedNo() },
+              { key: "x", whileModal: true, message: AppMessage.PressedDrop() },
+              ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+                key: String(n),
+                whileModal: true,
+                message: AppMessage.PickedFocused({ n }),
+              })),
+            ]
+          : []),
+        // Now's keys, while Now is on screen and nothing covers it.
+        ...(placeOf(model.route).kind === "now" && !model.inbox
+          ? [
+              { key: "j", message: AppMessage.MovedCardFocus({ by: 1 }) },
+              { key: "k", message: AppMessage.MovedCardFocus({ by: -1 }) },
+              { key: "y", message: AppMessage.PressedYes() },
+              { key: "d", message: AppMessage.PressedNo() },
+              { key: "x", message: AppMessage.PressedDrop() },
+              { key: "n", message: AppMessage.OpenedCreator({ kind: "last", path: "" }) },
+              ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+                key: String(n),
+                message: AppMessage.PickedFocused({ n }),
+              })),
+            ]
+          : []),
+      ]),
     // A pinned row pressed for a drag ends wherever the pointer is let go.
     model.pinDrag !== null &&
       HtmlSubscription.onDocument("pointerup", () => AppMessage.ReleasedPinDrag()),
@@ -5813,6 +5818,7 @@ export const App = Html.component({
       ),
   ],
   view: (h, held) => {
+    holdShortcuts(held.appearance.keys)
     // The screen draws the world as the person's own actions left it: held closes gone, answers on their way.
     const model: AppModel = { ...held, world: shownWorld(held) }
     const place = placeOf(model.route)

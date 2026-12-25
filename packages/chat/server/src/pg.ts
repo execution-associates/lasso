@@ -167,8 +167,9 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
           return await attempt(fn)
         } catch (err) {
           if (n >= ATTEMPTS || !isConflict(err)) throw err
-          // A little apart, so the transactions that met do not meet again.
-          await Bun.sleep(Math.random() * 10 * n)
+          // Apart, so the transactions that met do not meet again: over a span
+          // that doubles, since a crowd too big for one span keeps meeting in it.
+          await Bun.sleep(Math.random() * Math.min(5 * 2 ** n, 250))
         }
       }
     },

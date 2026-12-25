@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
 import { memoryStore } from "../src/store.ts"
 import { Commands } from "../src/commands.ts"
 import { handleRpc } from "./mcp-client.ts"
@@ -7,6 +8,22 @@ const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => {
   for (const close of cleanup.splice(0)) await close()
 })
+/** Whether a process still runs. A zombie has ended: it waits for its parent to reap it, and an
+ * orphan's new parent may never (PID 1 in some containers). */
+function running(pid: number) {
+  try {
+    process.kill(pid, 0)
+  } catch {
+    return false
+  }
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+    return stat[stat.lastIndexOf(")") + 2] !== "Z"
+  } catch {
+    // Gone between the two looks, or a system without /proc.
+    return process.platform !== "linux"
+  }
+}
 async function setup() {
   const db = await memoryStore()
   let now = Date.parse("2030-01-01T00:00Z")
@@ -132,15 +149,8 @@ test("a monitor publishes live output without overlapping, resumes on restart an
   await call("cancel_command", { id })
   await tick()
   for (const pid of second.output.trim().split("\n").map(Number)) {
-    for (let i = 0; i < 100; i++) {
-      try {
-        process.kill(pid, 0)
-      } catch {
-        break
-      }
-      await Bun.sleep(10)
-    }
-    expect(() => process.kill(pid, 0)).toThrow()
+    for (let i = 0; i < 100 && running(pid); i++) await Bun.sleep(10)
+    expect(running(pid)).toBe(false)
   }
   expect(await call("list_commands")).toEqual([])
 })
@@ -252,13 +262,6 @@ test("the last foreground exit cleans up background children with redirected pip
   const row = await wait(id)
   const pid = Number(row.output)
   expect(pid).toBeGreaterThan(1)
-  for (let i = 0; i < 100; i++) {
-    try {
-      process.kill(pid, 0)
-    } catch {
-      return
-    }
-    await Bun.sleep(10)
-  }
-  throw new Error("background child still running")
+  for (let i = 0; i < 100 && running(pid); i++) await Bun.sleep(10)
+  expect(running(pid)).toBe(false)
 })

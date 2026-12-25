@@ -168,7 +168,9 @@ const pi = {
   // ends, which here outlasts the time throne waits for an answer.
   sendUserMessage: async (text: string, options?: { deliverAs?: string }) => {
     assert.equal(options?.deliverAs, "aside")
-    await Bun.sleep(11_000)
+    // Longer than the extension's 1.5 s to answer. One turn also outlasts the
+    // 10 s throne waits (injectOmp), so a second copy of its event would show.
+    await Bun.sleep(text.endsWith("] on omp now") ? 11_000 : 2_000)
     await turn(text)
   },
 }

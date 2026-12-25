@@ -201,6 +201,30 @@ describe("Settings › Appearance › Show Codex usage", () => {
   )
 })
 
+describe("the footer's usage", () => {
+  const read = (asOf: string, percent: number): ReadonlyArray<UsageProvider> => [
+    { name: "Claude Code", asOf, limits: [{ label: "7-Day Rolling", percent, elapsedPct: 50 }] },
+  ]
+
+  // The scene's clock stands at 0.
+  it.effect("figures that could not be read again say how old they are", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T20:00:00.000Z", 54))
+      s.expect(Locator.inside(withClass("usage-metrics"), withClass("usage-age"))).toHaveText(
+        "4h old",
+      )
+    }),
+  )
+
+  it.effect("current figures say nothing of their age", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T23:55:00.000Z", 63))
+      s.expect(HtmlLocator.role("button", { name: /^Claude Code, 7-Day Rolling\. 63%/ })).toExist()
+      s.expect(withClass("usage-age")).toBeAbsent()
+    }),
+  )
+})
+
 describe("the app on screen", () => {
   it.effect(
     "Docs stays selected in both navigation bars, Jobs sits beside it, and the creation menu offers a doc",
