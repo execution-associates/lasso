@@ -168,8 +168,12 @@ bot may not. A job's card names who made it, and a service's lists what it may r
 - `restart_service` stops it and starts it again. A changed secret takes effect at
   the next start.
 - A missing secret fails the start by name.
-- workerd is downloaded when the first service is made (about 150 MB on Linux), and
-  checked against a pinned hash.
+- workerd is downloaded once, when the first service is made, and checked against a
+  pinned hash. Every service shares that one copy (about 150 MB on Linux). An upgrade
+  removes the old one once no service runs on it.
+- A built service is one bundled file. Its `node_modules` is deleted after the build, so
+  a service keeps only its last three bundles (about 200 KB each in the spike) and its
+  data on disk.
 
 **A throne restart restarts every service.** Services are throne's children, so a
 deploy takes them down for a few seconds. The other choice is a systemd user unit
