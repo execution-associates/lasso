@@ -278,7 +278,7 @@ class Page {
   }
 
   end() {
-    for (const id of [...this.channels.keys()]) this.drop(id)
+    for (const id of this.channels.keys()) this.drop(id)
     this.queue = []
     this.wake?.()
   }

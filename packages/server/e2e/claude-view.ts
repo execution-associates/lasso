@@ -205,7 +205,9 @@ export async function run(s: System) {
     const screen = async () =>
       (await Bun.$`hc read ${made.address}`.env(s.env).nothrow().quiet()).stdout.toString()
     await go("/now")
-    const alpha = await view.waitForSelector('xpath///button[contains(.,"Alpha")]', { visible: true })
+    const alpha = await view.waitForSelector('xpath///button[contains(.,"Alpha")]', {
+      visible: true,
+    })
     await alpha!.click()
     await s.until(
       async () =>
