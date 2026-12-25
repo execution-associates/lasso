@@ -42,6 +42,31 @@ export const labelAmong = (limit: UsageLimit, limits: ReadonlyArray<UsageLimit>)
   return whole && limits.some((one) => ofOneModel(one.label)) ? "ALL" : short
 }
 
+/** Figures older than this are marked: the server reads them every five minutes. */
+const staleMs = 15 * 60_000
+
+/** How old a provider's figures are ("4h old"), or "" while they are current. */
+export const ageText = (provider: UsageProvider, now: number): string => {
+  const age = provider.asOf === undefined ? 0 : now - Date.parse(provider.asOf)
+  if (!(age > staleMs)) return ""
+  const minutes = Math.floor(age / 60_000)
+  if (minutes < 60) return `${minutes}m old`
+  const hours = Math.floor(minutes / 60)
+  return hours < 48 ? `${hours}h old` : `${Math.floor(hours / 24)}d old`
+}
+
+/** Beside a provider's meters when its figures are old, since they look current otherwise. */
+const Age = (h: Html.H<AppMessage>, provider: UsageProvider, now: number) => {
+  const age = ageText(provider, now)
+  return (
+    age !== "" &&
+    h.span
+      .class("usage-age text-warn")
+      .attr("title", `${provider.name} is refusing usage reads for now; these are the last figures`)
+      .children(age)
+  )
+}
+
 /** How far through its window a limit is, read against the ticking clock. */
 const elapsedOf = (limit: UsageLimit, now: number): number => {
   if (!limit.resetsAt || limit.windowMs === undefined) return limit.elapsedPct
@@ -198,6 +223,7 @@ const Provider = (
         : provider.limits.map((limit) =>
             Metric(h, provider.name, limit, now, tip, labelAmong(limit, provider.limits), where),
           ),
+      Age(h, provider, now),
     )
 
 /** One provider's reading, or a dash until the server has one. */
@@ -256,6 +282,7 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
                     true,
                   ),
                 ),
+            Age(h, provider, model.now),
           ),
       ),
     )
