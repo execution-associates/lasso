@@ -14,10 +14,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { isBuiltin } from "node:module"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
-import { importsOf, type JobSpec } from "./spec.ts"
+import { importNames, type JobSpec } from "./spec.ts"
 import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
@@ -51,10 +52,18 @@ export function syntaxError(code: string): string | undefined {
   }
 }
 
-/** The packages a revision installs: those it names, and any it imports without naming, at their latest. */
-export function dependenciesOf(spec: JobSpec): Record<string, string> {
+/**
+ * The packages a revision installs: those it names, and any it imports without
+ * naming, at their latest. A built-in (`fs`) is none, though npm has packages of
+ * those names; a lock written when they were installed too still gets them, or
+ * it would not match and the revision could not be built again.
+ */
+export function dependenciesOf(spec: JobSpec, lock?: string): Record<string, string> {
   const named = { ...spec.dependencies }
-  for (const name of importsOf(spec.code)) named[name] ??= "latest"
+  for (const name of importNames(spec.code)) {
+    if (isBuiltin(name) && !lock?.includes(`"${name}": "latest"`)) continue
+    named[name] ??= "latest"
+  }
   return named
 }
 
@@ -109,7 +118,7 @@ export async function buildRevision(
     join(dir, starterFile),
     `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
   )
-  const dependencies = dependenciesOf(spec)
+  const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify(
@@ -138,7 +147,13 @@ export async function buildRevision(
   if (lock !== undefined) writeFileSync(join(dir, "bun.lock"), lock)
   const runner = bun()
   const proc = Bun.spawn(
-    [...runner.command, "install", ...(lock === undefined ? [] : ["--frozen-lockfile"])],
+    // No package runs a script of its own as it installs.
+    [
+      ...runner.command,
+      "install",
+      "--ignore-scripts",
+      ...(lock === undefined ? [] : ["--frozen-lockfile"]),
+    ],
     {
       cwd: dir,
       stdout: "pipe",

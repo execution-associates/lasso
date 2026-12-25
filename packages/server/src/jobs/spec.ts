@@ -5,6 +5,7 @@
 // is going.
 import { checkJobUi, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
+import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
 import { sdkNames } from "./former-name.ts"
 import { shapeOf } from "./shape.ts"
@@ -210,8 +211,12 @@ export const hooksOf = (spec: JobSpec): ReadonlyArray<readonly [string, string]>
 
 const scanner = new Bun.Transpiler({ loader: "ts" })
 
+/** The npm packages a script imports: not Bun's and Node's own modules, `fs` as much as `node:fs`. */
+export const importsOf = (code: string): ReadonlyArray<string> =>
+  importNames(code).filter((name) => !isBuiltin(name))
+
 /** Ask Bun which modules the script loads. Diagram labels aren't imports. */
-export function importsOf(code: string): ReadonlyArray<string> {
+export function importNames(code: string): ReadonlyArray<string> {
   const names = new Set<string>()
   let imports
   try {
