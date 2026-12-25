@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { comboLabel, comboOf, defaultKeys, rowsFor, takenBy } from "./shortcuts.ts"
 
-const on = (platform: string) => vi.spyOn(navigator, "platform", "get").mockReturnValue(platform)
+const on = (platform: string) =>
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform as never)
 
 const press = (key: string, held: Partial<Record<"ctrlKey" | "metaKey" | "shiftKey", true>>) =>
   comboOf({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...held })

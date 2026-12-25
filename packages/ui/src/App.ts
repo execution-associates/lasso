@@ -4,8 +4,9 @@ import {
   defaultKeys,
   holdShortcuts,
   keysFor,
+  mac,
   rowsFor,
-  shortcutActions,
+  takenBy,
   type ShortcutId,
 } from "./domain/shortcuts.ts"
 import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
@@ -2236,21 +2237,21 @@ export const App = Html.component({
       case "ChangedRoute": {
         const route = message.route
         // Leaving the page stops waiting for a shortcut's keys.
-        model = model.recordingShortcut === null ? model : { ...model, recordingShortcut: null }
+        const left = { ...model, recordingShortcut: null }
         if (route._tag === "Home" || route._tag === "NotFound") {
-          return $.set({ ...model, route }).run(replace(nowRoute))
+          return $.set({ ...left, route }).run(replace(nowRoute))
         }
         const chatLink = chatLinkOf(route) ?? oldLinkOf(route)
-        if (chatLink) return $.set({ ...model, route }).run(replace(chatLink))
+        if (chatLink) return $.set({ ...left, route }).run(replace(chatLink))
         // A bot with no tab opens on the view last picked for it, once throne's kept state is read.
         if (route._tag === "Bot" && model.uiStateRead) {
-          return $.set({ ...model, route }).run(
+          return $.set({ ...left, route }).run(
             replace(botRoute(route.params.name, botViewOf(model, route.params.name))),
           )
         }
         const place = placeOf(route)
         const moved: AppModel = {
-          ...model,
+          ...left,
           route,
           beforeSettings:
             place.kind !== "settings"
