@@ -220,6 +220,14 @@ export async function run(s: System) {
       45_000,
     )
     assert.equal(to("session_duet").length, 1)
+    // A direct send carries the trusted-device token too, or the stand-in answers 403.
+    const direct = await s.tool<{ session: string; channel: string }>("send_to_duet", {
+      channel: "ticket-500",
+      message: "a curlew",
+      terminal: address,
+    })
+    assert.equal(direct.session, "session_duet")
+    assert.ok(to("session_duet").some((one) => one.text.includes("a curlew")))
   } finally {
     await claude.stop()
   }
@@ -489,6 +497,18 @@ async function claudeStandIn(s: System) {
       const { pathname } = new URL(request.url)
       if (request.headers.get("authorization") !== "Bearer stand-in")
         return new Response("", { status: 401 })
+      if (request.headers.get("x-trusted-device-token") !== "stand-in-device")
+        return Response.json(
+          {
+            type: "error",
+            error: {
+              type: "permission_error",
+              message: "elevated session requires a trusted device",
+              resource: "untrusted_device",
+            },
+          },
+          { status: 403 },
+        )
       if (pathname === "/v1/code/channels") return Response.json({ data: [project] })
       if (pathname === "/v1/code/channels/chan_ticket") return Response.json({ channel: project })
       if (pathname === "/v1/sessions")
@@ -513,7 +533,10 @@ async function claudeStandIn(s: System) {
   })
   await Bun.write(
     join(s.home, ".claude/.credentials.json"),
-    JSON.stringify({ claudeAiOauth: { accessToken: "stand-in", organizationUuid: "org" } }),
+    JSON.stringify({
+      claudeAiOauth: { accessToken: "stand-in", organizationUuid: "org" },
+      trustedDeviceToken: "stand-in-device",
+    }),
   )
   // Read as throne starts, which the crash below has it do.
   s.env.THRONE_CLAUDE_SESSIONS_URL = `http://127.0.0.1:${server.port}`

@@ -8,8 +8,9 @@
 // (cause mode-mismatch) until Stephan approved it.
 //
 // Auth is this machine's own Claude Code login (~/.claude/.credentials.json,
-// which Claude Code keeps refreshed). The token goes in the request and
-// nowhere else: never logged, never in an answer.
+// which Claude Code keeps refreshed). Its OAuth token and, when this machine is
+// an enrolled trusted device, the trusted-device token Claude Code stores
+// beside it go in the request and nowhere else: never logged, never in an answer.
 import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -25,6 +26,8 @@ const maxMessage = 20_000
 export interface DuetLogin {
   readonly token: string
   readonly org: string
+  /** Claude Code's trusted-device proof, which elevated cloud sessions require. */
+  readonly trustedDevice?: string
 }
 
 export interface SessionsDeps {
@@ -35,18 +38,26 @@ export interface SessionsDeps {
   readonly base?: string | undefined
 }
 
-/** Claude Code's login on this machine: its OAuth token and organization. */
+/** Claude Code's login on this machine: its OAuth token and organization, and its trusted-device token. */
 export async function claudeLogin(
   file = join(homedir(), ".claude", ".credentials.json"),
 ): Promise<DuetLogin | undefined> {
   try {
-    const oauth = (JSON.parse(await readFile(file, "utf8")) as { claudeAiOauth?: unknown })
-      .claudeAiOauth as { accessToken?: unknown; organizationUuid?: unknown } | undefined
+    const saved = JSON.parse(await readFile(file, "utf8")) as {
+      claudeAiOauth?: unknown
+      trustedDeviceToken?: unknown
+    }
+    const oauth = saved.claudeAiOauth as
+      | { accessToken?: unknown; organizationUuid?: unknown }
+      | undefined
     const token = oauth?.accessToken
     const org = oauth?.organizationUuid
-    return typeof token === "string" && token !== "" && typeof org === "string" && org !== ""
-      ? { token, org }
-      : undefined
+    if (typeof token !== "string" || token === "" || typeof org !== "string" || org === "")
+      return undefined
+    const trustedDevice = saved.trustedDeviceToken
+    return typeof trustedDevice === "string" && trustedDevice !== ""
+      ? { token, org, trustedDevice }
+      : { token, org }
   } catch {
     return undefined
   }
@@ -97,6 +108,9 @@ export function claudeSessions(deps: SessionsDeps) {
         headers: {
           authorization: `Bearer ${signed.token}`,
           "x-organization-uuid": signed.org,
+          ...(signed.trustedDevice === undefined
+            ? {}
+            : { "x-trusted-device-token": signed.trustedDevice }),
           "anthropic-version": "2023-06-01",
           "anthropic-beta": "ccr-byoc-2025-07-29",
           ...(init.body === undefined ? {} : { "content-type": "application/json" }),
@@ -114,7 +128,8 @@ export function claudeSessions(deps: SessionsDeps) {
         )
       throw new DuetAway(`Claude's sessions API could not be reached: ${why}`, 502)
     }
-    if (answer.status === 401 || answer.status === 403) throw new DuetAway(loginExpired, 503)
+    // 401 is the login; 403 is a refusal by the API (such as an untrusted device) that apiError reports.
+    if (answer.status === 401) throw new DuetAway(loginExpired, 503)
     return answer
   }
 
