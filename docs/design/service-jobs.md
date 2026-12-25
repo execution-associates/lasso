@@ -17,52 +17,88 @@ server, which throne starts, watches, restarts and shows beside its other jobs.
 So a service is a kind of job, run by a small supervisor that uses the process
 wrapper `supervise` from `commands.ts`. It does not go through DBOS.
 
+## Where code runs
+
+Agents are trusted. The npm packages they install are not. So:
+
+| Code                    | Runs in                                     |
+| ----------------------- | ------------------------------------------- |
+| A service               | workerd, always                             |
+| A job with npm packages | workerd                                     |
+| A job without them      | Plain Bun, as now, with the shell and files |
+
+[workerd](https://github.com/cloudflare/workerd) is the runtime behind Cloudflare
+Workers. It is one binary for Linux and macOS, so throne needs no container system.
+Until jobs can run in it, a job that names or imports an npm package is refused. No
+live job imports one.
+
+A spike ran a Hono service with zod and a SQLite Durable Object in workerd
+1.20261223.1 on Linux:
+
+| Tried                                                                   | Result                                                                                    |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Fetch or open a socket to another loopback port, as throne's own API is | Refused                                                                                   |
+| Fetch a public site that was not declared                               | Refused                                                                                   |
+| Read `/etc/passwd`, run a command, list environment variables           | Not there                                                                                 |
+| Call a declared service with a key added outside the code               | Worked, and the code never held the key                                                   |
+| Kill the process, start it again, read the rows                         | All there                                                                                 |
+| Use more than a 128 MB limit                                            | The isolate restarted and the service went on; the process reached about 350 MB first     |
+| Loop forever                                                            | **The whole service hung.** workerd has no CPU limit, so the health check has to catch it |
+| Start                                                                   | 0.3 to 0.6 seconds, about 110 MB of memory                                                |
+
+**workerd's authors say it is not a hardened sandbox.** It keeps a bad package from
+the shell, the files and the secrets in ordinary use, but not from an attacker with an
+exploit for workerd or V8. That is accepted here. Throne pins its version and updates it.
+
+Its on-disk storage is marked experimental in its config schema, though its README
+lists Durable Objects as supported. Throne therefore copies a service's data
+before it moves to a new workerd version.
+
+This rule covers what throne installs. An agent can still run `bun install` in a shell.
+
 ## Definition
 
-`create_job` and `update_job` take `service`. The program comes from one of two places.
-
-**Code kept in throne.** Files and packages are sent with the job, and throne
-installs and runs them. This is the usual way.
+`create_job` and `update_job` take `service`. Files and packages are sent with it.
 
 ```json
 {
   "name": "notes-api",
   "files": { "main.ts": "import { Hono } from \"hono\" ...", "routes/notes.ts": "..." },
   "dependencies": { "hono": "^4" },
-  "service": { "port": "auto", "health": { "http": "/healthz" } },
-  "settings": { "secrets": ["NOTES_KEY"] }
-}
-```
-
-**A program already on disk.** `command` and an absolute `cwd`; throne installs nothing.
-
-```json
-{
-  "name": "hetzner",
   "service": {
-    "command": "node cli.js --http --port $PORT",
-    "cwd": "/srv/hetzner-mcp",
-    "port": 8931,
-    "health": { "http": "/healthz" }
-  },
-  "settings": { "secrets": ["HETZNER_READ_TOKEN"] }
+    "port": "auto",
+    "health": { "http": "/healthz" },
+    "objects": ["Notes"],
+    "outbound": {
+      "GITHUB": {
+        "url": "https://api.github.com",
+        "headers": { "authorization": "Bearer {{GITHUB_TOKEN}}" }
+      }
+    }
+  }
 }
 ```
 
-- With `files`, the command is `bun main.ts` unless `command` says otherwise, such
-  as `node server.js`. The packages are in the same `node_modules` either way. Node
-  must be on throne's `PATH`; Bun is always there, as throne's own binary.
-- A service needs no SDK. Throne gives it its secrets, `env`, `PORT` and
-  `HOST=127.0.0.1` as environment variables.
-- `port` is `auto` or a number. An `auto` port is chosen once and kept. Two services
-  may not have the same one. A service whose port is open beyond loopback is
-  stopped, and its log says why (Bun listens on every interface unless told not to).
-- `env` holds plain values. An `op://` or `env:` value is refused, as for a
-  stdio server; secrets are named in `settings.secrets`.
-- `health` is `{http: path}`, `{tcp: true}`, or absent, when a live process is
-  enough. It is checked every 10 seconds with a 5 second timeout.
+- `main.ts` exports a Worker: `export default app` for a Hono app.
+- `objects` names its Durable Object classes, each with its own SQLite database, bound
+  under the class's name. Data is in `<state>/services/<job>/`. It outlives revisions
+  and restarts, and is deleted only with the job.
+- `outbound` lists every server it may reach, each a binding
+  (`env.GITHUB.fetch(...)`). Everything else is refused. A `{{NAME}}` in a header is a
+  secret that throne fills in outside the service.
+- `settings.secrets` still gives a secret to the code itself, when a header will not do.
+  Any package in the service can then read it.
+- `env` holds plain values. An `op://` or `env:` value is refused.
+- `memory_mb` is 128 by default.
+- `port` is `auto` or a number, always on loopback. An `auto` port is chosen once and
+  kept. Two services may not have the same one.
+- `health` is `{http: path}`, by default `/healthz`. It is checked every 10 seconds with
+  a 5 second timeout.
 - `restart` is `always` (the default), `on_failure` or `never`.
 - A service takes no triggers, input, retries or timeout.
+
+Programs in other languages, and programs already on disk, are not services in this
+version. They would bring unsandboxed packages with them.
 
 ## Files and packages
 
@@ -77,9 +113,10 @@ These apply to every job, not only services. `build.ts` does the work, as it doe
 | A failed build is the live revision, and runs fail until it is fixed | A failed build is kept with its error and never goes live                                                                      |
 | Built folders stay                                                   | The live revision and the two before it are kept, and any with a run going. Others are built again from their lock when needed |
 
-Packages come from npm, or from anywhere else `bun install` takes a version. Bun
-runs install scripts only for packages on its trusted list, and throne adds none.
-Python and other languages use `command`; `uv run` installs a script's own packages.
+Every install follows three rules: no package runs an install script
+(`trustedDependencies: []`), no version less than 3 days old is chosen
+(`minimumReleaseAge`), and exact versions are locked. Packages come from npm only. One
+that needs native code or the shell does not work in workerd.
 
 ## For agents
 
@@ -104,15 +141,14 @@ throne's MCP tools alone, and learn from each answer whether it worked.
 - **A bad update undoes itself.** The new revision is built while the old one runs.
   Then the old one stops and the new one starts, a gap of a few seconds. If it is not
   healthy within 60 seconds, the last healthy revision is started again, and the
-  answer says so. Without `health`, staying up for 10 seconds counts.
+  answer says so. The database is not put back: a schema change must suit both.
 - **Two agents do not overwrite each other.** `update_job` takes the `revision` it
   was written against and is refused when that is no longer the newest.
 - **A skill, `throne:jobs`,** ships in the mod with a worked job, a worked Hono
-  service and what to do about common failures.
+  service with a database and what to do about common failures.
 
 Permissions stay as they are for jobs: the person and agents may do all of this, a
-bot may not. A service runs as throne's user with that user's files and network, and
-is not sandboxed. Its card names who made it.
+bot may not. A job's card names who made it, and a service's lists what it may reach.
 
 ## Supervision
 
@@ -123,6 +159,7 @@ is not sandboxed. Its card names who made it.
   run's: masked, the latest 1 MB, kept 30 days after it ends.
 - The first restart comes after 1 second, doubled each time up to 60. A minute of
   good health resets it.
+- Each service is a workerd process of its own, so one that hangs holds up no other.
 - Three failed health checks in a row restart it. Checks count from its first
   pass, or 60 seconds after its start.
 - Five failures in ten minutes make it `failing`. That sends one alert through the
@@ -131,6 +168,8 @@ is not sandboxed. Its card names who made it.
 - `restart_service` stops it and starts it again. A changed secret takes effect at
   the next start.
 - A missing secret fails the start by name.
+- workerd is downloaded when the first service is made (about 150 MB on Linux), and
+  checked against a pinned hash.
 
 **A throne restart restarts every service.** Services are throne's children, so a
 deploy takes them down for a few seconds. The other choice is a systemd user unit
@@ -156,38 +195,41 @@ address is allowed. While the service is down, the server's status says why.
 ## Storage
 
 One table, `job_services` (job, state, run, process group, failures, next start,
-health). The definition lives in the job's spec, with its revisions.
+health). The definition lives in the job's spec, with its revisions. Services' own
+databases are files in throne's state folder and need to be in its backups.
 
 ## Order of work
 
-1. Files, locked packages, edits, checks and revisions, for the jobs there are now.
-2. The supervisor, its table and tools.
+1. Files, locked packages, install rules, edits, checks and revisions.
+2. The supervisor on workerd, its table and tools.
 3. The UI and the skill.
 4. The gateway's `service` transport.
 5. The Hetzner server, as a commit of its own.
+6. Jobs with npm packages in workerd.
+
+To settle while building: how secrets for `outbound` headers reach workerd without
+being written to disk, and whether a Postgres driver works through `outbound`.
 
 The end-to-end journey is an agent's, over MCP alone: create a Hono service from
-files, call it, break it with an edit and see it put back, add a package, crash it,
-hang it, restart throne, restore a revision, stop it.
+files, store a row, break it with an edit and see it put back, add a package, crash it,
+hang it, restart throne and find the row, restore a revision, stop it. A second service
+tries what the spike tried, and must be refused.
 
 # Hetzner, the first service
 
-**It does not need a service job.** The gateway can run it over stdio now, as it
-runs `intake` and `ardia`. It makes a small first service because it is read-only
-and nothing depends on it.
+A small MCP server of our own, in workerd: read-only, sending only GET requests, and
+able to reach only `api.hetzner.cloud`. Throne adds the token, so the code never holds it.
+It lists servers, volumes, load balancers, floating and primary IPs, snapshots, backups
+and networks, and estimates their monthly cost.
 
-## Which server
+The community servers were read first:
 
-| Server                            | Finding                                                                                                                                                                                     |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `joerndyherrn/hetzner-mcp`        | Best fit. Apache-2.0; read-only by default; Cloud, Storage Boxes and Robot; cost estimate for each resource; HTTP on loopback with `/healthz`. Risks: three commits, one author, not on npm |
-| `lazyants/hetzner-mcp-server`     | Active and tested, Cloud only, about 190 tools, no read-only mode or cost report; FSL licence                                                                                               |
-| `wbf-solutions/hetzner-cloud-mcp` | Its GitHub repository answers 404. Directories describe a PHP server with SSH access                                                                                                        |
-| `hetzner-mcp` on PyPI             | PyPI answers 404 for it                                                                                                                                                                     |
-
-Fork the first at `9e4b6e7`, read all of it, run its tests in a sandbox, and pin
-the build. Its read-only mode is enforced in its tools, not in its HTTP client, so
-a Read token is the real guard.
+| Server                            | Finding                                                                                                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `joerndyherrn/hetzner-mcp`        | The closest: Apache-2.0, read-only by default, with a cost report to learn from. It is a Node program with three commits and one author, and not on npm |
+| `lazyants/hetzner-mcp-server`     | Active and tested, Cloud only, about 190 tools, no read-only mode or cost report; FSL licence                                                           |
+| `wbf-solutions/hetzner-cloud-mcp` | Its GitHub repository answers 404. Directories describe a PHP server with SSH access                                                                    |
+| `hetzner-mcp` on PyPI             | PyPI answers 404 for it                                                                                                                                 |
 
 ## Billing
 
