@@ -3,7 +3,7 @@
 // run runs the revision it started on, its packages pinned by that
 // revision's bun.lock (build.ts), so editing a job never changes a run that
 // is going.
-import { checkJobUi, type JobUi } from "@throne/protocol"
+import { checkJobUi, FORMER_NAME, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
 import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
@@ -81,6 +81,22 @@ import { job } from "throne/jobs"
 export default job({ run: (ctx) => ctx.botJob() })
 `
 
+/**
+ * A job that is a program kept running (services.ts), not one that runs and
+ * ends: its default export has `fetch`, `run` or both, or it only keeps going.
+ */
+export const ServiceSpec = S.Struct({
+  /** The loopback port its `fetch` is served on; "auto" picks one and keeps it. */
+  port: optional(S.Union([S.Number, S.Literal("auto")])),
+  /** What answers 2xx while it is well: /healthz when it has a port. */
+  health: optional(S.Struct({ http: S.String })),
+  /** Plain values for its environment; secrets go in settings.secrets. */
+  env: optional(S.Record(S.String, S.String)),
+  /** When it is started again after it ends. */
+  restart: optional(S.Literals(["always", "on_failure", "never"])),
+})
+export type ServiceSpec = typeof ServiceSpec.Type
+
 export const JobSpec = S.Struct({
   /** main.ts: `export default job({ run })`, from "throne/jobs". */
   code: S.String,
@@ -91,6 +107,8 @@ export const JobSpec = S.Struct({
   /** npm packages it imports, by name: a version or range ("^3.23"), pinned at save. */
   dependencies: optional(S.Record(S.String, S.String)),
   settings: optional(JobSettings),
+  /** Kept running, instead of run and ended. */
+  service: optional(ServiceSpec),
   /** Its own UI tab: a json-render spec or an HTML document (@throne/protocol's jobui.ts). */
   ui: optional(S.Unknown),
 })
@@ -194,7 +212,38 @@ function checkBotTarget(target: BotTarget): void {
   }
 }
 
+/** What throne sets itself, under either of its names. */
+const taken = new RegExp(`^(THRONE|${FORMER_NAME})_|^(PORT|HOST|STATE_DIR|PATH|HOME)$`, "i")
+
+function checkService(spec: JobSpec): void {
+  const { service, settings } = spec
+  if (service === undefined) return
+  if (spec.bot !== undefined) throw new SpecError("a bot's job is no service")
+  for (const name of ["timeout_seconds", "retries", "one_at_a_time"] as const) {
+    if (settings?.[name]) throw new SpecError(`a service keeps running: it takes no ${name}`)
+  }
+  const { port, health, env } = service
+  if (typeof port === "number" && !(Number.isInteger(port) && port >= 1024 && port <= 65535)) {
+    throw new SpecError('service.port is "auto" or 1024 to 65535')
+  }
+  if (health !== undefined && port === undefined) {
+    throw new SpecError("service.health needs a port to ask")
+  }
+  if (health !== undefined && !health.http.startsWith("/")) {
+    throw new SpecError('service.health.http is a path, such as "/healthz"')
+  }
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (!envNameRule.test(name) || taken.test(name)) {
+      throw new SpecError(`service.env: ${name} is throne's, or no variable's name`)
+    }
+    if (/^(op:\/\/|env:)/.test(value)) {
+      throw new SpecError(`service.env: ${name} is a secret; name it in settings.secrets`)
+    }
+  }
+}
+
 export function checkSpec(spec: JobSpec): JobSpec {
+  checkService(spec)
   if (spec.bot !== undefined) {
     checkBotTarget(spec.bot)
     spec = { ...spec, code: botTargetCode }
@@ -234,7 +283,7 @@ export function checkSpec(spec: JobSpec): JobSpec {
   ]
   if (packages.length > 0) {
     throw new SpecError(
-      `a job runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
+      `it runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
     )
   }
   for (const secret of spec.settings?.secrets ?? []) {

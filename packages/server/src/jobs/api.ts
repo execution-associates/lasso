@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
 import { type JobRunner, runLog } from "./runner.ts"
+import type { Services } from "./services.ts"
 import { shapeOf, type ShapeStep } from "./shape.ts"
 import {
   checkSpec,
@@ -22,6 +23,7 @@ import {
   mainFile,
   ScheduleConfig,
   secretsOf,
+  ServiceSpec,
   SpecError,
   starterScript,
 } from "./spec.ts"
@@ -72,6 +74,8 @@ const triggerHelp =
 export function jobActions(deps: {
   readonly store: JobStore
   readonly runner: JobRunner
+  /** What keeps the service jobs running. */
+  readonly services?: Services
   readonly alerts?: JobAlerts
   /** Who is making a job: an agent's terminal, else the person. */
   readonly owner?: () => { kind: OwnerKind; name: string }
@@ -86,7 +90,7 @@ export function jobActions(deps: {
   /** What the webhooks with these ids are called now; one that is gone is left out. */
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
 }): ReadonlyArray<ThroneAction> {
-  const { store, runner } = deps
+  const { store, runner, services } = deps
   const Auth = S.Literals(["bearer", "standard", "github"]).annotate({
     description:
       "A webhook's auth kind. bearer (the default): POST with authorization: Bearer <key>. standard: Standard Webhooks, signed with its whsec_ secret (webhook-id, webhook-timestamp within 5 minutes, webhook-signature v1,<base64 HMAC-SHA256 of id.timestamp.body>); a webhook-id seen before is refused (409). github: GitHub's X-Hub-Signature-256 (sha256=<hex HMAC-SHA256 of the body>) with its secret, set as the GitHub webhook's secret; an X-GitHub-Delivery seen before is refused (409).",
@@ -125,6 +129,8 @@ export function jobActions(deps: {
     const names = (await deps.hookNames?.(hooks.map(([, id]) => id))) ?? new Map<string, string>()
     return hooks.map(([as, id]) => ({ as, id, name: names.get(id) ?? null }))
   }
+  const serviceView = async (job: Job) =>
+    job.spec.service ? { service: (await services?.views())?.get(job.id) ?? null } : {}
   const jobView = async (ref: string) => {
     const job = await store.must(ref)
     const view = (await store.list()).find((one) => one.id === job.id)!
@@ -136,14 +142,33 @@ export function jobActions(deps: {
         shape: shape(view.id, view.revision, view.spec.code),
         imports: importsOf(view.spec.code),
         build: (await store.buildOf(job.id, job.revision)) ?? null,
+        ...(await serviceView(view)),
       },
     }
+  }
+  /**
+   * Waits for a service to come up as it now is. One that does not says why,
+   * with the end of its log; when it ran well before (`back`), that revision
+   * is made live again.
+   */
+  const cameUp = async (jobId: string, back?: number) => {
+    const job = await store.must(jobId)
+    if (!services || !job.spec.service || !job.enabled) return {}
+    const how = await services.settled(job.id, job.revision)
+    if (how === undefined || how.ok) return {}
+    const run = (await store.runs({ job: job.id, limit: 1 }))[0]
+    const log = run ? (await store.readLog(run.id, runLog)).split("\n").slice(-40).join("\n") : ""
+    if (back === undefined) return { unhealthy: { error: how.error, log } }
+    await store.promote(job.id, back, job.revision)
+    await services.settled(job.id, back)
+    return { rolled_back: { revision: job.revision, to: back, error: how.error, log } }
   }
   /** Saved and built: a revision whose packages did not install says why, and runs fail until fixed. */
   const saved = async (id: string) => {
     const job = await store.must(id)
     await runner.build(job.id, job.revision)
-    return jobView(job.id)
+    const up = await cameUp(job.id)
+    return { ...(await jobView(job.id)), ...up }
   }
   /** Builds a new revision and makes it live; when it does not build, the job stays as it was. */
   const release = async (current: Job, spec: JobSpec) => {
@@ -194,6 +219,10 @@ export function jobActions(deps: {
     description:
       'secrets: names of Settings › Connections › Secrets it reads; hooks: the webhooks it pushes to, each under the name its script has for it, {"ORDERS": "shop-orders"} by the webhook\'s name (list_webhooks), or {"ORDERS": {"name": "shop-orders", "to": {"duet": "Claude"}}} (or {"project": "<Claude project>"}, {"bot": ...}, {"agent": ...}) to make it when there is none; input: the input a run gets when none is given; one_at_a_time; timeout_seconds; retries: 0 to 10, how many times a failed run runs again by itself, as a new run (trigger_kind retry, forked_from the one that failed, attempt one more), a restart in between or not (not a cancelled or timed-out run, nor one another run started); retry_backoff_seconds: 0 to 86400, seconds before the first retry, doubled for each after (30 by default). A retry waits while a one_at_a_time job has a run going; a failed-run alert is sent only when the last try fails.',
   })
+  const Service = ServiceSpec.annotate({
+    description:
+      'Makes it a service: a program kept running, not one that runs and ends. The default export of main.ts has fetch (as a Hono app has, served on 127.0.0.1 at port), run({ secrets, input, hooks, decide, bot, log, ... }) that keeps going, or both; or there is none and the script just keeps running. port: "auto" (kept once chosen) or a number, needed for fetch; health: {http: "/healthz"} by default when it has a port, asked every 10 seconds; env: plain values; restart: "always" (default), "on_failure" or "never". It gets PORT and STATE_DIR, a folder of its own that outlives revisions. In it step only runs its fn, sleep waits, and waitFor, run and triggers are not there. enabled starts and stops it, restart_service starts it again. Saving waits until it is healthy: when an update is not, the revision before is put back and rolled_back says why, with its log.',
+  })
   const Ui = S.NullOr(S.Unknown).annotate({
     description:
       "The job's UI tab: {spec: a json-render spec} or {html: a whole document}; null removes it (update_job).",
@@ -202,15 +231,18 @@ export function jobActions(deps: {
     action({
       name: "list_jobs",
       description:
-        "Throne's jobs: each one's name, whether it is on, its script, its triggers with when each next fires, and its last five runs.",
+        "Throne's jobs: each one's name, whether it is on, its script, its triggers with when each next fires, its last five runs, and how a service is (service: state, since, port, restarts, last_exit).",
       method: "GET",
       path: "jobs",
-      run: async () => ({
-        jobs: (await store.list()).map((job) => ({
+      run: async () => {
+        const up = await services?.views()
+        const jobs = (await store.list()).map((job) => ({
           ...job,
+          ...(job.spec.service ? { service: up?.get(job.id) ?? null } : {}),
           shape: shape(job.id, job.revision, job.spec.code),
-        })),
-      }),
+        }))
+        return { jobs }
+      },
     }),
     action({
       name: "get_job",
@@ -233,20 +265,23 @@ export function jobActions(deps: {
         files: optional(Files),
         dependencies: optional(Dependencies),
         settings: optional(Settings),
+        service: optional(Service),
         ui: optional(Ui),
         enabled: optional(S.Boolean),
         check: optional(Check),
       }),
-      run: guarded(async ({ code, files, dependencies, settings, ui, check, ...rest }) => {
+      run: guarded(async ({ code, files, dependencies, settings, service, ui, check, ...rest }) => {
         const who = owner()
         const text = written({ [mainFile]: starterScript }, code, files)
         const spec: JobSpec = {
           ...text,
           ...(dependencies === undefined ? {} : { dependencies }),
           ...(settings === undefined ? {} : { settings }),
+          ...(service === undefined ? {} : { service }),
           ...(ui === undefined || ui === null ? {} : { ui: ui as JobUi }),
         }
         if (check === true) return checked(spec)
+        await services?.checkPort(service?.port)
         const job = await store.create({
           ...rest,
           spec: settings === undefined ? spec : { ...spec, settings: await bound(settings) },
@@ -284,6 +319,7 @@ export function jobActions(deps: {
           }),
         ),
         settings: optional(Settings),
+        service: optional(Service),
         ui: optional(Ui),
         check: optional(Check),
       }),
@@ -296,6 +332,7 @@ export function jobActions(deps: {
           edits,
           revision,
           settings,
+          service,
           ui,
           check,
           ...patch
@@ -313,7 +350,7 @@ export function jobActions(deps: {
           if (bot && (text.code !== current.spec.code || text.files !== undefined)) {
             throw new JobError("a bot job's script is throne's: it fires its bot", 422)
           }
-          const changes = [code, files, dependencies, edits, settings, ui].some(
+          const changes = [code, files, dependencies, edits, settings, service, ui].some(
             (one) => one !== undefined,
           )
           const { files: _files, ui: hadUi, ...kept } = current.spec
@@ -323,9 +360,18 @@ export function jobActions(deps: {
             ...text,
             ...(dependencies === undefined ? {} : { dependencies }),
             ...(settings === undefined ? {} : { settings }),
+            ...(service === undefined ? {} : { service }),
             ...(nextUi === undefined ? {} : { ui: nextUi }),
           }
           if (check === true) return checked(next)
+          if (service && !current.spec.service) {
+            const { triggers } = (await store.list()).find((one) => one.id === current.id)!
+            if (triggers.length > 0) {
+              throw new JobError("nothing fires a service: remove its triggers first", 409)
+            }
+          }
+          await services?.checkPort(service?.port, current.id)
+          const was = (await services?.views())?.get(current.id)
           if (changes) {
             const hooks = await bound(settings, current.spec)
             const rejected = await release(
@@ -335,7 +381,12 @@ export function jobActions(deps: {
             if (rejected) return { ...(await jobView(current.id)), rejected }
           }
           if (Object.keys(patch).length > 0) await store.update(current.id, patch)
-          return jobView(current.id)
+          const well = changes && current.enabled && was?.state === "healthy"
+          const up =
+            changes || (patch.enabled === true && !current.enabled)
+              ? await cameUp(current.id, well ? current.revision : undefined)
+              : {}
+          return { ...(await jobView(current.id)), ...up }
         },
       ),
     }),
@@ -374,19 +425,39 @@ export function jobActions(deps: {
       run: guarded(async ({ job, revision }) => {
         const current = await store.must(job)
         const rejected = await release(current, await store.specAt(current.id, Number(revision)))
-        return { ...(await jobView(current.id)), ...(rejected ? { rejected } : {}) }
+        const up = rejected ? { rejected } : await cameUp(current.id)
+        return { ...(await jobView(current.id)), ...up }
       }),
     }),
     action({
       name: "delete_job",
       description:
-        "Delete a job with its triggers and its runs' history. Refused while a run is going.",
+        "Delete a job with its triggers and its runs' history, and a service's data. Refused while a run is going or a service is on.",
       method: "DELETE",
       path: "jobs/:job",
       input: S.Struct({ job: S.String }),
       run: guarded(async ({ job }) => {
+        const found = await store.must(job)
+        if (found.spec.service && found.enabled) {
+          throw new JobError(`${found.name} is a service that is on: turn it off first`, 409)
+        }
         await store.remove(job)
+        await services?.forget(found.id)
         return { deleted: job }
+      }),
+    }),
+    action({
+      name: "restart_service",
+      description:
+        "Stop a service job and start it again, and wait until it is healthy; a changed secret takes effect so. unhealthy says why when it does not come up.",
+      method: "POST",
+      path: "jobs/:job/restart",
+      input: S.Struct({ job: S.String }),
+      run: guarded(async ({ job }) => {
+        if (!services) throw new JobError("this throne does not run services", 503)
+        const { id } = await services.restart(job)
+        const up = await cameUp(id)
+        return { ...(await jobView(id)), ...up }
       }),
     }),
     action({

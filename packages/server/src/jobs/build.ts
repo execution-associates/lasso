@@ -133,7 +133,9 @@ export async function buildRevision(
   )
   writeFileSync(
     join(dir, starterFile),
-    `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
+    spec.service
+      ? `import * as main from "./main.ts"\nimport { __serve } from "${sdkPackage}/jobs"\nawait __serve(main.default)\n`
+      : `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(

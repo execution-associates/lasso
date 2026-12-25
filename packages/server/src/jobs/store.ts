@@ -420,7 +420,12 @@ export class JobStore {
   async remove(ref: string): Promise<void> {
     const job = await this.must(ref)
     if ((await this.live()).some((run) => run.job_id === job.id)) {
-      throw new JobError(`${job.name} has a run going; cancel it first`, 409)
+      throw new JobError(
+        job.spec.service
+          ? `${job.name} is running; turn it off first`
+          : `${job.name} has a run going; cancel it first`,
+        409,
+      )
     }
     await this.db.tx(async () => {
       await this.db.run(
@@ -502,6 +507,7 @@ export class JobStore {
     auth: HookAuth = "bearer",
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
+    if (job.spec.service) throw new JobError(`${job.name} is a service: nothing fires it`, 409)
     const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
     const next = kind === "schedule" ? nextOf(config as ScheduleConfig, at) : null

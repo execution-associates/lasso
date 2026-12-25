@@ -292,6 +292,33 @@ async function restartKeepsRuns(s: System) {
   const { base, page } = s
   const getRun = async (id: string) =>
     await s.tool<{ run: Run; output: unknown }>("get_run", { run: id })
+  // A service, with a page of its own and data to keep.
+  const greet = `import { existsSync, readFileSync, writeFileSync } from "node:fs"
+const kept = process.env.STATE_DIR + "/starts"
+writeFileSync(kept, (existsSync(kept) ? readFileSync(kept, "utf8") : "") + "x")
+export default { fetch: () => Response.json({ pid: process.pid, starts: readFileSync(kept, "utf8") }) }
+`
+  type Up = { job: { service: { state: string; port: number } } }
+  const up = (
+    await s.tool<Up>("create_job", { name: "greet", code: greet, service: { port: "auto" } })
+  ).job.service
+  assert.equal(up.state, "healthy")
+  const greeted = async () =>
+    (await (await fetch(`http://127.0.0.1:${up.port}/healthz`)).json()) as {
+      pid: number
+      starts: string
+    }
+  const before = await greeted()
+  await page.goto(`${base}/jobs`)
+  await page.waitForFunction(() => document.querySelector('a[aria-label^="greet: up "]') !== null)
+  await page.goto(`${base}/jobs/greet`)
+  await page.waitForSelector(".job-restart")
+  await page.click(".job-restart")
+  const pressed = await s.until(async () => {
+    const now = await greeted().catch(() => undefined)
+    return now && now.pid !== before.pid ? now : undefined
+  }, "the service to restart from its page")
+  assert.equal(pressed.starts, "xx")
   const cutDir = join(s.home, "cut")
   const flakyDir = join(s.home, "flaky")
   await mkdir(cutDir, { recursive: true })
@@ -325,6 +352,13 @@ async function restartKeepsRuns(s: System) {
   const stopping = Date.now()
   process.kill(-pgid, "SIGTERM")
   await s.restart()
+
+  const again = await s.until(async () => {
+    const now = await greeted().catch(() => undefined)
+    return now && now.pid !== pressed.pid ? now : undefined
+  }, "the service to be back after the restart, at its port")
+  assert.equal(again.starts, "xxx")
+  assert.throws(() => process.kill(pressed.pid, 0), "the one before the restart is gone")
 
   const resumed = await s.until(async () => {
     const got = await getRun(cut.id)

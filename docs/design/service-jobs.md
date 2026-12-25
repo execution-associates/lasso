@@ -21,11 +21,13 @@ wrapper `supervise` from `commands.ts`. It does not go through DBOS.
 
 Agents are trusted. The npm packages they install are not. So:
 
-| Code                    | Runs in                                     |
-| ----------------------- | ------------------------------------------- |
-| A service               | workerd, always                             |
-| A job with npm packages | workerd                                     |
-| A job without them      | Plain Bun, as now, with the shell and files |
+| A job or service  | Runs in                                              |
+| ----------------- | ---------------------------------------------------- |
+| With npm packages | workerd, without the shell or files                  |
+| Without them      | Plain Bun as throne's user, with the shell and files |
+
+The packages decide, so nobody picks a sandbox. Adding the first package to a service
+moves it into workerd, and is refused when its files use what workerd lacks.
 
 [workerd](https://github.com/cloudflare/workerd) is the runtime behind Cloudflare
 Workers. It is one binary for Linux and macOS, so throne needs no container system.
@@ -79,7 +81,21 @@ This rule covers what throne installs. An agent can still run `bun install` in a
 }
 ```
 
-- `main.ts` exports a Worker: `export default app` for a Hono app.
+- `main.ts` exports a default with `fetch`, as a Hono app is, which throne serves on
+  `port`. In plain Bun it may instead be any program that keeps running, with no port:
+  one that listens to a stream, say.
+
+These are for plain Bun:
+
+- Its secrets (`settings.secrets`) and `env` are environment variables. It may read files,
+  run commands and reach any host.
+- It keeps its data in the folder `STATE_DIR` names, `<state>/services/<job>/`, which
+  outlives revisions and restarts.
+- Throne serves `fetch` on loopback. A program that opens a port itself has to do the
+  same; one found listening more widely is stopped, and its log says why.
+
+These are for workerd:
+
 - `objects` names its Durable Object classes, each with its own SQLite database, bound
   under the class's name. Data is in `<state>/services/<job>/`. It outlives revisions
   and restarts, and is deleted only with the job.
@@ -88,14 +104,21 @@ This rule covers what throne installs. An agent can still run `bun install` in a
   secret that throne fills in outside the service.
 - `settings.secrets` still gives a secret to the code itself, when a header will not do.
   Any package in the service can then read it.
-- `env` holds plain values. An `op://` or `env:` value is refused.
 - `memory_mb` is 128 by default.
+
+These are for both:
+
+- `env` holds plain values. An `op://` or `env:` value is refused.
 - `port` is `auto` or a number, always on loopback. An `auto` port is chosen once and
   kept. Two services may not have the same one.
-- `health` is `{http: path}`, by default `/healthz`. It is checked every 10 seconds with
+- `health` is `{http: path}`, by default `/healthz` with a port. Without a port, a live
+  process is enough. It is checked every 10 seconds with
   a 5 second timeout.
 - `restart` is `always` (the default), `on_failure` or `never`.
-- A service takes no triggers, input, retries or timeout.
+- A service takes no triggers, retries or timeout.
+- In plain Bun, `main.ts` may also be written with the jobs' SDK, `job({ run })`. Its
+  `run` keeps going, with `secrets`, `hooks`, `decide`, `bot` and `settings.input` as in a
+  job. Nothing is replayed: `step` only runs its function and `sleep` only waits.
 
 Programs in other languages, and programs already on disk, are not services in this
 version. They would bring unsandboxed packages with them.
@@ -135,12 +158,12 @@ throne's MCP tools alone, and learn from each answer whether it worked.
 | Restart                | `restart_service` (new)                                                                                                    |
 | Undo                   | `list_job_revisions` (new), then `restore_job_revision` (new), which makes an old revision the newest with the lock it had |
 
-- **The answer says how it went.** Saving a service waits up to 60 seconds and
+- **The answer says how it went.** Saving a service waits up to 30 seconds and
   answers its state, port, installed packages, and the end of its log when it is not
   healthy. An agent need not poll.
 - **A bad update undoes itself.** The new revision is built while the old one runs.
   Then the old one stops and the new one starts, a gap of a few seconds. If it is not
-  healthy within 60 seconds, the last healthy revision is started again, and the
+  healthy within 30 seconds, the last healthy revision is started again, and the
   answer says so. The database is not put back: a schema change must suit both.
 - **Two agents do not overwrite each other.** `update_job` takes the `revision` it
   was written against and is refused when that is no longer the newest.
@@ -159,9 +182,9 @@ bot may not. A job's card names who made it, and a service's lists what it may r
   run's: masked, the latest 1 MB, kept 30 days after it ends.
 - The first restart comes after 1 second, doubled each time up to 60. A minute of
   good health resets it.
-- Each service is a workerd process of its own, so one that hangs holds up no other.
+- Each service is a process of its own, so one that hangs holds up no other.
 - Three failed health checks in a row restart it. Checks count from its first
-  pass, or 60 seconds after its start.
+  pass, or 30 seconds after its start.
 - Five failures in ten minutes make it `failing`. That sends one alert through the
   job's alert rules, and throne keeps trying every 60 seconds.
 - A stop is SIGTERM to its process group, then SIGKILL after 10 seconds.
@@ -205,11 +228,14 @@ databases are files in throne's state folder and need to be in its backups.
 ## Order of work
 
 1. Files, locked packages, install rules, edits, checks and revisions.
-2. The supervisor on workerd, its table and tools.
+2. The supervisor, its table and tools, for services in plain Bun.
 3. The UI and the skill.
-4. The gateway's `service` transport.
-5. The Hetzner server, as a commit of its own.
+4. workerd, with locked packages, for services.
+5. The gateway's `service` transport, then the Hetzner server as a commit of its own.
 6. Jobs with npm packages in workerd.
+
+After that, and with an approval of its own, the triage jobs that loop for five minutes at
+a time can become services in plain Bun.
 
 To settle while building: how secrets for `outbound` headers reach workerd without
 being written to disk, and whether a Postgres driver works through `outbound`.

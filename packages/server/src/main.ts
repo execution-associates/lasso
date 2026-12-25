@@ -35,6 +35,7 @@ import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./job
 import { botJobActions } from "./jobs/bot-api.ts"
 import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner } from "./jobs/runner.ts"
+import { Services } from "./jobs/services.ts"
 import type { JobSettings } from "./jobs/spec.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
@@ -956,6 +957,14 @@ const jobRunner = new JobRunner({
   log: (line) => console.log(line),
 })
 const jobClock = new JobClock(jobStore, jobRunner)
+const services = new Services({
+  store: jobStore,
+  runner: jobRunner,
+  root: join(stateDir(), "services"),
+  held: () => runsLoops && !shuttingDown && runner.held(),
+  failing: (run) => jobAlerts.ended(run),
+  log: (line) => console.log(line),
+})
 // Every listener's job webhooks (jobs/hook.ts) share one rate limit a trigger.
 // Its `started` is told of each run a webhook starts, with the run's id and body.
 const hookDeps: HookDeps = {
@@ -1031,6 +1040,7 @@ if (runsLoops) {
   // Nothing starts while throne shuts down: throne's own starts are refused
   // then (the worker drains), and a refused start ends its run as never started.
   setInterval(() => !shuttingDown && void jobClock.tick(), 1000).unref()
+  setInterval(() => !shuttingDown && void services.tick(), 1000).unref()
   setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.
   const working = new Set<string>()
@@ -1061,6 +1071,7 @@ await buildLayer(
     outbound?.abort()
     await Promise.allSettled([
       commands.stop(),
+      services.close(),
       eventDelivery?.stop(),
       subscriptions?.stop(),
       docs.close().catch(() => console.error("Doc shutdown failed")),
@@ -1853,6 +1864,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   ...jobActions({
     store: jobStore,
     runner: jobRunner,
+    services,
     alerts: jobAlerts,
     hooks: hookDeps,
     bind: bindHooks,
