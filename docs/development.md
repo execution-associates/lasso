@@ -1984,6 +1984,49 @@ which also reads recent events and can change delivery. Treat state and events
 as data. A page never asks. Anything the agent needs from the person goes
 through `ask_user`. See `mod/skills/panes/SKILL.md` for examples.
 
+### Throne in Claude
+
+`open_throne` shows throne's own UI beside a conversation on claude.ai or in the
+Claude desktop app, as an MCP App of the throne connector: Claude reads the view
+`ui://throne/app.html` and opens it in its side panel (`_meta.ui.preferredDisplayMode`,
+Claude's own extension). The tool and the view are on the Access listener's `/mcp`
+only (`appTools`, `appViews`; `serveMcp`'s `views`).
+
+- The page is `packages/ui/src/embed`, built by every build of the UI into one
+  file, `dist/claude.html` (`claudePage`, `vite.config.ts`), since its sandbox
+  loads nothing from throne. `main.ts` there mounts the same App with its routes in
+  the hash. Claude has taken a page of 5 MB; this one is about 4.7 MB.
+- Everything it asks of throne is a call of one tool, `throne_app`
+  (`app-bridge.ts`), over the connector the person is signed in to. Nothing is
+  opened to the internet for it. `shims.ts` puts `fetch`, `EventSource` and
+  `WebSocket` for the page's own origin over it, so the rest of the UI asks as it
+  does everywhere. `media.ts` does the same for pictures, whose addresses are
+  attributes. The server answers with the Access listener's own routes, `/api` and
+  `/fonts` only, and the three sockets through a `Peer`.
+- A request is one call. Streams and sockets share a long poll a page (`poll`) and
+  ordered batches (`send`); a round trip through Claude is about half a second, so
+  a terminal lags by that much. What a page has not taken is bounded, and a page
+  that stops asking for 90 seconds is let go. A restart of throne closes all of it
+  and the UI opens it again.
+- `throne_app` wants a ticket (`app-tickets.ts`), which `open_throne` answers only in
+  its result's `_meta`: Claude gives that to the page and leaves it out of what the
+  model reads. Marking a tool for the app only is a hint, and without the ticket a
+  model could reach what `notActions` keeps from tools. Claude Code does write
+  `_meta` into a session's transcript, so there the hint is what holds. A ticket is one person's, and ends 30 minutes
+  after its page last asked.
+- Frames (a page an agent opened, a job's UI, a PDF) cannot load there and give way
+  to a link to throne, as links that leave the page do. Backdrops and push
+  notifications are off.
+
+A Claude Code session on the person's own machine (Remote Control) shows no
+connector's panel. A claude.ai artifact opens beside one, and can hold the same
+view: a page that declares the capability
+`{mcp: {servers: [{server: "Throne", tools: ["open_throne", "throne_app"]}]}}` and calls
+`(await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {}})`.
+The person allows it once, and gives it throne whole by that, so it stays private to them.
+
+`packages/server/e2e/claude-view.ts` is its journey, with a stand-in for Claude.
+
 ### Sharing Pages and Docs
 
 Settings › Connections › Cloudflare lists the Access account from Server and accounts in `cf_accounts`.

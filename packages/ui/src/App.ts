@@ -252,6 +252,7 @@ import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
+import { inClaude } from "./embed/marker.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
@@ -6097,7 +6098,7 @@ export const App = Html.component({
     const inside = place.kind === "agent" || place.kind === "bot"
     const prefs = prefsOf(model, theme)
     const wallpaper =
-      prefs.backdrop === "none"
+      prefs.backdrop === "none" || inClaude()
         ? undefined
         : theme.wallpapers.find((one) => one.id === prefs.backdrop)
     // The backdrop across the whole window: plates see-through, the scrim raised as text needs.

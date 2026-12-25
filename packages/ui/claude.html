@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100..700;1,100..700&family=JetBrains+Mono:wght@100..800&family=Space+Grotesk:wght@300..700&family=Space+Mono:wght@400;700&display=swap"
+    />
+    <title>throne</title>
+    <style>
+      #say {
+        position: fixed;
+        inset: auto 0 0;
+        z-index: 1000;
+        margin: 0;
+        padding: 16px;
+        font:
+          14px/1.5 "IBM Plex Sans",
+          system-ui,
+          sans-serif;
+        color: CanvasText;
+        background: Canvas;
+      }
+      #say[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <p id="say" role="status">Opening throne…</p>
+    <script type="module" src="/src/embed/main.ts"></script>
+  </body>
+</html>
