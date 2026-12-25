@@ -1,4 +1,14 @@
+import { rename } from "node:fs/promises"
 import db from "mime-db/db.json"
+
+// Written aside and renamed into place: the journeys' build of throne runs
+// this while the share's own tests and the server read the last one, and a
+// file rewritten in place is read cut short.
+async function put(path: string, content: string) {
+  const aside = `${path}.${process.pid}`
+  await Bun.write(aside, content)
+  await rename(aside, path)
+}
 const types: Record<string, string> = {}
 for (const { extensions } of Object.values(db) as { extensions?: string[] }[]) {
   for (const ext of extensions ?? [])
@@ -29,8 +39,8 @@ const worker = await bundle("worker/index.ts", {
   SHELL_HTML: JSON.stringify(html),
   CONTENT_TYPES: JSON.stringify(types),
 })
-await Bun.write("dist/worker.mjs", worker)
-await Bun.write(
+await put("dist/worker.mjs", worker)
+await put(
   "dist/manifest.json",
   JSON.stringify(
     {
