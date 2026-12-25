@@ -3280,9 +3280,17 @@ export const App = Html.component({
       case "ClosedMeeting":
         return $.set({ ...model, meetingOpen: false })
       case "LoadedUsage":
-        return $.set(withWorld({ usage: message.usage, usageAvailable: "present" }))
+        return $.set(
+          withWorld({
+            usage: message.usage,
+            usageAvailable: "present",
+            host: message.host ?? null,
+          }),
+        )
       case "LostUsage":
-        return message.absent ? $.set(withWorld({ usageAvailable: "absent", usage: [] })) : model
+        return message.absent
+          ? $.set(withWorld({ usageAvailable: "absent", usage: [], host: null }))
+          : model
       case "LoadedAsks": {
         if (message.rev !== world.askRev) return model
         const read = openedAsk(

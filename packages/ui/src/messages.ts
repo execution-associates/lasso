@@ -17,7 +17,7 @@ import { Ask } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
-import { UsageProvider } from "./domain/world.ts"
+import { UsageProvider, HostStats } from "./domain/world.ts"
 import { Appearance, ChatFile, SessionCommand } from "./model.ts"
 import { AppRoute } from "./routes.ts"
 import { AnswerFileEvent } from "./now/answerFiles.ts"
@@ -161,7 +161,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   LoadedProviders: { providers: Schema.Array(Provider) },
   LoadedMachines: { machines: Schema.Array(Machine) },
   LoadedChanges: { address: Schema.String, changes: Changes },
-  LoadedUsage: { usage: Schema.Array(UsageProvider) },
+  LoadedUsage: {
+    usage: Schema.Array(UsageProvider),
+    host: Schema.optionalKey(HostStats),
+  },
   LostUsage: { absent: Schema.Boolean },
   /** The next meeting, or none coming; lost when the calendar could not be read, absent when none is set up. */
   LoadedMeeting: { meeting: Schema.NullOr(Meeting) },
