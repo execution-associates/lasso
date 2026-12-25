@@ -1845,6 +1845,28 @@ describe("an agent's Changes", () => {
   )
 })
 
+describe("an alert of throne's own", () => {
+  it.effect("reads as an alert, with Dismiss and nothing to answer", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, undefined, [
+        ask("a1", 0, {
+          bot: "",
+          alert: true,
+          options: [],
+          allow_other: false,
+          agent: { address: "", title: "Throne", source: "tool" },
+        }),
+      ])
+      s.expectMount(NowCarousel({ index: 0 }))
+      const card = Locator.attr("data-alert", "")
+      s.expect(card).toHaveText(/Alert/)
+      s.expect(Locator.attr("aria-label", "Alert from Throne")).toExist()
+      s.expect(Locator.inside(card, button("Dismiss Throne's alert"))).toExist()
+      s.expect(Locator.inside(card, HtmlLocator.role("textbox"))).toBeAbsent()
+    }),
+  )
+})
+
 describe("an agent's Asks tab", () => {
   it.effect("is there while it has an ask open, answers it, and goes once none are", () =>
     Effect.gen(function* () {

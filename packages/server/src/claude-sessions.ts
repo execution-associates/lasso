@@ -63,8 +63,30 @@ export async function claudeLogin(
   }
 }
 
-const loginExpired =
-  "titan's Claude login has expired or was refused: sign in again with `claude /login` on titan"
+/**
+ * What a 401 or 403 says: the status and the API's own reason, never the token.
+ * A session limited to its person's trusted devices refuses this sender with a
+ * working login (`untrusted_device`), which signing in again would not change.
+ */
+async function refusal(answer: Response, login: DuetLogin): Promise<string> {
+  let text = (await answer.text().catch(() => "")).replaceAll(login.token, "[token]")
+  if (login.trustedDevice) text = text.replaceAll(login.trustedDevice, "[token]")
+  let reason = text
+  try {
+    const { error } = JSON.parse(text) as { error?: Record<string, unknown> }
+    const parts = [error?.["type"], error?.["resource"], error?.["reason"], error?.["message"]]
+    reason = parts.filter((one) => typeof one === "string").join(": ") || text
+  } catch {
+    // Not JSON: its text is the reason.
+  }
+  reason = reason.replace(/\s+/g, " ").trim().slice(0, 300)
+  const said = `HTTP ${answer.status}${reason ? ` ${reason}` : ""}`
+  if (/untrusted_device|trusted device/i.test(text))
+    return `this Claude session takes messages only from a trusted device, and did not take titan for one (${said})`
+  if (answer.status === 401 || /token\b.*\b(expired|revoked)/i.test(text))
+    return `titan's Claude login was refused (${said}): sign in again with \`claude /login\` on titan`
+  return `Claude refused titan's request (${said})`
+}
 
 /** An attribute's value inside the envelope: no quotes, angle brackets or line breaks. */
 const attr = (value: string) =>
@@ -128,8 +150,9 @@ export function claudeSessions(deps: SessionsDeps) {
         )
       throw new DuetAway(`Claude's sessions API could not be reached: ${why}`, 502)
     }
-    // 401 is the login; 403 is a refusal by the API (such as an untrusted device) that apiError reports.
-    if (answer.status === 401) throw new DuetAway(loginExpired, 503)
+    // Either is kept as away, so nothing waiting is given up on, and says what it was.
+    if (answer.status === 401 || answer.status === 403)
+      throw new DuetAway(await refusal(answer, signed), 503)
     return answer
   }
 

@@ -763,7 +763,7 @@ export const DoneRows = (
               undoable(ask, model.now) &&
                 rowAction(
                   "Undo",
-                  `Undo dismissing ${askerOf(ask)}'s question`,
+                  `Undo dismissing ${askerOf(ask)}'s ${ask.alert ? "alert" : "question"}`,
                   AppMessage.ClickedReopenAsk({ id: ask.id }),
                 ),
             ),

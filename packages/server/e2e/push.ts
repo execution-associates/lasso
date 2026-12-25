@@ -228,6 +228,49 @@ export async function run(s: System) {
     })
     assert.equal(direct.session, "session_duet")
     assert.ok(to("session_duet").some((one) => one.text.includes("a curlew")))
+
+    // A session that stops taking throne's messages: what waits too long is told
+    // as an alert, which says why, asks nothing and is only dismissed.
+    claude.untrusted = true
+    const { webhooks } = await s.tool<{ webhooks: Array<{ id: string; name: string }> }>(
+      "list_webhooks",
+      {},
+    )
+    await s.tool("test_push", { id: webhooks.find((one) => one.name === "Doors")!.id })
+    const database = new Bun.SQL(s.database)
+    try {
+      await s.until(
+        async () => {
+          // The half hour it has to wait, passed.
+          const aged = await database`UPDATE push_deliveries SET waiting_since=0
+            WHERE state='waiting' AND error LIKE '%trusted device%' RETURNING id`
+          return aged.length > 0
+        },
+        "the refused push waiting",
+        45_000,
+      )
+    } finally {
+      await database.close()
+    }
+    interface Entry {
+      from: string
+      ask_id: string
+      why: string
+      options: unknown[]
+    }
+    const alert = await s.until(
+      async () =>
+        (await s.tool<{ items: Entry[] }>("inbox", {})).items.find((one) => one.from === "alert"),
+      "the alert in the Inbox",
+      90_000,
+    )
+    assert.ok(alert.why.includes("HTTP 403") && alert.why.includes("trusted device"))
+    assert.deepEqual(alert.options, [])
+    await assert.rejects(s.tool("inbox_answer", { ask_id: alert.ask_id, other: "OK" }))
+    await page.goto(s.base)
+    await page.waitForSelector("[data-alert]")
+    assert.equal(await page.$("[data-alert] textarea"), null)
+    await s.tool("inbox_drop", { ask_id: alert.ask_id })
   } finally {
     await claude.stop()
   }
@@ -476,7 +519,7 @@ export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "aga
 /** Claude's sessions API, stood in for: a project and a Duet channel whose names differ by capitals. */
 async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
-  const state = { got, refused: 0, stop: () => server.stop(true) }
+  const state = { got, refused: 0, untrusted: false, stop: () => server.stop(true) }
   const project = {
     id: "chan_ticket",
     name: "Ticket 500",
@@ -524,6 +567,17 @@ async function claudeStandIn(s: System) {
         state.refused++
         return new Response("busy", { status: 500 })
       }
+      if (to === "session_duet" && state.untrusted)
+        return Response.json(
+          {
+            error: {
+              type: "permission_error",
+              resource: "untrusted_device",
+              message: "elevated session requires a trusted device",
+            },
+          },
+          { status: 403 },
+        )
       const { events } = (await request.json()) as {
         events: Array<{ message: { content: string } }>
       }

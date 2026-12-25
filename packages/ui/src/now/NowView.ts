@@ -209,13 +209,15 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
         kind: "secondary",
         label: "Undo",
         hook: "line-reopen",
-        ariaLabel: `Undo dismissing ${asker}'s question`,
+        ariaLabel: `Undo dismissing ${asker}'s ${ask.alert ? "alert" : "question"}`,
       }).on("click", AppMessage.ClickedReopenAsk({ id: ask.id }))
-    : h.a
-        .class("line-open", buttonClass("secondary"))
-        .attr("href", href(doneAskRoute(ask)))
-        .attr("aria-label", ask.agent === undefined ? `Open ${asker}'s chat` : `Open ${asker}`)
-        .children(ask.agent === undefined ? "Open chat" : "Open agent")
+    : ask.alert
+      ? false
+      : h.a
+          .class("line-open", buttonClass("secondary"))
+          .attr("href", href(doneAskRoute(ask)))
+          .attr("aria-label", ask.agent === undefined ? `Open ${asker}'s chat` : `Open ${asker}`)
+          .children(ask.agent === undefined ? "Open chat" : "Open agent")
   return Row(h, {
     key: doneKey(item),
     hook: "line line-done line-ask",

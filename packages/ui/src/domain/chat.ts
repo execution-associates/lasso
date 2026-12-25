@@ -64,6 +64,8 @@ export const Ask = Schema.Struct({
     }),
   ),
   created_at: Schema.String,
+  /** Throne's own notice, not a question: nothing to answer, only Dismiss. */
+  alert: Schema.optionalKey(Schema.Boolean),
   /**
    * An agent's ask (throne's own, not chat's): the terminal that asked, its
    * title then, its page, and what filed it (`tool`: ask_user; `hook`: the
