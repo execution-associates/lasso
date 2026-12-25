@@ -75,6 +75,8 @@ export const JobSpec = Schema.Struct({
   bot: Schema.optionalKey(Schema.Struct({ bot: Schema.String, name: Schema.String })),
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   settings: Schema.optionalKey(JobSettings),
+  /** A program kept running, not one that runs and ends. */
+  service: Schema.optionalKey(Schema.Unknown),
   /** Its own UI tab: {spec} (json-render) or {html} (@throne/protocol's jobui.ts). */
   ui: Schema.optionalKey(Schema.Unknown),
 })
@@ -102,6 +104,18 @@ export const ShapeStep = Schema.Struct({
 })
 export type ShapeStep = typeof ShapeStep.Type
 
+/** How a service job stands (packages/server/src/jobs/services.ts). */
+export const ServiceView = Schema.Struct({
+  state: Schema.Literals(["starting", "healthy", "unhealthy", "backing_off", "failing", "stopped"]),
+  since: Schema.Number,
+  run: Schema.NullOr(Schema.String),
+  port: Schema.NullOr(Schema.Number),
+  restarts: Schema.Number,
+  last_exit: Schema.NullOr(Schema.String),
+  next_start: Schema.NullOr(Schema.Number),
+})
+export type ServiceView = typeof ServiceView.Type
+
 export const JobView = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -116,6 +130,8 @@ export const JobView = Schema.Struct({
   triggers: Schema.Array(Trigger),
   recent: Schema.Array(RunSummary),
   next_fire: Schema.NullOr(Schema.Number),
+  /** A service job's; null before throne first looked at it. */
+  service: Schema.optionalKey(Schema.NullOr(ServiceView)),
   shape: Schema.optionalKey(Schema.Array(ShapeStep)),
   /** get_job's: the secrets it reads, the packages it imports, how its revision built. */
   secrets: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -209,7 +225,16 @@ const at = (name: string) => `/api/jobs/${encodeURIComponent(name)}`
 const runAt = (id: string) => `/api/runs/${encodeURIComponent(id)}`
 
 const Jobs = Schema.Struct({ jobs: Schema.Array(JobView) })
-const OneJob = Schema.Struct({ job: JobView })
+/** A change that did not build: the job is as it was. */
+const Rejected = Schema.Struct({ error: Schema.String })
+const OneJob = Schema.Struct({
+  job: JobView,
+  rejected: Schema.optionalKey(Rejected),
+  /** A service's change that did not come up well: the revision before is back. */
+  rolled_back: Schema.optionalKey(Rejected),
+  /** A service that did not come up well, and stays so. */
+  unhealthy: Schema.optionalKey(Rejected),
+})
 const Runs = Schema.Struct({ runs: Schema.Array(RunSummary) })
 const OneRun = Schema.Struct({ run: RunSummary })
 const Log = Schema.Struct({ log: Schema.String })
@@ -241,6 +266,8 @@ export interface JobChange {
 export const createJob = (body: JobChange & { readonly name: string }) =>
   read(OneJob)("POST", "/api/jobs", body)
 export const updateJob = (name: string, body: JobChange) => read(OneJob)("PATCH", at(name), body)
+/** Stops a service and starts it again; answers once it is healthy, or is not. */
+export const restartService = (name: string) => read(OneJob)("POST", `${at(name)}/restart`, {})
 export const deleteJob = (name: string) => read(Anything)("DELETE", at(name))
 export const runJob = (name: string, input?: unknown) =>
   read(OneRun)("POST", `${at(name)}/runs`, input === undefined ? {} : { input })

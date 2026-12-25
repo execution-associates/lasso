@@ -215,6 +215,17 @@ export interface JobDefinition<I = unknown, O = unknown> {
   readonly run: (context: Context<I>) => Promise<O> | O
 }
 
+/**
+ * What a service's main.ts may export as its default: `fetch`, served on its
+ * port (a Hono app is one), `run`, or both. In a service `run` keeps going, and
+ * nothing is replayed: step only runs its fn, sleep only waits, and waitFor,
+ * run, botJob and a map over a job are not there.
+ */
+export interface ServiceDefinition {
+  readonly fetch?: (request: Request) => Response | Promise<Response>
+  readonly run?: (context: Context) => unknown
+}
+
 /** A job: what main.ts exports as its default. */
 export function job<I = unknown, O = unknown>(
   definition: JobDefinition<I, O>,
@@ -322,11 +333,29 @@ async function pool<A>(
 
 /** Starts the run: what throne's starter file calls with main.ts's default export. */
 export async function __start(definition: JobDefinition): Promise<never> {
+  return begin(definition, false)
+}
+
+/** Starts a service: its `fetch` served on loopback, its `run` begun; it ends only if run throws or answers. */
+export async function __serve(definition: ServiceDefinition | undefined): Promise<void> {
+  if (typeof definition?.fetch === "function") {
+    const serve = definition.fetch.bind(definition)
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: Number(env("PORT")),
+      fetch: (request) => serve(request),
+    })
+  }
+  if (typeof definition?.run === "function") await begin(definition as JobDefinition, true)
+}
+
+async function begin(definition: JobDefinition, service: boolean): Promise<never> {
   const url = env("THRONE_URL")
   const token = env("THRONE_JOB_TOKEN")
   const runId = env("THRONE_RUN_ID")
   let inFlight = 0
   let suspended = 0
+  let served = 0
   // Every branch has finished or stopped to wait: the script stops here. Looked
   // at once the script has gone on from what it was just told: it may call again.
   const settle = () =>
@@ -419,6 +448,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
     })
   /** A call that may say to wait: the branch then stops, and the script ends once all have. */
   const waiting = async <T>(op: string, made: Call, body: Record<string, unknown>): Promise<T> => {
+    if (service)
+      throw new Error(`throne/jobs: a service has no ${op === "child" ? "run" : "waitFor"}`)
     inFlight++
     try {
       const ask = () => call<{ suspend?: boolean } & T>(op, { ...made, ...body })
@@ -441,6 +472,8 @@ export async function __start(definition: JobDefinition): Promise<never> {
    * which key that id has.
    */
   const claim = (name: string): Call => {
+    // A service is never replayed, and runs on: nothing is kept of its calls.
+    if (service) return { key: `${name}#${++served}`, id: "", from: "", nested: false }
     const from = place.getStore() ?? start
     const nth = (from.made.get(name) ?? 0) + 1
     from.made.set(name, nth)
@@ -494,11 +527,35 @@ export async function __start(definition: JobDefinition): Promise<never> {
       typeof second === "function" ? {} : second,
       (typeof second === "function" ? second : third) as () => T | Promise<T>,
     )
+  /** A service's step: its fn, with its retries and timeout, and nothing kept. */
+  const direct = async <T>(options: StepOptions, fn: () => T | Promise<T>): Promise<T> => {
+    const most = Math.min(Math.max(options.retries ?? 0, 0), 10) + 1
+    for (let attempt = 1; ; attempt++) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const work = Promise.resolve().then(fn)
+        if (!options.timeout_seconds) return await work
+        const late = new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`timed out after ${options.timeout_seconds} seconds`)),
+            options.timeout_seconds! * 1000,
+          )
+        })
+        return await Promise.race([work, late])
+      } catch (error) {
+        if (attempt >= most) throw error
+        await Bun.sleep((options.backoff_seconds ?? 5) * 1000 * 2 ** (attempt - 1))
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  }
   const keyed = async <T>(
     made: Call,
     options: StepOptions,
     fn: () => T | Promise<T>,
   ): Promise<T> => {
+    if (service) return direct(options, fn)
     inFlight++
     const tell = <A>(work: () => Promise<A>) => (made.nested ? work() : inTurn(made.key, work))
     const inside = placeIn(true, made.id, "in")
@@ -568,6 +625,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
     secrets,
     step: step as Context["step"],
     sleep: async (duration) => {
+      if (service) return Bun.sleep(ms(duration))
       const made = claim(`sleep ${typeof duration === "number" ? `${duration}ms` : duration}`)
       await waiting("sleep", made, { ms: ms(duration) })
     },
@@ -607,6 +665,7 @@ export async function __start(definition: JobDefinition): Promise<never> {
       },
     ),
     botJob: async () => {
+      if (service) throw new Error("throne/jobs: a service has no botJob")
       // A scheduled run's input says which time it fires.
       const due = (input as { due?: unknown } | null)?.due
       type Fired = Omit<BotJobFired, "fired"> & {

@@ -322,7 +322,7 @@ export class JobStore {
         throw new JobError(`a job is already named ${name}`, 409)
       }
       const spec = patch.spec ? this.checked(patch.spec) : undefined
-      const revision = spec ? job.revision + 1 : job.revision
+      const revision = spec ? await this.nextRevision(job.id) : job.revision
       const at = this.now()
       await this.db.run(
         `UPDATE jobs SET name = ?, description = ?, enabled = ?, revision = ?, spec = ?::jsonb, updated_at = ?
@@ -348,10 +348,109 @@ export class JobStore {
     })
   }
 
+  /** Past every revision there is, one being built included. */
+  private async nextRevision(jobId: string): Promise<number> {
+    const row = await this.db.get<{ n: number }>(
+      "SELECT coalesce(max(revision), 0) + 1 AS n FROM job_versions WHERE job_id = ?",
+      jobId,
+    )
+    return Number(row!.n)
+  }
+
+  private unchanged(job: Job, base: number): void {
+    if (job.revision !== base) {
+      throw new JobError(
+        `${job.name} is at revision ${job.revision}, not ${base}: someone changed it. Read it again.`,
+        409,
+      )
+    }
+  }
+
+  /**
+   * Forgets a revision that did not go live. The live one is so always the
+   * newest: a release from before drafts numbers its next save by it.
+   */
+  async discard(jobId: string, revision: number): Promise<void> {
+    await this.db.run(
+      `DELETE FROM job_versions WHERE job_id = ? AND revision = ?
+         AND NOT EXISTS (SELECT 1 FROM jobs WHERE id = ? AND revision = ?)`,
+      jobId,
+      revision,
+      jobId,
+      revision,
+    )
+  }
+
+  /** Refuses a name `update` would refuse, before anything else of a change is made. */
+  async checkName(job: Job, name: string): Promise<void> {
+    if (!jobName.test(name.trim())) {
+      throw new JobError("a job's name is 1 to 64 letters, digits, spaces, _, . and -")
+    }
+    const other = await this.get(name.trim())
+    if (other && other.id !== job.id) throw new JobError(`a job is already named ${name}`, 409)
+  }
+
+  /** Keeps a new revision that is not live yet, to be built first (`promote`). */
+  async draft(ref: string, spec: JobSpec, base: number): Promise<number> {
+    const checked = this.checked(spec)
+    return this.db.tx(async () => {
+      const job = await this.must(ref)
+      this.unchanged(job, base)
+      const revision = await this.nextRevision(job.id)
+      await this.db.run(
+        "INSERT INTO job_versions (job_id, revision, spec, at) VALUES (?, ?, ?::jsonb, ?)",
+        job.id,
+        revision,
+        JSON.stringify(checked),
+        this.now(),
+      )
+      return revision
+    })
+  }
+
+  /** Makes a revision that built the live one, unless the job changed since `base`. */
+  async promote(ref: string, revision: number, base: number): Promise<Job> {
+    return this.db.tx(async () => {
+      const job = await this.must(ref)
+      this.unchanged(job, base)
+      const spec = await this.specAt(job.id, revision)
+      await this.db.run(
+        "UPDATE jobs SET revision = ?, spec = ?::jsonb, updated_at = ? WHERE id = ?",
+        revision,
+        JSON.stringify(spec),
+        this.now(),
+        job.id,
+      )
+      return (await this.get(job.id))!
+    })
+  }
+
+  /** A job's revisions, newest first, with how each built. */
+  async revisions(
+    jobId: string,
+    limit = 50,
+  ): Promise<ReadonlyArray<{ revision: number; at: number; build: Build | null }>> {
+    const rows = await this.db.all<{ revision: number; at: number; build: Build | null }>(
+      "SELECT revision, at, build FROM job_versions WHERE job_id = ? ORDER BY revision DESC LIMIT ?",
+      jobId,
+      limit,
+    )
+    return rows.map((row) => ({
+      revision: Number(row.revision),
+      at: Number(row.at),
+      build: row.build,
+    }))
+  }
+
   async remove(ref: string): Promise<void> {
     const job = await this.must(ref)
     if ((await this.live()).some((run) => run.job_id === job.id)) {
-      throw new JobError(`${job.name} has a run going; cancel it first`, 409)
+      throw new JobError(
+        job.spec.service
+          ? `${job.name} is running; turn it off first`
+          : `${job.name} has a run going; cancel it first`,
+        409,
+      )
     }
     await this.db.tx(async () => {
       await this.db.run(
@@ -433,6 +532,7 @@ export class JobStore {
     auth: HookAuth = "bearer",
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
+    if (job.spec.service) throw new JobError(`${job.name} is a service: nothing fires it`, 409)
     const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
     const next = kind === "schedule" ? nextOf(config as ScheduleConfig, at) : null

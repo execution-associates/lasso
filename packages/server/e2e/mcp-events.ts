@@ -155,7 +155,9 @@ export async function run(s: System) {
   )
   await targets.unblock()
   // Drafts allows a minute for the editor bridge to reconnect before falling
-  // back to a guarded PTY send. This model fixture has no editor bridge.
+  // back to a guarded PTY send. This model fixture has no editor bridge. A
+  // terminal busy at that moment is tried again 30 seconds later, so a sound
+  // delivery can take a minute and a half on a busy machine.
   const seen = await s
     .until(
       async () => {
@@ -163,7 +165,7 @@ export async function run(s: System) {
         return got.agent.length > 0 && got.bot.length > 0 && got
       },
       "new agent turn and bot receipt",
-      75000,
+      120_000,
     )
     .catch(async (error) => {
       console.error(await list(), await targets.receipts())

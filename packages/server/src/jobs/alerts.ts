@@ -117,7 +117,7 @@ export class JobAlerts {
           const limit = one.rule.minutes * 60_000
           for (const run of live) {
             if (one.job_id !== null && one.job_id !== run.job_id) continue
-            if (now - run.started_at < limit) continue
+            if (run.trigger_kind === "service" || now - run.started_at < limit) continue
             await this.fire(one, run.id, {
               type: "job_slow",
               job: run.job,
@@ -133,6 +133,8 @@ export class JobAlerts {
               ? (await this.store.list()).filter((job) => job.enabled)
               : [await this.store.must(one.job_id)].filter((job) => job.enabled)
           for (const job of jobs) {
+            // A service does not end, so it never succeeds: its failing is told of (services.ts).
+            if (job.spec.service) continue
             const last = await this.store.db.get<{ at: number | null }>(
               "SELECT max(ended_at) AS at FROM job_runs WHERE job_id = ? AND status = 'succeeded'",
               job.id,
