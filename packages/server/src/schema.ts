@@ -2,6 +2,7 @@
 // step is appended, never edited. Chat's tables (`chat_…`) have steps of
 // their own (packages/chat/server/src/db.ts). Step 1 is the schema as it
 // stood when throne moved from SQLite to Postgres.
+import { FORMER_NAME } from "@throne/protocol"
 import { type Db, migrate } from "@throne/chat-server/pg"
 
 export const steps: readonly string[] = [
@@ -580,7 +581,7 @@ export const steps: readonly string[] = [
   // from before are marked too, under either of its names; settled ones are left.
   `ALTER TABLE agent_asks ADD COLUMN alert BIGINT NOT NULL DEFAULT 0;
   UPDATE agent_asks SET alert = 1, allow_other = 0, options = '[]'
-    WHERE terminal = '' AND title IN ('Throne', 'Lasso')
+    WHERE terminal = '' AND title IN ('Throne', initcap('${FORMER_NAME}'))
       AND (state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL))
       AND (dedupe_key LIKE 'push-%' OR dedupe_key LIKE 'job-move:%');`,
 ]

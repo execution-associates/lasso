@@ -1857,6 +1857,7 @@ describe("an alert of throne's own", () => {
           agent: { address: "", title: "Throne", source: "tool" },
         }),
       ])
+      s.expectMount(NowCarousel({ index: 0 }))
       const card = Locator.attr("data-alert", "")
       s.expect(card).toHaveText(/Alert/)
       s.expect(Locator.attr("aria-label", "Alert from Throne")).toExist()
