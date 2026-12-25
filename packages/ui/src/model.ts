@@ -80,6 +80,8 @@ export const Appearance = Schema.Struct({
   claude: Schema.optionalKey(Schema.Literals(["follow", "launch"])),
   /** How a chat's reply box sends (domain/sendKey.ts): Enter (absent) or ⌘/Ctrl+Enter. */
   send: Schema.optionalKey(Schema.Literals(["mod-enter", "enter"])),
+  /** The person's keys for throne's shortcuts (domain/shortcuts.ts). */
+  keys: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
   codexUsage: Schema.optionalKey(Schema.Boolean),
 })
@@ -294,6 +296,8 @@ export const AppModel = Schema.Struct({
   help: Schema.Boolean,
   /** What the shortcuts dialog's search field holds. */
   helpQuery: Schema.String,
+  /** The shortcut awaiting its new keys (Settings › Appearance). */
+  recordingShortcut: Schema.NullOr(Schema.String),
   /** The rail's and the Agents page's agents: most urgent first, or by project. Kept by throne. */
   agentOrder: Schema.Literals(["priority", "grouped"]),
   /** Each bot's picture's revision, bumped when it is set or removed here. */

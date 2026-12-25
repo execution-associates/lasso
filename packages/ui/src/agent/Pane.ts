@@ -1,4 +1,5 @@
 import { Html } from "@effect/ui/html"
+import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View } from "@effect/ui"
 import type { Terminal } from "@throne/protocol"
 import {
@@ -673,16 +674,19 @@ const TabBar = (
           .class("pane-add", barButtonClass)
           .attr("type", "button")
           .attr("aria-label", "New terminal")
-          .attr("aria-keyshortcuts", "Meta+D Control+D")
-          .attr("title", "New terminal (⌘D)")
+          .attr("aria-keyshortcuts", ariaKeys("pane-terminal"))
+          .attr("title", withKeyInBrackets("New terminal", "pane-terminal"))
           .on("click", AppMessage.ClickedNewTerminal({ page }))
           .children(Icon(h, "plus")),
       h.button
         .class("pane-turn", barButtonClass)
         .attr("type", "button")
         .attr("aria-label", horizontal ? "Put the tabs below" : "Put the tabs beside")
-        .attr("aria-keyshortcuts", "Meta+Shift+D Control+Shift+D")
-        .attr("title", `${horizontal ? "Put the tabs below" : "Put the tabs beside"} (⌘⇧D)`)
+        .attr("aria-keyshortcuts", ariaKeys("turn-tabs"))
+        .attr(
+          "title",
+          withKeyInBrackets(horizontal ? "Put the tabs below" : "Put the tabs beside", "turn-tabs"),
+        )
         .on("click", AppMessage.TurnedPane({ page, orientation: horizontal ? "below" : "beside" }))
         .children(Icon(h, horizontal ? "below" : "beside")),
       h.button
@@ -690,8 +694,11 @@ const TabBar = (
         .attr("type", "button")
         .attr("aria-label", expanded === "side" ? "Restore the pane" : "Expand the tabs")
         .attr("aria-pressed", expanded === "side" ? "true" : "false")
-        .attr("aria-keyshortcuts", "Meta+Shift+Enter Control+Shift+Enter")
-        .attr("title", `${expanded === "side" ? "Restore the pane" : "Expand the tabs"} (⌘⇧Enter)`)
+        .attr("aria-keyshortcuts", ariaKeys("expand"))
+        .attr(
+          "title",
+          withKeyInBrackets(expanded === "side" ? "Restore the pane" : "Expand the tabs", "expand"),
+        )
         .on(
           "click",
           expanded === "side"

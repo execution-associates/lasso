@@ -1,4 +1,5 @@
 import { GroupName, Kicker } from "../ui/Kicker.ts"
+import { ariaKeys, keyLabel, withKey, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View } from "@effect/ui"
 import { Icon, type IconName } from "../icons.ts"
 import { Html } from "@effect/ui/html"
@@ -815,7 +816,7 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     .class("icon rail-toggle", buttonClass("icon"))
     .attr("type", "button")
     .attr("aria-label", open ? "Hide the sidebar" : "Show the sidebar")
-    .attr("title", open ? "Hide the sidebar (⌘B)" : "Show the sidebar (⌘B)")
+    .attr("title", withKeyInBrackets(open ? "Hide the sidebar" : "Show the sidebar", "sidebar"))
     .on("click", AppMessage.ToggledRail())
     .children(
       h.span
@@ -835,8 +836,8 @@ const NowLink = (h: Html.H<AppMessage>, needs: number, here: boolean) =>
     )
     .attr("href", href(nowRoute))
     .attr("aria-label", needs > 0 ? `Now, ${needs} need you` : "Now")
-    .attr("title", "Now · ⌘U")
-    .attr("aria-keyshortcuts", "Meta+U Control+U")
+    .attr("title", withKey("Now", "now"))
+    .attr("aria-keyshortcuts", ariaKeys("now"))
     .attr("aria-current", here ? "page" : undefined)
     .children(Icon(h, "now"))
 
@@ -889,7 +890,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")
     .attr("aria-label", "Places")
     .children(
-      link("rail-place-now", "Now", href(nowRoute), place.kind === "now", "Now · ⌘U"),
+      link("rail-place-now", "Now", href(nowRoute), place.kind === "now", withKey("Now", "now")),
       link(
         "rail-docs",
         "Library",
@@ -955,11 +956,11 @@ const JumpButton = (h: Html.H<AppMessage>, model: AppModel, strip = false) =>
       tooltip
         .trigger(h.button.class("jump", buttonClass("icon")))
         .attr("type", "button")
-        .attr("aria-label", "Jump to · ⌘K")
-        .attr("aria-keyshortcuts", "Meta+K Control+K")
+        .attr("aria-label", withKey("Jump to", "palette"))
+        .attr("aria-keyshortcuts", ariaKeys("palette"))
         .on("click", AppMessage.OpenedPalette())
         .children(Icon(h, "search")),
-    content: ["Jump to · ", h.kbd.children("⌘K")],
+    content: ["Jump to · ", h.kbd.children(keyLabel("palette"))],
   })
 
 /** On Settings, the gear returns to the page it was opened from. */
@@ -1016,8 +1017,8 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
             )
             .attr("href", href(nowRoute))
             .attr("aria-label", "Now")
-            .attr("title", "Now · ⌘U")
-            .attr("aria-keyshortcuts", "Meta+U Control+U")
+            .attr("title", withKey("Now", "now"))
+            .attr("aria-keyshortcuts", ariaKeys("now"))
             .attr("aria-current", place.kind === "now" ? "page" : undefined)
             .children("Throne"),
           InboxButton(h, model),
@@ -1103,11 +1104,11 @@ export const KeysButton = (h: Html.H<AppMessage>, model: AppModel) =>
       tooltip
         .trigger(h.button.class("icon keys-button", buttonClass("icon")))
         .attr("type", "button")
-        .attr("aria-label", "Keyboard shortcuts · ⌘?")
-        .attr("aria-keyshortcuts", "Meta+Shift+? Control+Shift+?")
+        .attr("aria-label", withKey("Keyboard shortcuts", "help"))
+        .attr("aria-keyshortcuts", ariaKeys("help"))
         .on("click", AppMessage.OpenedHelp())
         .children(Icon(h, "keys")),
-    content: ["Keyboard shortcuts · ", h.kbd.children("⌘?")],
+    content: ["Keyboard shortcuts · ", h.kbd.children(keyLabel("help"))],
   })
 
 /** What a pinned one's mark says in the strip: only what wants a look, so a calm strip stays calm. */

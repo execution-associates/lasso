@@ -1,37 +1,38 @@
 import type { Html } from "@effect/ui/html"
+import { keyLabel } from "../domain/shortcuts.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Modal } from "../ui/Modal.ts"
 
-const groups: ReadonlyArray<{
+const groups = (): ReadonlyArray<{
   readonly title: string
   readonly keys: ReadonlyArray<readonly [string, string]>
-}> = [
+}> => [
   {
     title: "Anywhere",
     keys: [
-      ["⌘K", "Jump to an agent, a bot or a setting"],
-      ["⌘O", "New Git agent"],
-      ["⌘⇧O", "New Scratch agent"],
-      ["⌘I", "New terminal"],
-      ["⌘D", "A new terminal, a tab beside the agent on screen"],
-      ["⌘⇧D", "The agent's tabs: beside it or below it"],
+      [keyLabel("palette"), "Jump to an agent, a bot or a setting"],
+      [keyLabel("git-agent"), "New Git agent"],
+      [keyLabel("scratch-agent"), "New Scratch agent"],
+      [keyLabel("terminal"), "New terminal"],
+      [keyLabel("pane-terminal"), "A new terminal, a tab beside the agent on screen"],
+      [keyLabel("turn-tabs"), "The agent's tabs: beside it or below it"],
       [
-        "⌘⇧Enter",
+        keyLabel("expand"),
         "From its tabs: expand them over the agent; from the agent: hide or show its pane",
       ],
-      ["⌘⇧J", "An agent or a bot: Chat or Terminal"],
+      [keyLabel("agent-view"), "An agent or a bot: Chat or Terminal"],
       ["Esc", "In an agent's chat while it works: interrupt"],
       ["/", "In an agent's chat: Claude Code's commands"],
-      ["⌘J", "The inbox: what needs you, one at a time (⌘J again closes it)"],
-      ["⌘U", "Now"],
-      ["⌘E", "New task: one line, on the area or project in view"],
+      [keyLabel("inbox"), "The inbox: what needs you, one at a time (its key again closes it)"],
+      [keyLabel("now"), "Now"],
+      [keyLabel("new-task"), "New task: one line, on the area or project in view"],
       ["g n  ·  g p  ·  g l", "Now, Plan, Library"],
-      ["⌘B", "Hide or show the sidebar"],
-      ["⌘\\", "Hide or show the pane beside an agent or a bot"],
-      ["⌘⇧L", "Appearance: System, Light, Dark"],
-      ["?  ·  ⌘?", "These keys"],
+      [keyLabel("sidebar"), "Hide or show the sidebar"],
+      [keyLabel("pane"), "Hide or show the pane beside an agent or a bot"],
+      [keyLabel("mode"), "Appearance: System, Light, Dark"],
+      [["?", keyLabel("help")].filter(Boolean).join("  ·  "), "These keys"],
       ["Esc", "Close a menu, the palette or this"],
     ],
   },
@@ -99,10 +100,11 @@ export const helpMatches = (query: string) => {
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== "")
-  return groups
+  return groups()
     .map((group) => ({
       ...group,
       keys: group.keys.filter(([key, what]) => {
+        if (key === "") return false
         const text = searchText(group.title, key, what)
         return words.every((word) => text.includes(word))
       }),

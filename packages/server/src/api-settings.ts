@@ -74,6 +74,8 @@ const Appearance = S.Struct({
   claude: S.optional(S.Literals(["follow", "launch"])),
   /** How a chat's reply box sends: Enter (absent; Shift+Enter is a new line) or ⌘/Ctrl+Enter. */
   send: S.optional(S.Literals(["mod-enter", "enter"])),
+  /** The person's keys for throne's shortcuts (the UI's domain/shortcuts.ts); "" is none. */
+  keys: S.optional(S.Record(S.String, S.String)),
   /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
   codexUsage: S.optional(S.Boolean),
 })

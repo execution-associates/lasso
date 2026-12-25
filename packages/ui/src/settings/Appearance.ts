@@ -1,4 +1,6 @@
 import type { Html } from "@effect/ui/html"
+import { keyLabel } from "../domain/shortcuts.ts"
+import { ShortcutsRow } from "./ShortcutsRow.ts"
 import { themeJsonSchema } from "@throne/protocol"
 import { themeVars, type ThemeDef } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
@@ -362,7 +364,10 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string 
         section,
         row: "mode",
         open,
-        hint: "System follows this device's light or dark setting. ⌘⇧L cycles.",
+        hint:
+          keyLabel("mode") === ""
+            ? "System follows this device's light or dark setting."
+            : `System follows this device's light or dark setting. ${keyLabel("mode")} cycles.`,
       },
       Segmented(h, {
         label: "Appearance",
@@ -391,6 +396,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string 
       Form(h, ...backgroundRows(h, model, theme)),
     ),
     ...TextRows(h, model, open),
+    ShortcutsRow(h, model, open),
     SettingControl(
       h,
       {

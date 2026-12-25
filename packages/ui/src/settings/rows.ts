@@ -58,6 +58,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("appearance", "chat-text", "Chat text", [...text, "Line length"]),
   row("appearance", "terminal-text", "Terminal text", [...text, "Bold weight"]),
   row("appearance", "send", "Send with", ["Enter or ⌘/Ctrl+Enter"]),
+  row("appearance", "shortcuts", "Keyboard shortcuts", ["Change, Remove, Reset"]),
   row("appearance", "claude-theme", "Claude Code theme", ["Follow throne, Set at launch"]),
   row("appearance", "codex-usage", "Show Codex usage", ["Footer"]),
 

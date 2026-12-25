@@ -1,5 +1,6 @@
 // Small view functions every screen shares. Pure: they take `h` and data
 // and return builders, so any component's view can use them.
+import { ariaKeys, keyLabel } from "./domain/shortcuts.ts"
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
@@ -123,10 +124,10 @@ export const NewTerminalButton = (h: Html.H<AppMessage>, tip: string | null, pla
         .trigger(h.button.class("new-terminal", buttonClass("icon")))
         .attr("type", "button")
         .attr("aria-label", "New terminal")
-        .attr("aria-keyshortcuts", "Meta+I Control+I")
+        .attr("aria-keyshortcuts", ariaKeys("terminal"))
         .on("click", AppMessage.OpenedCreator({ kind: "terminal", path: "" }))
         .children(Icon(h, "prompt")),
-    content: ["New terminal · ", h.kbd.children("⌘I")],
+    content: ["New terminal · ", h.kbd.children(keyLabel("terminal"))],
   })
 
 export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
@@ -141,10 +142,10 @@ export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place:
         .trigger(h.button.class("new-agent", buttonClass("icon"), "border-outline text-strong"))
         .attr("type", "button")
         .attr("aria-label", "New agent")
-        .attr("aria-keyshortcuts", "Meta+O Control+O")
+        .attr("aria-keyshortcuts", ariaKeys("git-agent"))
         .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
         .children(Plus(h)),
-    content: ["New agent · ", h.kbd.children("⌘O")],
+    content: ["New agent · ", h.kbd.children(keyLabel("git-agent"))],
   })
 
 export const NewMenuButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
@@ -162,7 +163,7 @@ export const NewMenuButton = (h: Html.H<AppMessage>, tip: string | null, place: 
         .attr("aria-haspopup", "menu")
         .on("click", ({ x, y }) => AppMessage.OpenedMenu({ target: "new", x, y }))
         .children(Plus(h)),
-    content: ["New… · agent ", h.kbd.children("⌘O")],
+    content: ["New… · agent ", h.kbd.children(keyLabel("git-agent"))],
   })
 
 export { Switch } from "./ui/Switch.ts"

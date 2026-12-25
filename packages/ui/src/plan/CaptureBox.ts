@@ -3,6 +3,7 @@
 // comes after). It starts on the area or project being looked at. Enter adds
 // the task and keeps the box open for the next; ⌘↵ adds it and starts an
 // agent on it in its place's repo; Escape closes it.
+import { keyLabel } from "../domain/shortcuts.ts"
 import { Command, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { leadYou, PlanSnapshot, Project } from "@throne/protocol"
@@ -217,7 +218,7 @@ export const Capture = Html.component({
                 .attr("aria-busy", model.pending ? "true" : undefined)
                 .value(model.text)
                 .on("input", ({ value }) => CaptureMessage.Typed({ text: value })),
-              h.span.class("flex-none font-mono text-11 text-muted").children("⌘E"),
+              h.span.class("flex-none font-mono text-11 text-muted").children(keyLabel("new-task")),
             ),
             props.plan !== null && Chips(h, props.plan, props.context, model.text),
             h.div

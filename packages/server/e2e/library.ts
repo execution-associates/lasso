@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
+import { run as shortcuts } from "./shortcuts.ts"
 import { chooseMenu, type System } from "./system.ts"
 
 interface Paper {
@@ -110,4 +111,5 @@ export async function run(s: System) {
   await page.click(".docs-delete-confirm")
   await page.waitForSelector(link, { hidden: true })
   assert.equal((await fetch(`${base}/api/${path}`)).status, 404)
+  await shortcuts(s)
 }

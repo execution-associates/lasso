@@ -1,4 +1,5 @@
 import type { Html } from "@effect/ui/html"
+import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
 import { Button } from "./Button.ts"
 
 /**
@@ -30,7 +31,7 @@ export const PaneToggle = <M>(
     pressed: shown,
     ...(waiting ? { label: String(tabs) } : {}),
   })
-    .attr("aria-keyshortcuts", "Meta+Backslash Control+Backslash")
-    .attr("title", `${label} (⌘\\)`)
+    .attr("aria-keyshortcuts", ariaKeys("pane"))
+    .attr("title", withKeyInBrackets(label, "pane"))
     .on("click", options.message)
 }

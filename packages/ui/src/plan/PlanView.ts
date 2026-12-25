@@ -3,6 +3,7 @@
 // so each page keeps its own focus and what it has peeked open. The keys
 // move one hand along the ladder: j/k, → peeks, Enter opens, ← and Esc step
 // back up, v the board, b only what is blocked, [ and ] the status.
+import { keyLabel, withKey } from "../domain/shortcuts.ts"
 import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import {
@@ -1563,7 +1564,12 @@ const LensTabs = (ctx: Ctx, lens: PlanLens) => {
   )
 }
 
-/** + New: a menu of what to add, a task or a rhythm. ⌘E still opens a task straight away. */
+const newTaskTitle = () => {
+  const key = keyLabel("new-task")
+  return key === "" ? "New task or rhythm" : `New task or rhythm · ${key} for a task`
+}
+
+/** + New: a menu of what to add, a task or a rhythm. The New task key opens a task straight away. */
 const NewButton = (h: H) =>
   h.button
     .class(
@@ -1572,7 +1578,7 @@ const NewButton = (h: H) =>
     .attr("type", "button")
     .attr("aria-label", "New")
     .attr("aria-haspopup", "menu")
-    .attr("title", "New task or rhythm · ⌘E for a task")
+    .attr("title", newTaskTitle())
     .on("click", ({ x, y }) => PlanViewMessage.OpenedMenu({ target: "new", x, y }))
     .children(Icon(h, "plus"))
 
@@ -2263,13 +2269,13 @@ const Head = (
             .class("plan-new-task", buttonClass("secondary"))
             .attr("type", "button")
             .attr("aria-haspopup", "menu")
-            .attr("title", "New task or rhythm · ⌘E for a task")
+            .attr("title", newTaskTitle())
             .on("click", ({ x, y }) => PlanViewMessage.OpenedMenu({ target: "new", x, y }))
             .children(Icon(h, "plus"), "New")
         : h.button
             .class("plan-new-task", buttonClass("secondary"))
             .attr("type", "button")
-            .attr("title", "New task · ⌘E")
+            .attr("title", withKey("New task", "new-task"))
             .on("click", PlanViewMessage.ClickedNew())
             .children(Icon(h, "plus"), "Task"),
       options.settings === true &&
