@@ -114,7 +114,7 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
               .children(
                 h.span
                   .class("toast-who max-w-full truncate text-12 font-medium text-muted")
-                  .children(`${askerOf(ask) || "A bot"} asks`),
+                  .children(ask.alert ? "Throne alert" : `${askerOf(ask) || "A bot"} asks`),
                 h.span
                   .class("toast-question line-clamp-2 text-strong wrap-anywhere")
                   .children(ask.question),

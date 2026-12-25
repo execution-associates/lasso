@@ -611,7 +611,7 @@ const agentAskDeps: AgentAskDeps = {
       if (await agentAsks.quiet(id)) return
       const ask = await agentAsks.get(id)
       await pushGate?.offer("agent_question", {
-        title: `${ask.agent.title} asks`,
+        title: ask.alert ? "Throne alert" : `${ask.agent.title} asks`,
         body: ask.question,
         tag: `ask:${ask.id}`,
         url: askLink(ask.id),
@@ -987,7 +987,7 @@ chat.store.jobs.backend = botJobs
 if (runsLoops) {
   await migrateBotJobs(store, jobStore, console.log, Date.now, async (one) => {
     // In the person's Inbox; it is tried again at the next start.
-    await agentAsks.create(
+    const made = await agentAsks.create(
       { address: "", title: "Throne" },
       {
         question: `${one.bot}'s job ${one.name} was not moved to Jobs, so it does not fire`,
@@ -996,6 +996,7 @@ if (runsLoops) {
         dedupe_key: `job-move:${one.chat_job}`,
       },
     )
+    if (made.created) agentAskDeps.filed?.(made.ask.id)
   }).catch((error: unknown) => console.error(`jobs: bots' chat jobs were not moved: ${error}`))
 }
 // Durable work (durable.ts) in the throne that owns the database: job firings
@@ -1712,7 +1713,10 @@ if (runsLoops) {
   startEventDelivery(eventRuntime)
   const throneAsks = { address: "", title: "Throne" }
   const trouble = new PushTrouble(pushStore, {
-    raise: (ask) => agentAsks.create(throneAsks, { ...ask, alert: true }),
+    raise: async (ask) => {
+      const made = await agentAsks.create(throneAsks, { ...ask, alert: true })
+      if (made.created) agentAskDeps.filed?.(made.ask.id)
+    },
     open: (prefix) =>
       store.all(
         "SELECT id,dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",

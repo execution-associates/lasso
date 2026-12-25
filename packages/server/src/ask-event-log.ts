@@ -56,6 +56,8 @@ export interface AskEventLine {
   readonly category: string
   readonly options: ReadonlyArray<{ id: string; label: string; url?: string }>
   readonly allow_other: boolean
+  /** Throne's own notice: it asks nothing and takes no answer. */
+  readonly alert?: boolean
   readonly state: "open" | "answered" | "dismissed" | "expired" | "withdrawn"
   readonly revision: number
   readonly task?: string
@@ -155,6 +157,7 @@ export function eventLineOf(row: EventRow): AskEventLine {
     category: str(a.category) ?? "other",
     options,
     allow_other: num(a.allow_other) === 1,
+    ...(agent && num(a.alert) === 1 ? { alert: true } : {}),
     state: state === "dropped" ? "dismissed" : (state as AskEventLine["state"]),
     revision,
     ...(str(a.task_id) ? { task: str(a.task_id) as string } : {}),

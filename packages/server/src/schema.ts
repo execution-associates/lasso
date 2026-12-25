@@ -577,10 +577,11 @@ export const steps: readonly string[] = [
    UPDATE push_deliveries SET waiting_since=created WHERE state='waiting';
    CREATE INDEX push_deliveries_entry ON push_deliveries(entry);`,
   // Throne's own notices are alerts, not asks: nothing to answer. Those open
-  // from before are marked too.
+  // from before are marked too, under either of its names; settled ones are left.
   `ALTER TABLE agent_asks ADD COLUMN alert BIGINT NOT NULL DEFAULT 0;
   UPDATE agent_asks SET alert = 1, allow_other = 0, options = '[]'
-    WHERE terminal = '' AND title = 'Throne'
+    WHERE terminal = '' AND title IN ('Throne', 'Lasso')
+      AND (state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL))
       AND (dedupe_key LIKE 'push-%' OR dedupe_key LIKE 'job-move:%');`,
 ]
 
