@@ -27,7 +27,8 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "settings and a live terminal survive a server restart",
     () => journey("restart", restart),
-    90_000,
+    // The first journey, so it runs while every other job still does.
+    180_000,
   )
   test(
     "an install from before throne had its name keeps its state, agents, asks, jobs and pages",

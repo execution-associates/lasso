@@ -238,13 +238,18 @@ const live = Layer.effect(
         stderr: "inherit",
       })
       processHandle = child
-      const listeners = await until(async () => {
-        const text = await readFile(log, "utf8")
-        if (child.exitCode !== null) throw new Error(`Throne exited during startup: ${text}`)
-        const base = /throne listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
-        const bots = /listening for bots on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
-        if (base && bots) return { base, bots }
-      }, "Throne listeners")
+      const listeners = await until(
+        async () => {
+          const text = await readFile(log, "utf8")
+          if (child.exitCode !== null) throw new Error(`Throne exited during startup: ${text}`)
+          const base = /throne listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+          const bots = /listening for bots on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+          if (base && bots) return { base, bots }
+          // Starting is mostly CPU, and the first journey starts beside every other job.
+        },
+        "Throne listeners",
+        45_000,
+      )
       env.THRONE_PORT = new URL(listeners.base).port
       env.THRONE_LISTEN_BOTS = new URL(listeners.bots).host
       await until(async () => {
