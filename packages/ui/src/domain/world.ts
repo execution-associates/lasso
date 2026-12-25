@@ -51,6 +51,14 @@ export const UsageProvider = Schema.Struct({
 })
 export type UsageProvider = typeof UsageProvider.Type
 
+/** How much of the server's machine is in use, as percents. */
+export const HostStats = Schema.Struct({
+  cpu: Schema.Number,
+  ram: Schema.Number,
+  disk: Schema.Number,
+})
+export type HostStats = typeof HostStats.Type
+
 /**
  * One question of Claude Code's AskUserQuestion, which carries up to four,
  * each single or multi-select. herdr-core's status holds only the first;
@@ -122,6 +130,8 @@ export const World = Schema.Struct({
   projects: Schema.Array(Project),
   usage: Schema.Array(UsageProvider),
   usageAvailable: Availability,
+  /** The CPU, RAM and disk of the machine throne runs on, read with usage. */
+  host: Schema.NullOr(HostStats),
   /** The next meeting on the person's calendar, when throne is set up with one (`calendar`). */
   meeting: Schema.NullOr(Meeting),
   calendar: Availability,
@@ -156,6 +166,7 @@ export const emptyWorld: World = {
   projects: [],
   usage: [],
   usageAvailable: "unknown",
+  host: null,
   meeting: null,
   calendar: "unknown",
   changes: {},

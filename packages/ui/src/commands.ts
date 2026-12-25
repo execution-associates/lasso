@@ -139,7 +139,10 @@ export const LoadUsage = Command.make("app/LoadUsage", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadUsage()
     return read.ok
-      ? AppMessage.LoadedUsage({ usage: read.value })
+      ? AppMessage.LoadedUsage({
+          usage: read.value.providers,
+          ...(read.value.host ? { host: read.value.host } : {}),
+        })
       : AppMessage.LostUsage({ absent: read.absent })
   }),
 )
@@ -241,7 +244,10 @@ export const SaveAppearanceThenUsage = Command.make(
       if (!answer.ok) return message(`Appearance not saved: ${answer.reason}`, true)
       const read = await client.loadUsage()
       return read.ok
-        ? AppMessage.LoadedUsage({ usage: read.value })
+        ? AppMessage.LoadedUsage({
+            usage: read.value.providers,
+            ...(read.value.host ? { host: read.value.host } : {}),
+          })
         : AppMessage.LostUsage({ absent: read.absent })
     }),
 )
