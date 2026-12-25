@@ -407,6 +407,8 @@ export async function run(s: System) {
   await page.$eval(".inbox-slide button.ask-submit", (b) => b.click())
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
+  // The cards go as Submit is pressed; throne has the answers a request later.
+  await s.until(async () => (await stateOf(vaults)) === "answered", "the dialog's answers")
   expect(await (await fetch(`${mine}/${vaults}`, { headers })).json()).toMatchObject({
     state: "answered",
     choice: "o1",
