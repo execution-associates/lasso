@@ -775,6 +775,9 @@ const SubagentLine = (h: Html.H<AppMessage>, model: AppModel, key: string, event
       .children(
         Icon(h, "tool-subagent").class("size-3 flex-none text-accent"),
         h.span.class("chat-verb flex-none text-strong").children(event.name ?? "Subagent"),
+        event.model
+          ? h.span.class("chat-model flex-none text-12 text-muted").children(modelName(event.model))
+          : false,
         h.span.class("chat-target min-w-0 truncate-1 text-ink").children(event.text ?? ""),
         event.done
           ? false
@@ -921,6 +924,11 @@ const ProgressDock = (
                         ? h.span
                             .class("max-w-1/2 flex-none truncate-1 font-medium text-strong")
                             .children(agent.name)
+                        : false,
+                      agent.model
+                        ? h.span
+                            .class("chat-model flex-none text-12 text-muted")
+                            .children(modelName(agent.model))
                         : false,
                       h.span.class("min-w-0 truncate-1 text-ink").children(agent.text ?? ""),
                     ),

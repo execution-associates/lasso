@@ -1938,6 +1938,23 @@ describe("the app", () => {
       }),
   )
 
+  it.effect("a resumed agent the fleet already lists is opened as the resume answers", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t4")) }))
+      if (s.pending.some((one) => one.command.name === LoadChanges.name))
+        s.resolve(LoadChanges, Component.noop)
+      s.send(AppMessage.Resumed({ address: "t4", title: "Survey" }))
+      s.resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
+      assert.strictEqual(follow(s), "/agent/t4")
+      assert.isNull(s.model.awaiting)
+      // Its page reads what it shows.
+      for (const command of [MarkSeen, LoadChanges, LoadTranscript])
+        if (s.pending.some((one) => one.command.name === command.name))
+          s.resolve(command, Component.noop)
+    }),
+  )
+
   it.effect("a bot's Chat reads its own session, as an agent's Chat does", () =>
     Effect.gen(function* () {
       const s = yield* story(botRoute("stub", "chat"))

@@ -8,6 +8,7 @@
 // lets it), and answering takes it out of the list, which
 // brings the next one into its place. The ui-kit's Dialog closes it on
 // Escape, a press outside it or the close button.
+import { ariaKeys, keyLabel, withKey } from "../domain/shortcuts.ts"
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import EmblaCarousel from "embla-carousel"
@@ -127,14 +128,17 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = fals
         .attr("type", "button")
         .attr(
           "aria-label",
-          [
-            count > 0 ? `Inbox, ${count} need you` : "Inbox",
-            asks > 0 && `${asks} ${asks === 1 ? "ask" : "asks"} from this one`,
-          ]
-            .filter(Boolean)
-            .join(": ") + " · ⌘J",
+          withKey(
+            [
+              count > 0 ? `Inbox, ${count} need you` : "Inbox",
+              asks > 0 && `${asks} ${asks === 1 ? "ask" : "asks"} from this one`,
+            ]
+              .filter(Boolean)
+              .join(": "),
+            "inbox",
+          ),
         )
-        .attr("aria-keyshortcuts", "Meta+J Control+J")
+        .attr("aria-keyshortcuts", ariaKeys("inbox"))
         .on("click", AppMessage.OpenedInbox())
         .children(
           Icon(h, "inbox"),
@@ -148,8 +152,9 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = fals
             ).attr("aria-hidden", "true"),
         ),
     content: [
-      asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",
-      h.kbd.children("⌘J"),
+      asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here` : "Inbox",
+      keyLabel("inbox") !== "" && " · ",
+      keyLabel("inbox") !== "" && h.kbd.children(keyLabel("inbox")),
     ],
   })
 }

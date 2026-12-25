@@ -869,8 +869,12 @@ test("a script's steps run, side by side when awaited together, a secret cut out
   expect(botSends).toEqual([
     { bot: "jess", text: "built main.tgz", clientId: `job-${run.id}-bot jess` },
   ])
-  const events = await jobs.pendingEvents()
-  expect(events.some((one) => one.event === "run_ended" && one.fields.run === run.id)).toBe(true)
+  // The run's end is kept just after its row says it ended.
+  await eventually(async () =>
+    (await jobs.pendingEvents()).some(
+      (one) => one.event === "run_ended" && one.fields.run === run.id,
+    ),
+  )
 }, 60_000)
 
 test("a sleep stops the script, and the replay after it skips the steps already done", async () => {
@@ -1448,13 +1452,26 @@ test("a run_ended trigger never fires on its own job's runs", async () => {
   await make("plain", `    return await step("x", () => 1)`)
   const first = await runner.startRun("plain", { trigger_kind: "manual" })
   await ended(first.id)
-  await clock.tick()
-  await eventually(async () => (await jobs.runs({ job: "after-any" })).length === 1)
-  const [echo] = await jobs.runs({ job: "after-any" })
-  await ended(echo!.id)
-  expect(await jobs.runOutput(echo!.id)).toBe("plain")
+  // Looked for again and again, as the clock does: a run's end is kept just
+  // after its row says it ended. An earlier test's last one can arrive late
+  // for the same reason, so the runs are told apart by what they were told of.
+  const told = async () =>
+    Promise.all(
+      (await jobs.runs({ job: "after-any" })).map(async (one) => {
+        await ended(one.id)
+        return { id: one.id, job: await jobs.runOutput(one.id) }
+      }),
+    )
+  await eventually(async () => {
+    await clock.tick()
+    return (await told()).some((one) => one.job === "plain")
+  })
+  const echo = (await told()).find((one) => one.job === "plain")!
   // Its own end is an event too, and it is passed over.
+  await eventually(async () =>
+    (await jobs.pendingEvents()).some((one) => one.fields.run === echo.id),
+  )
   await clock.tick()
   await clock.tick()
-  expect((await jobs.runs({ job: "after-any" })).length).toBe(1)
+  expect((await told()).map((one) => one.job)).not.toContain("after-any")
 }, 60_000)

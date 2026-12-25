@@ -99,6 +99,18 @@ export class PushStore {
     private readonly own: (target: PushTarget, address: string) => boolean = () => false,
   ) {}
 
+  /**
+   * `accept` one at a time, for a caller in no transaction of its own (a
+   * webhook): each reads and adds to the same rows of its route, so a burst
+   * taken side by side would use up its transactions' retries and refuse some.
+   */
+  private taking: Promise<unknown> = Promise.resolve()
+  acceptInTurn(source: Source, item: PushItem) {
+    const turn = this.taking.then(() => this.accept(source, item))
+    this.taking = turn.catch(() => undefined)
+    return turn
+  }
+
   // ---- sources -----------------------------------------------------------------
 
   async sources(owner?: string): Promise<Source[]> {

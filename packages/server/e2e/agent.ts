@@ -363,10 +363,32 @@ export async function run(s: System) {
     ),
   )
   await now.close()
+  // The Inbox takes the focus a frame after it opens. With frames held back, as
+  // on a loaded machine, a field focused before that frame keeps it: what is
+  // being typed does not move to another button.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window)
+    Object.assign(window, { frame })
+    window.requestAnimationFrame = (run) =>
+      frame(() => setTimeout(() => run(performance.now()), 500))
+  })
   await press('button.inbox-button[aria-label*="need you"]')
   await page.waitForSelector(".inbox-slide button::-p-text(Write, but ask first)", {
     visible: true,
   })
+  const words = `.inbox-slide [data-group-ask="${writes}"] textarea`
+  await page.focus(words)
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  )
+  assert.equal(await page.$eval(words, (el) => el === document.activeElement), true)
+  await page.evaluate(() => {
+    window.requestAnimationFrame = (
+      window as unknown as { frame: typeof requestAnimationFrame }
+    ).frame
+  })
+  await page.focus(".inbox-close")
   // Both questions on one card, so one slide.
   assert.equal(await page.$$eval(".inbox-slide", (all) => all.length), 1)
   // The card's number keys pick for its first question still without an answer.
