@@ -152,8 +152,9 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = fals
             ).attr("aria-hidden", "true"),
         ),
     content: [
-      asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here · ` : "Inbox · ",
-      h.kbd.children(keyLabel("inbox")),
+      asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here` : "Inbox",
+      keyLabel("inbox") !== "" && " · ",
+      keyLabel("inbox") !== "" && h.kbd.children(keyLabel("inbox")),
     ],
   })
 }

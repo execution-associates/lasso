@@ -26,6 +26,7 @@ export async function run(s: System) {
 
   await page.reload()
   await page.waitForSelector('button[aria-label="Reset New task"]')
+  await Bun.sleep(250)
   // Had Ctrl+E opened the box, the chosen key would close it again.
   await page.keyboard.down("Control")
   await page.keyboard.press("e")

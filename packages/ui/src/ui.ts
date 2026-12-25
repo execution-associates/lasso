@@ -127,7 +127,10 @@ export const NewTerminalButton = (h: Html.H<AppMessage>, tip: string | null, pla
         .attr("aria-keyshortcuts", ariaKeys("terminal"))
         .on("click", AppMessage.OpenedCreator({ kind: "terminal", path: "" }))
         .children(Icon(h, "prompt")),
-    content: ["New terminal · ", h.kbd.children(keyLabel("terminal"))],
+    content:
+      keyLabel("terminal") === ""
+        ? ["New terminal"]
+        : ["New terminal · ", h.kbd.children(keyLabel("terminal"))],
   })
 
 export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
@@ -145,7 +148,10 @@ export const NewAgentButton = (h: Html.H<AppMessage>, tip: string | null, place:
         .attr("aria-keyshortcuts", ariaKeys("git-agent"))
         .on("click", AppMessage.OpenedCreator({ kind: "last", path: "" }))
         .children(Plus(h)),
-    content: ["New agent · ", h.kbd.children(keyLabel("git-agent"))],
+    content:
+      keyLabel("git-agent") === ""
+        ? ["New agent"]
+        : ["New agent · ", h.kbd.children(keyLabel("git-agent"))],
   })
 
 export const NewMenuButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
@@ -163,7 +169,10 @@ export const NewMenuButton = (h: Html.H<AppMessage>, tip: string | null, place: 
         .attr("aria-haspopup", "menu")
         .on("click", ({ x, y }) => AppMessage.OpenedMenu({ target: "new", x, y }))
         .children(Plus(h)),
-    content: ["New… · agent ", h.kbd.children(keyLabel("git-agent"))],
+    content:
+      keyLabel("git-agent") === ""
+        ? ["New…"]
+        : ["New… · agent ", h.kbd.children(keyLabel("git-agent"))],
   })
 
 export { Switch } from "./ui/Switch.ts"

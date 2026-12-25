@@ -960,7 +960,10 @@ const JumpButton = (h: Html.H<AppMessage>, model: AppModel, strip = false) =>
         .attr("aria-keyshortcuts", ariaKeys("palette"))
         .on("click", AppMessage.OpenedPalette())
         .children(Icon(h, "search")),
-    content: ["Jump to · ", h.kbd.children(keyLabel("palette"))],
+    content:
+      keyLabel("palette") === ""
+        ? ["Jump to"]
+        : ["Jump to · ", h.kbd.children(keyLabel("palette"))],
   })
 
 /** On Settings, the gear returns to the page it was opened from. */
@@ -1108,7 +1111,10 @@ export const KeysButton = (h: Html.H<AppMessage>, model: AppModel) =>
         .attr("aria-keyshortcuts", ariaKeys("help"))
         .on("click", AppMessage.OpenedHelp())
         .children(Icon(h, "keys")),
-    content: ["Keyboard shortcuts · ", h.kbd.children(keyLabel("help"))],
+    content:
+      keyLabel("help") === ""
+        ? ["Keyboard shortcuts"]
+        : ["Keyboard shortcuts · ", h.kbd.children(keyLabel("help"))],
   })
 
 /** What a pinned one's mark says in the strip: only what wants a look, so a calm strip stays calm. */

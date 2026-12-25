@@ -29,8 +29,8 @@ export const shortcutActions = [
 export type ShortcutId = (typeof shortcutActions)[number]["id"]
 export type ShortcutKeys = Readonly<Record<string, string>>
 
-export const defaultKeys = (id: ShortcutId): string =>
-  id === "new-task" && !mac() ? "" : shortcutActions.find((one) => one.id === id)!.keys
+export const defaultKeys = (id: ShortcutId, onMac = mac()): string =>
+  id === "new-task" && !onMac ? "" : shortcutActions.find((one) => one.id === id)!.keys
 
 export const keysFor = (id: ShortcutId, chosen: ShortcutKeys = held): string =>
   chosen[id] ?? defaultKeys(id)
@@ -47,6 +47,33 @@ const parse = (combo: string) => {
   return { key, has: (modifier: string) => parts.includes(modifier) }
 }
 
+/** The press a combo asks for on a Mac or elsewhere, to tell two combos apart. */
+const pressOf = (combo: string, onMac: boolean): string => {
+  const { key, has } = parse(combo)
+  return [
+    has("ctrl") || (has("mod") && !onMac),
+    has("meta") || (has("mod") && onMac),
+    has("alt"),
+    has("shift"),
+    key,
+  ].join(" ")
+}
+
+/**
+ * The other shortcuts whose key is this one's, on a Mac or elsewhere: the
+ * choices follow the person to every browser, so both are looked at.
+ */
+export const takenBy = (id: ShortcutId, chosen: ShortcutKeys) =>
+  shortcutActions.filter(
+    (one) =>
+      one.id !== id &&
+      [true, false].some((onMac) => {
+        const mine = chosen[id] ?? defaultKeys(id, onMac)
+        const theirs = chosen[one.id] ?? defaultKeys(one.id, onMac)
+        return mine !== "" && theirs !== "" && pressOf(mine, onMac) === pressOf(theirs, onMac)
+      }),
+  )
+
 /** The rows a combo matches, as HtmlSubscription.keySequences takes them. */
 export const rowsFor = (combo: string) => {
   if (combo === "") return []
@@ -60,10 +87,12 @@ export const rowsFor = (combo: string) => {
   }
   // Shift changes what a key types: a letter's capital, and / to ?.
   const typed = !shape.shift
-    ? [key]
-    : key === "?"
-      ? ["?", "/"]
-      : [...new Set([key, key.toUpperCase()])]
+    ? [key === "Plus" ? "+" : key]
+    : key === "Plus"
+      ? ["+"]
+      : key === "?"
+        ? ["?", "/"]
+        : [...new Set([key, key.toUpperCase()])]
   return typed.map((one) => ({ key: one, ...shape }))
 }
 
@@ -95,7 +124,6 @@ export const comboOf = (press: {
     .filter(Boolean)
     .join("+")
     .replace(/Space$/, " ")
-    .replace(/Plus$/, "=")
 }
 
 /** How a combo reads: ⌘⇧O. Empty for no key. */
@@ -109,7 +137,7 @@ export const comboLabel = (combo: string): string => {
     has("meta") ? "Meta+" : "",
     has("alt") ? "⌥" : "",
     has("shift") && key !== "?" ? "⇧" : "",
-    key === " " ? "Space" : key.length === 1 ? key.toUpperCase() : key,
+    key === " " ? "Space" : key === "Plus" ? "+" : key.length === 1 ? key.toUpperCase() : key,
   ].join("")
 }
 

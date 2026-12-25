@@ -2235,6 +2235,8 @@ export const App = Html.component({
     switch (message._tag) {
       case "ChangedRoute": {
         const route = message.route
+        // Leaving the page stops waiting for a shortcut's keys.
+        model = model.recordingShortcut === null ? model : { ...model, recordingShortcut: null }
         if (route._tag === "Home" || route._tag === "NotFound") {
           return $.set({ ...model, route }).run(replace(nowRoute))
         }
@@ -5055,10 +5057,7 @@ export const App = Html.component({
         if (message.keys === null || message.keys === defaultKeys(id)) delete next[id]
         else next[id] = message.keys
         // One key does one thing: whatever had it before loses it.
-        const now = next[id] ?? defaultKeys(id)
-        const taken = shortcutActions.filter(
-          (one) => one.id !== id && now !== "" && keysFor(one.id, chosen) === now,
-        )
+        const taken = takenBy(id, next)
         for (const one of taken) next[one.id] = ""
         const set = {
           ...model,
@@ -5716,7 +5715,15 @@ export const App = Html.component({
           : []),
         // ⌘Z brings back the ask just dropped, while chat still lets it.
         ...(model.lastDrop !== null
-          ? [{ key: "z", mod: true, whileModal: true, message: AppMessage.PressedUndoDrop() }]
+          ? [
+              {
+                key: "z",
+                // ⌘ on a Mac, Ctrl elsewhere: a Mac keeps Ctrl for its text fields.
+                ...(mac() ? { meta: true } : { ctrl: true }),
+                whileModal: true,
+                message: AppMessage.PressedUndoDrop(),
+              },
+            ]
           : []),
         // The Inbox's keys while it is open: the arrows move, the card's own keys answer.
         ...(model.inbox
