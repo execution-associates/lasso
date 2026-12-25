@@ -698,4 +698,45 @@ export async function run(s: System) {
   const conversation = await page.$eval(".chat-scroll", (node) => node.textContent ?? "")
   expect(conversation).toMatch(/Start of conversation.*Plan the crossing.*Crossing at high tide/s)
   expect(conversation).not.toContain("Internal instructions")
+
+  // A click in omp's prompt moves its cursor, though omp takes no mouse.
+  await press('.mode-toggle button[aria-label="Terminal"]')
+  const promptRow = (text: string) =>
+    page.waitForFunction(
+      (expected) =>
+        Array.from(document.querySelectorAll(".xterm-rows > div")).find((one) =>
+          one.textContent?.includes(expected),
+        ),
+      {},
+      text,
+    )
+  await promptRow("╰─")
+  await page.focus(".xterm-helper-textarea")
+  await page.keyboard.type("hello brave world")
+  const line = await (await promptRow("hello brave world")).asElement()!.boundingBox()
+  // The text's right edge is the cursor, 20 cells in.
+  const cell = await page.$eval(".xterm-screen", (node) => {
+    const cursor = node.querySelector(".xterm-cursor")!.getBoundingClientRect()
+    return (cursor.left - node.getBoundingClientRect().left) / 20
+  })
+  await page.mouse.click(line!.x + cell * 9.5, line!.y + line!.height / 2)
+  await page.keyboard.type("X")
+  await promptRow("hello Xbrave world")
+  await page.mouse.click(line!.x + cell * 40, line!.y + line!.height / 2)
+  await page.keyboard.type("!")
+  await promptRow("hello Xbrave world!")
+  // On another row too.
+  await page.mouse.click(line!.x + cell * 9.5, line!.y - line!.height / 2)
+  await s.until(
+    () =>
+      page
+        .$eval(".xterm-screen", (node) => {
+          const cursor = node.querySelector(".xterm-cursor")!.getBoundingClientRect()
+          return Math.round(cursor.left - node.getBoundingClientRect().left)
+        })
+        .then((left) => Math.round(left / cell) === 9),
+    "the cursor on the clicked cell of the row above",
+  )
+  await page.keyboard.type("X")
+  await promptRow("first Xrow")
 }
