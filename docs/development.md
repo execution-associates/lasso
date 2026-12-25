@@ -1130,8 +1130,10 @@ registration requires this setup.
 The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
 (HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
 (`THRONE_PUBLIC_HOSTNAME` or the first `THRONE_HOSTNAMES` entry), falling back
-to `http://127.0.0.1:<THRONE_PORT>`. A pending state is valid once for five
-minutes in this process. Refreshes run once per credential on use within
+to `http://127.0.0.1:<THRONE_PORT>`. A pending sign-in is valid once, for a
+day, and survives a restart. An administrator whose browser cannot reach the
+callback (an agent on the admin `/mcp`) passes the redirect URL to
+`complete_gateway_server`, which makes the same checks. Refreshes run once per credential on use within
 30 seconds of expiry or after a 401. Network and server failures
 preserve the tokens for retry. An `invalid_grant`, `invalid_client` or
 `unauthorized_client` refusal first rereads the stored credential, in case
@@ -1241,6 +1243,7 @@ can use an upstream without a helper agent.
 | `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                          |
 | `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                     |
 | `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                     |
+| `complete_gateway_server`       | `POST servers/:id/complete`           | `{callbackUrl?}` or `{code?, state?, iss?, error?}`                                   | `{server: GatewayView}`                          |
 | `disconnect_gateway_server`     | `POST servers/:id/disconnect`         | none                                                                                  | `{ok: true}`                                     |
 | `refresh_gateway_server`        | `POST servers/:id/refresh`            | none                                                                                  | `{server: GatewayView}`                          |
 | `list_gateway_tools`            | `GET servers/:id/tools`               | none                                                                                  | `{tools, prompts, resources, resourceTemplates}` |

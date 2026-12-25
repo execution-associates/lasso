@@ -455,14 +455,21 @@ export class Credentials {
   async callback(query: URLSearchParams, email?: string): Promise<boolean> {
     return (await this.complete(query, email)).ok
   }
-  /** Finishes a sign-in from its callback, saying why when it cannot. */
-  async complete(query: URLSearchParams, email?: string): Promise<CallbackResult> {
-    const result = await this.completing(query, email)
+  /**
+   * Finishes a sign-in from its callback, saying why when it cannot. With `server`, another
+   * server's sign-in is left waiting rather than taken.
+   */
+  async complete(query: URLSearchParams, email?: string, server?: string): Promise<CallbackResult> {
+    const result = await this.completing(query, email, server)
     if (!result.ok)
       console.warn(`gateway: ${result.id ?? "?"}: sign-in callback failed: ${result.reason}`)
     return result
   }
-  private async completing(query: URLSearchParams, email?: string): Promise<CallbackResult> {
+  private async completing(
+    query: URLSearchParams,
+    email?: string,
+    server?: string,
+  ): Promise<CallbackResult> {
     const state = query.get("state") ?? ""
     const again = "Start a new connection in Throne."
     await this.dropping
@@ -470,8 +477,9 @@ export class Credentials {
     const raw = state
       ? (
           await this.registry.db.get<{ value: string }>(
-            "DELETE FROM secrets WHERE name = ? RETURNING value",
+            `DELETE FROM secrets WHERE name = ?${server ? ` AND ${pendingField("id")} = ?` : ""} RETURNING value`,
             pendingPrefix + state,
+            ...(server ? [server] : []),
           )
         )?.value
       : undefined

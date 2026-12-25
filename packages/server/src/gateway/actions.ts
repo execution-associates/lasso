@@ -196,10 +196,43 @@ export function gatewayActions(gateway: Gateway) {
       method: "POST",
       path: path + "/connect",
       input,
-      description: "Start OAuth for this administrator and return the authorization URL to open.",
+      description:
+        "Start OAuth for this administrator and return the authorization URL to open. A browser signed in to throne finishes by itself. Otherwise, take the URL the provider redirects it to (…/gw/oauth/callback?code=…&state=…) and pass it to complete_gateway_server within a day.",
       run: ({ id }) => {
         const user = admin()
         return gateway.credentials.start(db.get(id), user)
+      },
+    }),
+    action({
+      name: "complete_gateway_server",
+      method: "POST",
+      path: path + "/complete",
+      input: S.Struct({
+        id: S.String,
+        callbackUrl: S.optionalKey(S.String),
+        code: S.optionalKey(S.String),
+        state: S.optionalKey(S.String),
+        iss: S.optionalKey(S.String),
+        error: S.optionalKey(S.String),
+        error_description: S.optionalKey(S.String),
+      }),
+      description:
+        "Finish a sign-in that connect_gateway_server started: pass callbackUrl, the whole URL the provider redirected to, or its code, state and iss (error and error_description for a refusal). Each sign-in is taken once, so a failure means starting again.",
+      run: async ({ id, callbackUrl, ...fields }) => {
+        const user = admin()
+        const server = db.get(id)
+        const given = Object.entries(fields).filter((f): f is [string, string] => !!f[1])
+        if (callbackUrl !== undefined && given.length)
+          throw new ActionError("Pass callbackUrl or its parts, not both")
+        const query =
+          callbackUrl === undefined
+            ? new URLSearchParams(given)
+            : URL.parse(callbackUrl)?.searchParams
+        if (!query?.get("state"))
+          throw new ActionError("Pass the provider's whole redirect URL, or its code and state")
+        const result = await gateway.credentials.complete(query, user, id)
+        if (!result.ok) throw new ActionError(result.reason)
+        return { server: await gateway.refresh(server, user) }
       },
     }),
     action({
