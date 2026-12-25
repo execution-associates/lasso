@@ -1,3 +1,4 @@
+import { inClaude } from "../embed/marker.ts"
 import { Command, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { GatewayInput, GatewayView } from "@throne/protocol"
@@ -228,7 +229,22 @@ export const Callback = Command.make("gateway/Callback", {}, () =>
     return M.LoadedCallback({ callback: r.ok ? r.value.callbackUrl : r.reason })
   }),
 )
+const authorizationUrl = (text: string) => {
+  const url = URL.parse(text)
+  return url?.protocol === "https:" || (url?.protocol === "http:" && url.hostname === "127.0.0.1")
+    ? url
+    : undefined
+}
 async function authorize(id: string) {
+  if (inClaude()) {
+    // No tab can be held open there: the address goes to the person's browser once it is known.
+    const r = await connectServer(id)
+    if (!r.ok) return { ...r, startFailed: true }
+    const url = authorizationUrl(r.value.authorizationUrl)
+    if (!url) return { ok: false as const, reason: "Invalid OAuth authorization URL." }
+    window.open(url.href, "_blank", "noopener,noreferrer")
+    return r
+  }
   const tab = window.open("about:blank", "_blank")
   if (!tab) return { ok: false as const, reason: "Allow pop-ups to connect this server." }
   tab.opener = null
@@ -237,11 +253,8 @@ async function authorize(id: string) {
     tab.close()
     return { ...r, startFailed: true }
   }
-  const url = URL.parse(r.value.authorizationUrl)
-  if (
-    !url ||
-    !(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1"))
-  ) {
+  const url = authorizationUrl(r.value.authorizationUrl)
+  if (!url) {
     tab.close()
     return { ok: false as const, reason: "Invalid OAuth authorization URL." }
   }

@@ -4,6 +4,7 @@ import {
   AppBridge,
   chunkBytes,
   goneMs,
+  paced,
   pagePath,
   type Connection,
   type Peer,
@@ -213,4 +214,47 @@ test("open_throne opens throne's own pages and nothing else", () => {
   expect(pagePath("/agent/laptop~t7")).toBe("/agent/laptop~t7")
   for (const path of ["now", "//evil.test", "https://evil.test", "/a b", "/\\evil", 7])
     expect(pagePath(path)).toBeUndefined()
+})
+
+test("a terminal's frame far over the limit crosses whole and in order, and its close comes after", async () => {
+  const { call, peers } = await setup()
+  await call({
+    op: "send",
+    page: "p",
+    batch: 1,
+    items: [{ id: "t", open: "/ws/term?t=t1" }],
+    fresh: true,
+  })
+  const pictures = crypto.getRandomValues(new Uint8Array(65_536))
+  const frame = Buffer.concat(Array.from({ length: 160 }, () => pictures))
+  const terminal = paced(peers[0]!)
+  let delivered = 0
+  terminal.send(frame, () => delivered++)
+  terminal.send(new Uint8Array([7]))
+  terminal.close(1000)
+  const got: Buffer[] = []
+  let ack = 0
+  for (let closed = false; !closed;) {
+    const { events } = await call({ op: "poll", page: "p", ack })
+    let size = 0
+    for (const event of events) {
+      ack = event.seq
+      if (event.type === "bytes") {
+        got.push(Buffer.from(event.data, "base64"))
+        size += got.at(-1)!.length
+      }
+      if (event.type === "close") {
+        closed = true
+        expect(event.code).toBe(1000)
+      }
+    }
+    expect(size).toBeLessThanOrEqual(chunkBytes)
+  }
+  expect(Buffer.concat(got).equals(Buffer.concat([frame, new Uint8Array([7])]))).toBe(true)
+  expect(delivered).toBe(1)
+})
+
+test("a poll never begins a page, so one asked again across a restart learns the page is gone", async () => {
+  const { call } = await setup()
+  expect(await call({ op: "poll", page: "new", ack: 0, fresh: true })).toEqual({ gone: true })
 })

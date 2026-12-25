@@ -11,7 +11,7 @@ import { AppRoute } from "../routes.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
-import { Bridge } from "./bridge.ts"
+import { Bridge, Expired } from "./bridge.ts"
 import { greet } from "./host.ts"
 import { followLinks, outside } from "./links.ts"
 import { followMedia } from "./media.ts"
@@ -72,8 +72,17 @@ const start = async () => {
   window.EventSource = bridgedEventSource(bridge) as unknown as typeof EventSource
   window.WebSocket = bridgedWebSocket(bridge, window.WebSocket)
   // The first answer says whether the ticket is still good (a conversation read again days later).
-  const answer = await fetch("/api/agents/defaults").catch(() => undefined)
-  if (!answer) return
+  for (;;) {
+    try {
+      await fetch("/api/agents/defaults")
+      break
+    } catch (error) {
+      // The bridge has already said that the page has ended.
+      if (error instanceof Expired) return
+      say("Throne is not answering. Trying again…")
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+    }
+  }
   followFonts()
   followMedia((at) => outside(at ?? window.location.href, origin))
   followLinks(origin)

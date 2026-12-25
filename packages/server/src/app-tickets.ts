@@ -1,8 +1,11 @@
 // What lets throne's page inside Claude (app-bridge.ts) act as the person who
 // opened it. `open_throne` mints a ticket and answers it only in the result's
-// `_meta`, which Claude hands to the page and not to the model: so a model that
-// calls the page's own tool by itself gets nowhere, and what throne keeps from
-// tools on purpose (`notActions`, actions.ts) stays kept from them.
+// `_meta`, which Claude hands to the page and leaves out of what the model reads:
+// so a model that calls the page's own tool by itself gets nowhere, and what
+// throne keeps from tools on purpose (`notActions`, actions.ts) stays kept from
+// them. It is a second lock, not the only one: Claude Code writes a result's `_meta`
+// into the session's transcript, where a model with a shell could read it, and
+// there it is the tool's visibility that keeps it from being called.
 //
 // Only a ticket's hash is kept, in the database, so a page survives a deploy.
 import { createHash, randomBytes } from "node:crypto"

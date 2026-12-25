@@ -2009,9 +2009,10 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   that stops asking for 90 seconds is let go. A restart of throne closes all of it
   and the UI opens it again.
 - `throne_app` wants a ticket (`app-tickets.ts`), which `open_throne` answers only in
-  its result's `_meta`: Claude gives that to the page and not to the model. Marking
-  a tool for the app only is a hint, and without the ticket a model could reach
-  what `notActions` keeps from tools. A ticket is one person's, and ends 30 minutes
+  its result's `_meta`: Claude gives that to the page and leaves it out of what the
+  model reads. Marking a tool for the app only is a hint, and without the ticket a
+  model could reach what `notActions` keeps from tools. Claude Code does write
+  `_meta` into a session's transcript, so there the hint is what holds. A ticket is one person's, and ends 30 minutes
   after its page last asked.
 - Frames (a page an agent opened, a job's UI, a PDF) cannot load there and give way
   to a link to throne, as links that leave the page do. Backdrops and push

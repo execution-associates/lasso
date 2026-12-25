@@ -146,7 +146,7 @@ import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
-import { AppBridge, appTools, appView, type Connection, type Peer } from "./app-bridge.ts"
+import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
 import { AppTickets } from "./app-tickets.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
@@ -312,6 +312,8 @@ const uiFile = (file: ReturnType<typeof Bun.file>): Response =>
     : new Response(file)
 
 async function staticFile(pathname: string): Promise<Response> {
+  // Claude's alone, read as a view (appViews): it trusts whoever frames it, so never here.
+  if (normalize(pathname) === "/claude.html") return new Response("not found", { status: 404 })
   // A release binary carries the UI inside it.
   if (Object.keys(embedded).length > 0) {
     const known = embedded[pathname === "/" ? "/index.html" : pathname]
@@ -2335,7 +2337,7 @@ function connectApp(url: URL, email: string, peer: Peer): Connection | undefined
   if (url.pathname === "/ws/term") {
     const viewer = viewerOf(url)
     if (!viewer) return undefined
-    void attachViewer(viewer, peer)
+    void attachViewer(viewer, paced(peer))
     return {
       message: (data) => onViewerMessage(viewer, data),
       closed: () => detachViewer(viewer),

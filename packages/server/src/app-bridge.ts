@@ -60,6 +60,60 @@ const channelsLimit = 64
 
 class BridgeError extends Error {}
 
+const sliceBytes = 256 * 1024
+const windowBytes = 1024 * 1024
+
+/**
+ * A peer for a stream of bytes, a terminal's: whatever its sender hands over goes on
+ * in slices, as fast as the page takes them. A terminal's kept pictures come as one
+ * frame of up to 32 MB, more than a page may leave untaken or one answer should hold.
+ */
+export const paced = (peer: Peer): Pick<Peer, "open" | "send" | "close"> => {
+  const waiting: Array<{ data: string | Uint8Array; delivered?: (() => void) | undefined }> = []
+  let untaken = 0
+  let ending: { code?: number; reason?: string } | undefined
+  const pump = () => {
+    while (peer.open && untaken < windowBytes) {
+      const one = waiting.shift()
+      if (!one) {
+        if (ending) peer.close(ending.code, ending.reason)
+        return
+      }
+      const { length } = one.data
+      untaken += length
+      peer.send(one.data, () => {
+        untaken -= length
+        one.delivered?.()
+        pump()
+      })
+    }
+  }
+  return {
+    get open() {
+      return peer.open && !ending
+    },
+    send: (data, delivered) => {
+      if (!peer.open || ending) return
+      if (typeof data === "string" || data.byteLength <= sliceBytes)
+        waiting.push({ data, delivered })
+      else
+        for (let at = 0; at < data.byteLength; at += sliceBytes)
+          waiting.push({
+            data: data.subarray(at, at + sliceBytes),
+            delivered: at + sliceBytes >= data.byteLength ? delivered : undefined,
+          })
+      pump()
+    },
+    close: (code, reason) => {
+      ending ??= {
+        ...(code === undefined ? {} : { code }),
+        ...(reason === undefined ? {} : { reason }),
+      }
+      pump()
+    },
+  }
+}
+
 const served = (path: string) => path.startsWith("/api/") || path.startsWith("/fonts/")
 /** The request headers the UI sets itself. */
 const passed = ["accept", "content-type", "range", "if-none-match"]
@@ -342,7 +396,9 @@ export class AppBridge {
         let page = this.pages.get(name)
         if (!page) {
           // Throne restarted, or let the page go: it starts its streams and sockets again.
-          if (args.fresh !== true) return { gone: true }
+          // Only its first batch begins a page: a poll that did, asked again across a
+          // restart, would wait for streams this throne never opened.
+          if (args.op !== "send" || args.fresh !== true) return { gone: true }
           if (this.pages.size >= viewsLimit) throw new BridgeError("too many open pages")
           page = new Page(this.deps, email, this.now)
           this.pages.set(name, page)

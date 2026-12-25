@@ -25,11 +25,14 @@ const backgroundOf = (style: string) => {
 export const followMedia = (link: (path?: string) => string): void => {
   const kept = new Map<string, Promise<string | undefined>>()
   const bytesOf = (path: string) => {
+    // A file's address does not say when the file changed, so it is asked for each time.
+    const keeps = !path.startsWith("/api/file/raw")
     const known = kept.get(path)
     if (known) return known
     const found = fetch(path)
       .then(async (answer) => (answer.ok ? URL.createObjectURL(await answer.blob()) : undefined))
       .catch(() => undefined)
+    if (!keeps) return found
     kept.set(path, found)
     void found.then((url) => url ?? kept.delete(path))
     if (kept.size > keptLimit) {
@@ -49,8 +52,12 @@ export const followMedia = (link: (path?: string) => string): void => {
     void bytesOf(path).then((url) => {
       if (node.dataset.wanted !== path) return
       delete node.dataset.wanted
-      if (url) node.setAttribute("src", url)
-      else node.dispatchEvent(new Event("error"))
+      if (url) {
+        node.setAttribute("src", url)
+        // Not kept for another, and drawn once loaded: let its bytes go.
+        if (node instanceof HTMLImageElement && !kept.has(path))
+          node.addEventListener("load", () => URL.revokeObjectURL(url), { once: true })
+      } else node.dispatchEvent(new Event("error"))
     })
   }
 

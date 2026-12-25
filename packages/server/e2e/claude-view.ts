@@ -133,6 +133,9 @@ export async function run(s: System) {
   const { result: local } = await rpc("tools/list", {}, s.base)
   assert.ok(!local.tools.some((one: { name: string }) => /open_throne|throne_app/.test(one.name)))
 
+  // It is a view for Claude, never a page of throne's own that another site could frame.
+  assert.equal((await fetch(`${s.base}/claude.html`)).status, 404)
+
   // The model that calls the page's tool by itself gets nothing.
   const alone = await call("throne_app", { op: "request", path: "/api/fleet", ticket: "" })
   assert.equal(alone.isError, true)

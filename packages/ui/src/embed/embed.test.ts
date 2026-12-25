@@ -84,4 +84,27 @@ describe("throne's page inside Claude", () => {
     })
     expect(seen).toEqual(["open", "close 1006"])
   })
+
+  it("keeps a listener's mistake to itself: the others still hear", async () => {
+    const reported: unknown[] = []
+    const real = globalThis.reportError
+    globalThis.reportError = (error) => void reported.push(error)
+    try {
+      const bridge = new Bridge(
+        "t",
+        () => {},
+        async (args) => (args.op === "poll" ? told({ gone: true }) : told({})),
+      )
+      const heard = await new Promise<string>((resolve) => {
+        bridge.open("/ws/mods?t=t1", () => {
+          throw new Error("mine")
+        })
+        bridge.open("/ws/term?t=t1", (event) => resolve(event.type))
+      })
+      expect(heard).toBe("close")
+      expect(reported).toHaveLength(1)
+    } finally {
+      globalThis.reportError = real
+    }
+  })
 })

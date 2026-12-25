@@ -45,6 +45,15 @@ interface Answer {
 /** The ticket is no longer good: only `open_throne` makes another. */
 export class Expired extends Error {}
 
+/** One listener's own mistake is told as the browser tells it, and is nobody else's. */
+const deliver = (hear: (event: Arrived) => void, event: Arrived) => {
+  try {
+    hear(event)
+  } catch (error) {
+    reportError(error)
+  }
+}
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export class Bridge {
@@ -54,6 +63,8 @@ export class Bridge {
   private batch = 0
   private known = false
   private polling = false
+  /** Heard once the page's first batch is taken, or lost. */
+  private begun = Promise.withResolvers<void>()
   private sending = false
   private outbox: Array<Said & { readonly id: string }> = []
   private ended = false
@@ -187,7 +198,10 @@ export class Bridge {
         })
         if (page !== this.page) continue
         if (told.gone) this.lost()
-        else this.known = true
+        else {
+          this.known = true
+          this.begun.resolve()
+        }
       }
     } catch {
       this.lost()
@@ -201,23 +215,27 @@ export class Bridge {
     this.polling = true
     try {
       while (this.live.size > 0) {
+        // The first batch begins the page at throne; there is nothing to ask for before.
+        if (!this.known) {
+          await this.begun.promise
+          continue
+        }
         const { page } = this
         const told = await this.insist<{
           gone?: true
           events?: ReadonlyArray<Arrived & { seq: number; id: string }>
-        }>({ op: "poll", page, ack: this.ack, fresh: !this.known })
+        }>({ op: "poll", page, ack: this.ack })
         if (page !== this.page) continue
         if (told.gone) {
           this.lost()
           continue
         }
-        this.known = true
         for (const event of told.events ?? []) {
           if (event.seq <= this.ack) continue
           this.ack = event.seq
           const hear = this.live.get(event.id)
           if (event.type === "close") this.live.delete(event.id)
-          hear?.(event)
+          if (hear) deliver(hear, event)
         }
       }
     } catch {
@@ -237,6 +255,8 @@ export class Bridge {
     this.ack = 0
     this.batch = 0
     this.known = false
-    for (const hear of all) hear({ type: "close", code: 1006 })
+    this.begun.resolve()
+    this.begun = Promise.withResolvers()
+    for (const hear of all) deliver(hear, { type: "close", code: 1006 })
   }
 }
