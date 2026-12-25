@@ -3,6 +3,11 @@
 // ground: the loop fades in once it plays, so a slow line, a refused autoplay
 // or a missing file leaves the picture as it was. It loads nothing on a phone
 // or under reduced motion, and pauses in a hidden tab.
+//
+// The loop is fetched whole once the page has loaded, and played from memory. A
+// <video> given the address itself holds its download open while it is paused:
+// one of the few connections a browser gives a server, and the next tab waits
+// on it before it counts as loaded.
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Stream } from "effect"
@@ -16,32 +21,52 @@ export const PlayBackdrop = Mount.makeStream("PlayBackdrop", {}, (video: HTMLVid
       Effect.sync(() => {
         const layer = video.parentElement
         const held = matchMedia(still)
+        const gone = new AbortController()
+        let asked = false
+        let loop: string | undefined
         // Autoplay asks for the property; the attribute alone sets only the default.
         video.muted = true
+        const load = async () => {
+          const src = video.dataset.src
+          if (asked || !src) return
+          asked = true
+          try {
+            const answer = await fetch(src, { signal: gone.signal })
+            if (!answer.ok) return
+            const bytes = await answer.blob()
+            if (gone.signal.aborted) return
+            loop = URL.createObjectURL(bytes)
+            video.src = loop
+            follow()
+          } catch {
+            // No loop: the still picture stays.
+          }
+        }
         const follow = () => {
           if (held.matches) {
             video.pause()
             layer?.removeAttribute("data-playing")
           } else if (document.visibilityState === "hidden") video.pause()
-          else {
-            const src = video.dataset.src
-            if (src && !video.hasAttribute("src")) video.src = src
-            // Refused (a phone saving power): the still picture stays.
-            video.play().catch(() => undefined)
-          }
+          else if (loop === undefined) void load()
+          // Refused (a phone saving power): the still picture stays.
+          else video.play().catch(() => undefined)
         }
         const shown = () => layer?.setAttribute("data-playing", "")
         video.addEventListener("playing", shown)
         document.addEventListener("visibilitychange", follow)
         held.addEventListener("change", follow)
-        follow()
+        if (document.readyState === "complete") follow()
+        else window.addEventListener("load", follow, { once: true })
         return () => {
+          gone.abort()
+          window.removeEventListener("load", follow)
           video.removeEventListener("playing", shown)
           document.removeEventListener("visibilitychange", follow)
           held.removeEventListener("change", follow)
           video.pause()
           video.removeAttribute("src")
           video.load()
+          if (loop !== undefined) URL.revokeObjectURL(loop)
         }
       }),
       (release) => Effect.sync(release),

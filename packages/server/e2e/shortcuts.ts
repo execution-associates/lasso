@@ -10,10 +10,10 @@ async function backdrop({ base, page, api }: System) {
     })
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
   await page.goto(`${base}/settings/appearance/background`)
-  await page.waitForSelector('.moving-backdrop video[src$="/06-laguna-cliffs.mp4"]')
+  await page.waitForSelector('.moving-backdrop video[data-src$="/06-laguna-cliffs.mp4"]')
   await playing()
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
-  await page.waitForSelector('.moving-backdrop video[src$="/01-golden-hour.mp4"]')
+  await page.waitForSelector('.moving-backdrop video[data-src$="/01-golden-hour.mp4"]')
   await playing()
 
   // A phone on its side holds still.
@@ -26,13 +26,6 @@ async function backdrop({ base, page, api }: System) {
   )
   await page.setViewport(size)
   await playing()
-
-  // Safari plays a video only from a server that answers ranges.
-  const part = await fetch(`${base}/wallpapers/ocai/06-laguna-cliffs.mp4`, {
-    headers: { range: "bytes=0-1" },
-  })
-  expect(part.status).toBe(206)
-  expect((await part.arrayBuffer()).byteLength).toBe(2)
 
   await page.click(".motion-row label.switch")
   await page.waitForFunction(() => document.querySelector(".moving-backdrop") === null)
