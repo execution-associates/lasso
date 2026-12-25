@@ -1,12 +1,11 @@
 import { isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
-  defaultKeys,
   holdShortcuts,
   keysFor,
   mac,
   rowsFor,
-  takenBy,
+  withShortcut,
   type ShortcutId,
 } from "./domain/shortcuts.ts"
 import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
@@ -5063,13 +5062,7 @@ export const App = Html.component({
         return $.set({ ...model, recordingShortcut: message.id })
       case "ChangedShortcut": {
         const { keys: chosen = {}, ...rest } = model.appearance
-        const next: Record<string, string> = { ...chosen }
-        const id = message.id as ShortcutId
-        if (message.keys === null || message.keys === defaultKeys(id)) delete next[id]
-        else next[id] = message.keys
-        // One key does one thing: whatever had it before loses it.
-        const taken = takenBy(id, next)
-        for (const one of taken) next[one.id] = ""
+        const { next, taken } = withShortcut(message.id as ShortcutId, message.keys, chosen)
         const set = {
           ...model,
           recordingShortcut: null,
