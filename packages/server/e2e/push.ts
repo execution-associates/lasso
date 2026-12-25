@@ -511,12 +511,95 @@ export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "aga
   await s.tool("update_job", { job: "till", settings: { ...till.spec.settings, retries: 0 } })
   assert.match((await sell("tern", "failed")).error ?? "", /not there any more/)
 
+  await toJob(s)
+
   await s.tool("delete_push_source", { id: incidents.source.id })
   await s.tool("delete_push_source", { id: deploys.source.id })
   assert.equal((await post(s.base, deploys.secret, {}, "3")).status, 404)
 }
 
 /** Claude's sessions API, stood in for: a project and a Duet channel whose names differ by capitals. */
+/** A route to a job: a chat's burst is one run with every item whole, and a job turned off is waited for. */
+async function toJob(s: System) {
+  await s.tool("create_job", {
+    name: "sorter",
+    code: `import { job } from "throne/jobs"
+export default job<{ source: string; items: Array<{ id: string; text: string; data: { n: number } }> }>({
+  async run({ input }) { return { source: input.source, got: input.items.map((one) => [one.id, one.text.length, one.data.n]) } },
+})
+`,
+  })
+  const chats = await s.tool<Made>("create_push", {
+    name: "Chats",
+    from: { job: true },
+    to: { job: "sorter" },
+    gather: { by: "facts.thread", quiet_seconds: 3, most_seconds: 30 },
+  })
+  const code = `import { job } from "throne/jobs"
+export default job({
+  async run({ hooks }) {
+    for (const [n, thread] of [[1, "a"], [2, "b"], [3, "a"]])
+      await hooks.CHATS.push({ id: "m" + n, text: "x".repeat(20_000), data: { n }, facts: { thread } })
+  },
+})
+`
+  const hooks = { CHATS: chats.source.id }
+  await s.tool("create_job", { name: "chatter", code, settings: { hooks } })
+  // A job is no target of what it pushes to itself, and what decides for itself is not decided for.
+  await assert.rejects(
+    s.tool("create_push", { name: "Loop", from: { source: "Chats" }, to: { job: "chatter" } }),
+    /would start itself/,
+  )
+  const route = chats.source.routes[0]!.id
+  await assert.rejects(
+    s.tool("update_push_route", { id: route, instructions: "Sort them." }),
+    /decides for itself/,
+  )
+  await s.tool("update_job", { job: "sorter", enabled: false })
+  await s.tool("run_job", { job: "chatter" })
+  const deliveries = async () =>
+    (
+      await s.tool<{ deliveries: Array<{ state: string; error?: string }> }>(
+        "list_push_deliveries",
+        { id: route },
+      )
+    ).deliveries
+  await s.until(async () => {
+    const all = await deliveries()
+    return all.length === 3 && all.every((one) => /turned off/.test(one.error ?? ""))
+  }, "the chats waiting for a job that is off")
+  await s.tool("update_job", { job: "sorter", enabled: true })
+  const ends = await s.until(
+    async () => {
+      const { runs } = await s.tool<{ runs: Array<{ id: string; status: string }> }>("list_runs", {
+        job: "sorter",
+      })
+      return runs.length === 2 && runs.every((one) => one.status === "succeeded") && runs
+    },
+    "a run for each chat",
+    90_000,
+  )
+  const got = await Promise.all(
+    ends.map(
+      async ({ id }) =>
+        (await s.tool<{ output: { source: string; got: unknown[] } }>("get_run", { run: id }))
+          .output,
+    ),
+  )
+  assert.ok(got.every((one) => one.source === "Chats"))
+  assert.deepEqual(
+    got.map((one) => one.got).toSorted((a, b) => b.length - a.length),
+    [
+      [
+        ["m1", 20_000, 1],
+        ["m3", 20_000, 3],
+      ],
+      [["m2", 20_000, 2]],
+    ],
+  )
+  assert.ok((await deliveries()).every((one) => one.state === "delivered"))
+}
+
 async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
   const state = { got, refused: 0, untrusted: false, stop: () => server.stop(true) }

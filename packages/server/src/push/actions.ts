@@ -12,6 +12,7 @@ import { badCondition, instructionsCap } from "./match.ts"
 import {
   type Condition,
   type Digest,
+  type Gather,
   type PushItem,
   type PushTarget,
   type Route,
@@ -28,6 +29,8 @@ export interface PushDeps {
   readonly target: (principal: string) => Promise<PushTarget | undefined>
   /** The Claude project with that id or exactly that name; throws, saying which there are. */
   readonly project: (given: string) => Promise<{ readonly id: string; readonly name: string }>
+  /** The job with that id or name, which runs and ends; throws when there is none such. */
+  readonly job: (given: string) => Promise<BoundJob>
   /** Brings an event source's subscription up, or tells why it cannot be. */
   readonly watch: (source: Source, caller: Caller) => Promise<void>
   readonly unwatch: (source: Source) => Promise<void>
@@ -73,10 +76,23 @@ const To = S.Struct({
         "A Claude project, by its id (chan_…) or exact name: its coordinator. list_coordinators has them.",
     }),
   ),
+  job: optional(
+    S.String.annotate({
+      description:
+        "A job, by its name or id, that runs and ends: each message starts a run, its input {source, items: [{id, entry, at, from, title, text, note, data, facts}]}, whole. It decides for itself, so the route takes no decision, digest or instructions.",
+    }),
+  ),
 }).annotate({ description: "One of them. Left out, what comes in is only kept in the log." })
 const DigestInput = S.Struct({
   times: S.Array(S.String).annotate({ description: "HH:MM, each time of day it is sent." }),
   zone: optional(S.String.annotate({ description: "Such as America/Los_Angeles." })),
+})
+const GatherInput = S.Struct({
+  by: S.String.annotate({ description: "A field, as a condition names one: facts.thread." }),
+  quiet_seconds: S.Number,
+  most_seconds: optional(
+    S.Number.annotate({ description: "Ten times quiet_seconds if left out." }),
+  ),
 })
 const routeInput = {
   to: optional(S.NullOr(To)),
@@ -89,6 +105,12 @@ const routeInput = {
   digest: optional(
     S.NullOr(DigestInput).annotate({
       description: "Send what gathers at these times as one message, instead of as it comes.",
+    }),
+  ),
+  gather: optional(
+    S.NullOr(GatherInput).annotate({
+      description:
+        "To a job only: items with the same value in a field go as one run, once none has come for quiet_seconds, or most_seconds after the first.",
     }),
   ),
   decision: optional(
@@ -165,7 +187,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     const self = asking()
     const named = Object.entries(to ?? {}).filter(([, value]) => value !== undefined)
     if (named.length > 1)
-      throw new ActionError("a route goes to one bot, agent, Duet channel or Claude project")
+      throw new ActionError("a route goes to one bot, agent, Duet channel, Claude project or job")
     if (named.length === 0) {
       if (self === null) return null
       return targetNamed(self)
@@ -182,6 +204,11 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       if (self !== null) throw new ActionError("a bot's pushes go to itself", 403)
       const { id, name } = await deps.project(value)
       return { kind: "project", id, name }
+    }
+    if (kind === "job") {
+      if (self !== null) throw new ActionError("a bot's pushes go to itself", 403)
+      const { id, name } = await deps.job(value)
+      return { kind: "job", id, name }
     }
     const principal = `${kind}:${value}`
     if (self !== null && principal !== self)
@@ -215,6 +242,19 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     return { times, zone }
   }
 
+  const gatherOf = (given: typeof GatherInput.Type | null): Gather | null => {
+    if (given === null) return null
+    const { by, quiet_seconds: quiet } = given
+    const most = given.most_seconds ?? quiet * 10
+    const bad = badCondition({ field: by, op: "exists" })
+    if (bad) throw new ActionError(bad)
+    if (!(quiet >= 1 && quiet <= 3600 && most >= quiet && most <= 86_400))
+      throw new ActionError(
+        "quiet_seconds is 1 to 3600, and most_seconds from quiet_seconds to 86400",
+      )
+    return { by, quiet_seconds: quiet, most_seconds: most }
+  }
+
   const instructionsOf = (given: string | null | undefined, was?: Route): string | null => {
     if (given === undefined) return was?.instructions ?? null
     const text = given?.trim() ?? ""
@@ -226,7 +266,26 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
   type RouteInput = {
     readonly [K in keyof typeof routeInput]?: (typeof routeInput)[K]["Type"] | undefined
   }
-  const fields = async (name: string, given: RouteInput, was?: Route): Promise<RouteFields> => {
+  const fields = async (
+    name: string,
+    given: RouteInput,
+    was?: Route,
+    from?: Source,
+  ): Promise<RouteFields> => {
+    const target = given.to === undefined && was ? was.target : await targetOf(given.to)
+    const gather = given.gather === undefined ? (was?.gather ?? null) : gatherOf(given.gather)
+    if (gather !== null && target?.kind !== "job")
+      throw new ActionError("only a route to a job gathers")
+    if (target?.kind === "job") {
+      const { decision, digest, instructions } = { ...was, ...given }
+      if (decision != null || digest != null || (instructions ?? "") !== "")
+        throw new ActionError(
+          "a job decides for itself: its route takes no decision, digest or instructions",
+        )
+      const pushes = from && ((await deps.bound()).get(from.id) ?? [])
+      if (pushes?.some((one) => one.id === target.id))
+        throw new ActionError(`${target.name} pushes to ${from!.name}: it would start itself`, 409)
+    }
     const digest = given.digest === undefined ? (was?.digest ?? null) : digestOf(given.digest)
     const decision =
       given.decision === undefined ? (was?.decision ?? null) : (given.decision as Decision | null)
@@ -247,7 +306,8 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     return {
       name,
       decision,
-      target: given.to === undefined && was ? was.target : await targetOf(given.to),
+      target,
+      gather,
       filter: conditions(given.filter ?? was?.filter ?? []),
       digest,
       outcome: digest === null ? "deliver" : "digest",
@@ -273,6 +333,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     ...(route.target?.kind === "project" ? { project: route.target.id } : {}),
     filter: route.filter,
     digest: route.digest,
+    ...(route.gather === null ? {} : { gather: route.gather }),
     ...(route.decision === null ? {} : { decision: route.decision }),
     shadow: route.mode === "shadow",
     content: route.content,
@@ -318,7 +379,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_pushes",
       description:
-        "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents, Duet and Claude projects. A bot sees its own.",
+        "What is pushed into throne and where it goes: each source (a webhook, an MCP event) with its routes to bots, agents, Duet, Claude projects and jobs. A bot sees its own.",
       method: "GET",
       path: "pushes",
       run: async () => {
@@ -331,7 +392,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "create_push",
       description:
-        "Push something into a long-running bot, an agent, a Duet channel or the coordinator of a Claude project as it happens. from: job makes a webhook only throne's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
+        "Push something into a long-running bot, an agent, a Duet channel, the coordinator of a Claude project or a job as it happens. from: job makes a webhook only throne's jobs push to, by a binding (create_job's settings.hooks); webhook makes one that is also open to the outside, at an address anything can POST to (its secret is in the answer, this once); event takes an MCP event by its name in list_mcp_events; source adds a route to one there already. What comes in is kept in the log and arrives marked as data.",
       method: "POST",
       path: "pushes",
       strict: true,
@@ -366,14 +427,14 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
           if (kinds.length !== 1)
             throw new ActionError("from is one of webhook, event, job or source")
           // Everything is checked before anything is made.
-          const made = await fields(name, route)
-          if (from.source !== undefined) {
-            const source = await sourceFor(from.source)
+          const source = from.source === undefined ? undefined : await sourceFor(from.source)
+          const made = await fields(name, route, undefined, source)
+          if (source !== undefined) {
             await mayAim(source)
             await store.saveRoute(source.id, made)
             return { source: await sourceView(source) }
           }
-          const { source, secret } = await store.addSource({
+          const { source: added, secret } = await store.addSource({
             name,
             owner: asking() ?? "you",
             kind: from.event ? "event" : "webhook",
@@ -384,15 +445,15 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
             },
           })
           try {
-            await store.saveRoute(source.id, made)
-            if (source.kind === "event") await deps.watch(source, acting())
+            await store.saveRoute(added.id, made)
+            if (added.kind === "event") await deps.watch(added, acting())
           } catch (error) {
-            await store.removeSource(source.id)
+            await store.removeSource(added.id)
             throw error
           }
           return {
-            source: await sourceView(source),
-            ...(secret === undefined ? {} : { secret, how: how(source) }),
+            source: await sourceView(added),
+            ...(secret === undefined ? {} : { secret, how: how(added) }),
           }
         }),
     }),
@@ -409,7 +470,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
           if (change.to !== undefined) await mayAim(source)
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
-          const made = await fields(next, change, route)
+          const made = await fields(next, change, route, source)
           // Held until it is let send in so many words: nothing else that is changed lets go of it.
           const hold =
             change.shadow !== undefined

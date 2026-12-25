@@ -26,7 +26,7 @@ import {
   workingFor,
 } from "@throne/protocol"
 import { Health } from "./healthz.ts"
-import { actionTools, chatTools, runAction, type ThroneAction } from "./actions.ts"
+import { ActionError, actionTools, chatTools, runAction, type ThroneAction } from "./actions.ts"
 import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
@@ -1301,6 +1301,12 @@ const pushDelivery = new PushDelivery(
     bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
     duet: (channel, text) => toDuet.send(channel, text, "Pushes (throne)").catch(awaited),
     project: (id, text) => toProjects.send(id, text, "Pushes (throne)").catch(awaited),
+    job: (id, run, input) =>
+      jobRunner.startRun(id, { trigger_kind: "push", id: run, input }).catch((error: unknown) => {
+        // Turned off, busy with its one run, or throne still starting: what it is given waits.
+        const waits = error instanceof JobError && (error.status === 409 || error.status === 503)
+        throw waits ? new Away(error.message) : error
+      }),
     // Plain rules see it all, here; the model only what may leave.
     decide: (item, decision, where) =>
       decideItem(item, decision, async () => {
@@ -1814,6 +1820,12 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       return found?.kind === "bot" || found?.kind === "agent" ? found : undefined
     },
     project: (given) => toProjects.resolve(given),
+    job: async (given) => {
+      const found = await jobStore.must(given)
+      if (found.spec.service || found.spec.bot)
+        throw new ActionError(`${found.name} is no job that runs on what it is given`)
+      return { id: found.id, name: found.name }
+    },
     acting: (caller) => eventLog.acting(caller),
     watch: (source, caller) => watch(eventRuntime, caller, source),
     mayTake: (source, caller) => mayTake(eventRuntime, caller, source),
