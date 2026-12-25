@@ -211,6 +211,8 @@ export interface InboxAsk {
   readonly created_at: string
   /** An agent's ask (throne's own, not chat's): the terminal that asked, and what filed it. */
   readonly agent?: { readonly address: string; readonly source?: string } | undefined
+  /** Throne's own notice, not a question: it goes below everything that asks. */
+  readonly alert?: boolean | undefined
   /** The agent cannot go on without the answer. */
   readonly blocking?: boolean | undefined
   /** One question of a dialog of several, answered together on one card. */
@@ -342,7 +344,8 @@ export const stillFailing = (state: string | undefined) =>
  * a bot, not a child, but an agent working for another) blocked on a dialog (unless an ask of its stands for the
  * dialog: `dialogAsk`), each open ask, a bot's or an agent's (a dialog of
  * several questions once: `groupLeads`), and each bot whose
- * outage was alerted, that still fails, and that is neither stopped nor held. Within one
+ * outage was alerted, that still fails, and that is neither stopped nor held. Throne's own
+ * alerts go last. Within one
  * minute, a bot that is down and an ask about money, people or a permission
  * go first.
  */
@@ -383,8 +386,12 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
   ]
   const rank = (one: InboxItem<A, B>) =>
     one.kind === "bot" || (one.kind === "ask" && pressingAsk(one.ask)) ? 0 : 1
+  const alert = (one: InboxItem<A, B>) => (one.kind === "ask" && one.ask.alert ? 1 : 0)
   return all.toSorted(
     (a, b) =>
-      Math.floor(a.at / minute) - Math.floor(b.at / minute) || rank(a) - rank(b) || a.at - b.at,
+      alert(a) - alert(b) ||
+      Math.floor(a.at / minute) - Math.floor(b.at / minute) ||
+      rank(a) - rank(b) ||
+      a.at - b.at,
   )
 }

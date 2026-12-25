@@ -1,5 +1,5 @@
 // Pushes that do not arrive are told in the person's Inbox, for a bot, Duet
-// or a Claude project: one question while some have waited too long, taken back once they are
+// or a Claude project: one alert while some have waited too long, taken back once they are
 // through, and one when some failed for good, which is the person's to settle.
 // An agent's are not: its line waits for it to be idle, and ends with it.
 import type { PushTarget } from "./model.ts"
@@ -11,9 +11,9 @@ export const patienceMs = 30 * 60_000
 const againMs = 60 * 60_000
 
 export interface Telling {
-  /** Files a question; one still open under the same key is that one. */
+  /** Files an alert; one still open under the same key is that one. */
   readonly raise: (ask: { question: string; why: string; dedupe_key: string }) => Promise<unknown>
-  /** The open questions whose keys begin so. */
+  /** The open alerts whose keys begin so. */
   readonly open: (prefix: string) => Promise<ReadonlyArray<{ id: string; key: string }>>
   readonly withdraw: (id: string) => Promise<unknown>
 }

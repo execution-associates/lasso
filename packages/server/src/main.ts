@@ -992,7 +992,7 @@ if (runsLoops) {
       {
         question: `${one.bot}'s job ${one.name} was not moved to Jobs, so it does not fire`,
         why: `${one.error}\n\nChat job ${one.chat_job}. Throne tries again each time it starts.`,
-        options: [{ label: "OK" }],
+        alert: true,
         dedupe_key: `job-move:${one.chat_job}`,
       },
     )
@@ -1712,7 +1712,7 @@ if (runsLoops) {
   startEventDelivery(eventRuntime)
   const throneAsks = { address: "", title: "Throne" }
   const trouble = new PushTrouble(pushStore, {
-    raise: (ask) => agentAsks.create(throneAsks, { ...ask, options: [{ label: "OK" }] }),
+    raise: (ask) => agentAsks.create(throneAsks, { ...ask, alert: true }),
     open: (prefix) =>
       store.all(
         "SELECT id,dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",

@@ -576,6 +576,12 @@ export const steps: readonly string[] = [
    ALTER TABLE push_deliveries ADD COLUMN waiting_since BIGINT;
    UPDATE push_deliveries SET waiting_since=created WHERE state='waiting';
    CREATE INDEX push_deliveries_entry ON push_deliveries(entry);`,
+  // Throne's own notices are alerts, not asks: nothing to answer. Those open
+  // from before are marked too.
+  `ALTER TABLE agent_asks ADD COLUMN alert BIGINT NOT NULL DEFAULT 0;
+  UPDATE agent_asks SET alert = 1, allow_other = 0, options = '[]'
+    WHERE terminal = '' AND title = 'Throne'
+      AND (dedupe_key LIKE 'push-%' OR dedupe_key LIKE 'job-move:%');`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

@@ -88,8 +88,9 @@ const Head = (
     age: string
     step?: string
     aside?: View.Input<AppMessage, never>
+    alert?: boolean
   },
-) => CardHead(h, { mark: Mark(h, "needs-you"), stay, ...options })
+) => CardHead(h, { mark: Mark(h, options.alert ? "error" : "needs-you"), stay, ...options })
 
 /** A command or a path: one mono line, the rest behind "Show all". */
 const Code = (h: Html.H<AppMessage>, model: AppModel, key: string, text: string) => {
@@ -630,18 +631,22 @@ export const AskCard = (
   )
     .key(ask.id)
     .class(cardClass(focused, inline), "focus:outline-none")
-    .attr("aria-label", `${categoryLabel[ask.category]} from ${who}`)
+    .attr("aria-label", `${ask.alert ? "Alert" : categoryLabel[ask.category]} from ${who}`)
+    .attr("data-alert", ask.alert ? "" : undefined)
     .attr("aria-current", focused ? "true" : undefined)
     .attr("data-minimized", minimized ? "" : undefined)
     .children(
       Head(h, {
-        kind: ask.blocking
-          ? "Blocking"
-          : agent?.source === "hook"
-            ? "Question"
-            : categoryLabel[ask.category],
-        who: linked ? who : `${who} asks`,
-        where: linked ? where : "",
+        alert: ask.alert === true,
+        kind: ask.alert
+          ? "Alert"
+          : ask.blocking
+            ? "Blocking"
+            : agent?.source === "hook"
+              ? "Question"
+              : categoryLabel[ask.category],
+        who: linked || ask.alert ? who : `${who} asks`,
+        where: linked && !ask.alert ? where : "",
         link: linked ? link : null,
         age: elapsed(model.now - Date.parse(ask.created_at)),
         ...(dialog ? { step: `${Math.max(ask.group?.size ?? 0, dialog.length)} questions` } : {}),
@@ -662,7 +667,7 @@ export const AskCard = (
             kind: "link",
             label: "Dismiss",
             hook: "ask-drop text-12",
-            ariaLabel: `Dismiss ${who}'s question`,
+            ariaLabel: `Dismiss ${who}'s ${ask.alert ? "alert" : "question"}`,
           })
             .attr("aria-keyshortcuts", focused ? "x" : undefined)
             .on("click", AppMessage.DroppedAsk({ ask: ask.id }))
@@ -702,6 +707,7 @@ export const AskCard = (
         ),
       !minimized &&
         dialog === undefined &&
+        !ask.alert &&
         CardActions(
           h,
           ...(terminalOnly ? [] : ask.options).map((option, index) => {

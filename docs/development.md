@@ -899,8 +899,12 @@ the route's instructions stand outside the marks. An item's `note` is what the t
 text. A digest is one line an item. An event source whose subscription stopped is subscribed again once it
 may be.
 
-`trouble.ts` tells the person what does not get through to a bot, Duet or a Claude project: one Inbox question a target, when
+`trouble.ts` tells the person what does not get through to a bot, Duet or a Claude project: one Inbox alert a target, when
 a push has waited 30 minutes or failed for good, withdrawn when what waited has gone.
+
+An alert is throne's own notice (`alert` on an agent ask, which no caller can set): it has no options, takes no
+answer and only Dismiss, is listed below everything that asks, and is pushed as "Throne alert". The `inbox` tool
+answers it as `from: "alert"`.
 
 Two kinds of target are claude.ai sessions that coordinate something, written to with this machine's own Claude
 login (`claude-sessions.ts`). A Duet channel (`duet.ts`, `{"duet": "ticket-500"}`, `Claude` the main one) is
