@@ -59,7 +59,7 @@ import {
   updateTrigger,
   WebhookKey,
 } from "./client.ts"
-import { CodeEditor, type CodeEvent } from "./editor.ts"
+import { CodeEditor, type CodeEvent, CodeHost } from "./editor.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine } from "./parts.ts"
 import { JobUi } from "./JobUi.ts"
 import { RunsList } from "./RunsList.ts"
@@ -646,23 +646,10 @@ const JobShape = Mount.make(
     }).pipe(Effect.scoped),
 )
 
-const uiEditorMessage = (event: CodeEvent): JobPageMessage =>
-  event._tag === "Changed"
-    ? JobPageMessage.EditedUi({ code: event.code })
-    : event._tag === "Save"
-      ? JobPageMessage.ClickedSave()
-      : JobPageMessage.EditorRefused({ reason: event.reason })
-
-const editorMessage =
-  (path: string) =>
-  (event: CodeEvent): JobPageMessage =>
-    event._tag === "Changed"
-      ? path === mainFile
-        ? JobPageMessage.Edited({ code: event.code })
-        : JobPageMessage.EditedFile({ path, code: event.code })
-      : event._tag === "Save"
-        ? JobPageMessage.ClickedSave()
-        : JobPageMessage.EditorRefused({ reason: event.reason })
+const editorMessage = (event: CodeEvent): JobPageMessage =>
+  event._tag === "Save"
+    ? JobPageMessage.ClickedSave()
+    : JobPageMessage.EditorRefused({ reason: event.reason })
 
 export const JobPage = Html.component({
   name: "JobPage",
@@ -1795,10 +1782,15 @@ export const JobPage = Html.component({
                 }),
               ),
             file !== uiFile
-              ? h.div
+              ? CodeHost(h)
                   .key(`editor:${file}`)
                   .class(
                     "job-editor h-editor min-w-0 flex-1 overflow-hidden rounded-surface border border-line bg-fill text-ink",
+                  )
+                  .on("code-edit", ({ code }) =>
+                    file === mainFile
+                      ? JobPageMessage.Edited({ code })
+                      : JobPageMessage.EditedFile({ path: file, code }),
                   )
                   .onMount(
                     CodeEditor({
@@ -1806,22 +1798,23 @@ export const JobPage = Html.component({
                       epoch: model.epoch,
                       language: fileLanguage(file),
                       label: file,
-                    }).pipe(Mount.map(editorMessage(file))),
+                    }).pipe(Mount.map(editorMessage)),
                   )
-              : h.div
+              : CodeHost(h)
                   // Another mount for each language, chosen by the UI as saved: typing
                   // the first "<" into an empty editor must not remount it under the cursor.
                   .key(`ui-editor:${uiLanguage(draft.uiBase)}`)
                   .class(
                     "job-editor job-ui-editor h-editor min-w-0 flex-1 overflow-hidden rounded-surface border border-line bg-fill text-ink",
                   )
+                  .on("code-edit", ({ code }) => JobPageMessage.EditedUi({ code }))
                   .onMount(
                     CodeEditor({
                       code: draft.ui,
                       epoch: model.epoch,
                       language: uiLanguage(draft.uiBase),
                       label: uiLanguage(draft.uiBase) === "html" ? "ui.html" : "ui.json",
-                    }).pipe(Mount.map(uiEditorMessage)),
+                    }).pipe(Mount.map(editorMessage)),
                   ),
             file === uiFile &&
               h.p

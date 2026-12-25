@@ -1,13 +1,24 @@
-// The Code tab's editor as a mount: CodeMirror, loaded the first time a Code
-// tab opens (codemirror.ts), reporting each edit and Mod-s. `epoch` puts
+// The Code tab's editor: CodeMirror, loaded the first time a Code tab opens
+// (codemirror.ts), mounted in an element of its own. Each edit is an event of
+// that element, which the page takes in as it happens: a mount's results are
+// delivered later, and those still waiting when another file replaces the
+// editor are dropped. The mount reports Mod-s and a failed load. `epoch` puts
 // `code` back in the editor when it changes (the job loaded again, a save's
 // answer); between epochs the editor is the source of the text. Its language
 // and label are read once: an editor for another file is another mount.
 import { Mount } from "@effect/ui"
+import { Html } from "@effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 
+const edited = "code-edit"
+
+/** The element the editor is mounted in; `on("code-edit")` hears each edit. */
+export const CodeHost = Html.customElement({
+  tag: "job-code",
+  events: { [edited]: Schema.Struct({ code: Schema.String }) },
+})
+
 export type CodeEvent =
-  | { readonly _tag: "Changed"; readonly code: string }
   | { readonly _tag: "Save" }
   | { readonly _tag: "Refused"; readonly reason: string }
 
@@ -34,7 +45,7 @@ export const CodeEditor = Mount.makeStream(
             session = openCode(
               node,
               wanted.code,
-              (code) => emit({ _tag: "Changed", code }),
+              (code) => node.dispatchEvent(new CustomEvent(edited, { detail: { code } })),
               () => emit({ _tag: "Save" }),
               wanted.language,
               wanted.label,
