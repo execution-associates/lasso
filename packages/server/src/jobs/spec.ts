@@ -84,6 +84,8 @@ export default job({ run: (ctx) => ctx.botJob() })
 export const JobSpec = S.Struct({
   /** main.ts: `export default job({ run })`, from "throne/jobs". */
   code: S.String,
+  /** Its other files, by their path beside main.ts. */
+  files: optional(S.Record(S.String, S.String)),
   /** A job that fires a bot: its code is then botTargetCode. */
   bot: optional(BotTarget),
   /** npm packages it imports, by name: a version or range ("^3.23"), pinned at save. */
@@ -120,6 +122,55 @@ export class SpecError extends Error {}
 const packageName = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const packageVersion = /^[A-Za-z0-9^~<>=*.+|\- :/@#]{1,100}$/
 
+/** The file `code` is. */
+export const mainFile = "main.ts"
+const filesCap = 2 * 1024 * 1024
+
+/** Every file a job is written as, main.ts first. */
+export const filesOf = (spec: Pick<JobSpec, "code" | "files">): Record<string, string> => ({
+  [mainFile]: spec.code,
+  ...spec.files,
+})
+
+/** A path inside the job's folder that throne does not write itself. */
+function checkPath(path: string): void {
+  const parts = path.split("/")
+  const plain = parts.every((part) => /^[A-Za-z0-9_@[\]-][A-Za-z0-9_.@[\]-]*$/.test(part))
+  if (!plain || path.length > 200) {
+    throw new SpecError(`${JSON.stringify(path)} is no path for a job's file (such as lib/read.ts)`)
+  }
+  const own = [mainFile, "package.json", "tsconfig.json", "bun.lock", "bunfig.toml"]
+  if (own.includes(path) || parts.includes("node_modules")) {
+    throw new SpecError(`${path} is throne's to write`)
+  }
+}
+
+export interface Edit {
+  readonly file?: string
+  readonly old: string
+  readonly new: string
+}
+
+/** The files with each edit made in turn; its `old` must be there exactly once. */
+export function editFiles(
+  files: Readonly<Record<string, string>>,
+  edits: ReadonlyArray<Edit>,
+): Record<string, string> {
+  const next = { ...files }
+  for (const [index, edit] of edits.entries()) {
+    const file = edit.file ?? mainFile
+    const text = next[file]
+    if (text === undefined) throw new SpecError(`edit ${index + 1}: there is no ${file}`)
+    const found = edit.old === "" ? 0 : text.split(edit.old).length - 1
+    if (found !== 1) {
+      throw new SpecError(`edit ${index + 1}: old is in ${file} ${found} times, not once`)
+    }
+    // A function, or a "$&" in the new text would be read as a pattern.
+    next[file] = text.replace(edit.old, () => edit.new)
+  }
+  return next
+}
+
 /** Refuses a spec a run could not carry out. */
 function checkBotTarget(target: BotTarget): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(target.bot)) {
@@ -150,6 +201,12 @@ export function checkSpec(spec: JobSpec): JobSpec {
   }
   if (spec.code.trim() === "") throw new SpecError("a job needs its script")
   if (spec.code.length > 512 * 1024) throw new SpecError("a script is at most 512 KB")
+  let size = spec.code.length
+  for (const [path, text] of Object.entries(spec.files ?? {})) {
+    checkPath(path)
+    size += text.length
+  }
+  if (size > filesCap) throw new SpecError("a job's files are at most 2 MB together")
   // Bun runs prebuilt bundles as JavaScript even when the file is main.ts.
   // Check before advancing the live revision, not just during installation.
   const bundled = /^(?:\uFEFF)?(?:#![^\n]*\n)?\s*\/\/[ \t]*@bun\b/.test(spec.code)
@@ -168,6 +225,17 @@ export function checkSpec(spec: JobSpec): JobSpec {
     if (!packageVersion.test(version)) {
       throw new SpecError(`${name}: ${JSON.stringify(version)} is no version`)
     }
+  }
+  const packages = [
+    ...Object.keys(spec.dependencies ?? {}),
+    ...Object.entries(filesOf(spec)).flatMap(([path, text]) =>
+      /\.[cm]?[jt]sx?$/.test(path) ? importsOf(text) : [],
+    ),
+  ]
+  if (packages.length > 0) {
+    throw new SpecError(
+      `a job runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
+    )
   }
   for (const secret of spec.settings?.secrets ?? []) {
     if (!envNameRule.test(secret)) throw new SpecError(`${secret} is no secret's name`)

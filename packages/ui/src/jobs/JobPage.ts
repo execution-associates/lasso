@@ -228,9 +228,13 @@ const Save = Command.make(
   ({ name, change }) =>
     Effect.promise(async () => {
       const got = await updateJob(name, change as JobChange)
-      return got.ok
-        ? JobPageMessage.Saved({ job: got.value.job })
-        : JobPageMessage.Failed({ reason: got.reason })
+      if (!got.ok) return JobPageMessage.Failed({ reason: got.reason })
+      const { job, rejected } = got.value
+      return rejected
+        ? JobPageMessage.Failed({
+            reason: `It did not build, so nothing changed: ${rejected.error}`,
+          })
+        : JobPageMessage.Saved({ job })
     }),
 )
 

@@ -321,7 +321,7 @@ export class JobStore {
         throw new JobError(`a job is already named ${name}`, 409)
       }
       const spec = patch.spec ? this.checked(patch.spec) : undefined
-      const revision = spec ? job.revision + 1 : job.revision
+      const revision = spec ? await this.nextRevision(job.id) : job.revision
       const at = this.now()
       await this.db.run(
         `UPDATE jobs SET name = ?, description = ?, enabled = ?, revision = ?, spec = ?::jsonb, updated_at = ?
@@ -345,6 +345,76 @@ export class JobStore {
       }
       return (await this.get(job.id))!
     })
+  }
+
+  /** Past every revision there is, those that did not build included. */
+  private async nextRevision(jobId: string): Promise<number> {
+    const row = await this.db.get<{ n: number }>(
+      "SELECT coalesce(max(revision), 0) + 1 AS n FROM job_versions WHERE job_id = ?",
+      jobId,
+    )
+    return Number(row!.n)
+  }
+
+  private unchanged(job: Job, base: number): void {
+    if (job.revision !== base) {
+      throw new JobError(
+        `${job.name} is at revision ${job.revision}, not ${base}: someone changed it. Read it again.`,
+        409,
+      )
+    }
+  }
+
+  /** Keeps a new revision that is not live yet, to be built first (`promote`). */
+  async draft(ref: string, spec: JobSpec, base: number): Promise<number> {
+    const checked = this.checked(spec)
+    return this.db.tx(async () => {
+      const job = await this.must(ref)
+      this.unchanged(job, base)
+      const revision = await this.nextRevision(job.id)
+      await this.db.run(
+        "INSERT INTO job_versions (job_id, revision, spec, at) VALUES (?, ?, ?::jsonb, ?)",
+        job.id,
+        revision,
+        JSON.stringify(checked),
+        this.now(),
+      )
+      return revision
+    })
+  }
+
+  /** Makes a revision that built the live one, unless the job changed since `base`. */
+  async promote(ref: string, revision: number, base: number): Promise<Job> {
+    return this.db.tx(async () => {
+      const job = await this.must(ref)
+      this.unchanged(job, base)
+      const spec = await this.specAt(job.id, revision)
+      await this.db.run(
+        "UPDATE jobs SET revision = ?, spec = ?::jsonb, updated_at = ? WHERE id = ?",
+        revision,
+        JSON.stringify(spec),
+        this.now(),
+        job.id,
+      )
+      return (await this.get(job.id))!
+    })
+  }
+
+  /** A job's revisions, newest first, with how each built. */
+  async revisions(
+    jobId: string,
+    limit = 50,
+  ): Promise<ReadonlyArray<{ revision: number; at: number; build: Build | null }>> {
+    const rows = await this.db.all<{ revision: number; at: number; build: Build | null }>(
+      "SELECT revision, at, build FROM job_versions WHERE job_id = ? ORDER BY revision DESC LIMIT ?",
+      jobId,
+      limit,
+    )
+    return rows.map((row) => ({
+      revision: Number(row.revision),
+      at: Number(row.at),
+      build: row.build,
+    }))
   }
 
   async remove(ref: string): Promise<void> {

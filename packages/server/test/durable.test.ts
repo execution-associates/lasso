@@ -566,6 +566,81 @@ test("saving a bot job in Jobs keeps its bot", async () => {
   await clearJobs()
 }, 60_000)
 
+test("an agent writes a job in files, edits it, and a change that does not build leaves it be", async () => {
+  const actions = jobActions({ store: jobs, runner })
+  const act = async <T = any>(name: string, args: Record<string, unknown>): Promise<T> =>
+    (await (actions.find((one) => one.name === name)!.run as (args: unknown) => unknown)(args)) as T
+  const main = `import { job } from "throne/jobs"
+import { greet } from "./lib/greet.ts"
+export default job({ run: () => { console.log("one\\ntwo\\n" + greet("Ada")) } })
+`
+  const greet = 'export const greet = (name: string) => "Hello " + name\n'
+  const files = { "main.ts": main, "lib/greet.ts": greet }
+  // A check answers and keeps nothing.
+  const checked = await act("create_job", { name: "files", files, check: true })
+  expect(checked).toEqual({ check: { ok: true } })
+  await expect(jobs.must("files")).rejects.toThrow("no job files")
+  const lost = await act("create_job", { name: "files", code: main, check: true })
+  expect(lost.check).toMatchObject({ ok: false, error: expect.stringContaining("./lib/greet.ts") })
+
+  const made = await act("create_job", { name: "files", files })
+  expect(made.job).toMatchObject({ revision: 1, build: { ok: true } })
+  const said = async () => {
+    const { run } = await act("run_job", { job: "files" })
+    for (let n = 0; n < 200 && (await jobs.run(run.id))?.ended_at === null; n++) await Bun.sleep(50)
+    expect((await jobs.run(run.id))?.status).toBe("succeeded")
+    return (await act("read_run_log", { run: "files", tail: 1 })).log
+  }
+  expect(await said()).toBe("Hello Ada")
+
+  // One edit; the other file stays.
+  const edit = { file: "lib/greet.ts", old: "Hello", new: "Bye $&" }
+  const edited = await act("update_job", { job: "files", edits: [edit], revision: 1 })
+  expect(edited.job).toMatchObject({ revision: 2, spec: { code: main } })
+  expect(await said()).toBe("Bye $& Ada")
+  // Written against the revision before: someone else's change is not lost.
+  await expect(act("update_job", { job: "files", code: main, revision: 1 })).rejects.toThrow(
+    "at revision 2, not 1",
+  )
+  await expect(
+    act("update_job", { job: "files", edits: [{ old: "nowhere", new: "" }] }),
+  ).rejects.toThrow("0 times, not once")
+
+  // What does not build is kept with why, and never runs.
+  const broken = await act("update_job", {
+    job: "files",
+    files: { "lib/greet.ts": null },
+    enabled: false,
+  })
+  expect(broken.rejected).toMatchObject({ revision: 3, error: expect.stringContaining("greet") })
+  expect(broken.job).toMatchObject({ revision: 2, enabled: true })
+  expect(await said()).toBe("Bye $& Ada")
+
+  const restored = await act("restore_job_revision", { job: "files", revision: 1 })
+  expect(restored.job.revision).toBe(4)
+  expect(await said()).toBe("Hello Ada")
+  const { revisions } = await act("list_job_revisions", { job: "files" })
+  expect(revisions.map((one: any) => [one.revision, one.ok, one.live])).toEqual([
+    [4, true, true],
+    [3, false, false],
+    [2, true, false],
+    [1, true, false],
+  ])
+
+  for (const path of [
+    "../out.ts",
+    "/etc/x.ts",
+    "a/../../b.ts",
+    "package.json",
+    "node_modules/a.ts",
+  ])
+    await expect(act("update_job", { job: "files", files: { [path]: "1" } })).rejects.toThrow(path)
+  await expect(
+    act("update_job", { job: "files", files: { "lib/z.ts": 'import "left-pad"' } }),
+  ).rejects.toThrow("no npm packages: left-pad")
+  await jobs.remove("files")
+}, 60_000)
+
 test("jobs an older release took back are moved again, firing once", async () => {
   const later = Date.now() + 3600_000
   await insertChat(

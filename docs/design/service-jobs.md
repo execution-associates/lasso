@@ -221,10 +221,15 @@ tries what the spike tried, and must be refused.
 
 # Hetzner, the first service
 
-A small MCP server of our own, in workerd: read-only, sending only GET requests, and
-able to reach only `api.hetzner.cloud`. Throne adds the token, so the code never holds it.
-It lists servers, volumes, load balancers, floating and primary IPs, snapshots, backups
-and networks, and estimates their monthly cost.
+A small MCP server of our own, in workerd, that reads and writes. It can reach only
+`api.hetzner.cloud`, and throne adds the token, so the code never holds it.
+
+- It lists servers, volumes, load balancers, floating and primary IPs, snapshots, backups
+  and networks, and estimates their monthly cost.
+- It creates, changes and deletes them.
+- **Anyone with the server's gateway grant can spend money and delete servers**, bots
+  included by default. A delete takes the resource's exact name as well as its id, and is
+  refused when they do not match. Anything that costs money answers its monthly price.
 
 The community servers were read first:
 
@@ -244,7 +249,5 @@ needs the invoice's own usage file from the Hetzner account.
 
 ## Credentials
 
-- Cloud: an API token with **Read** permission. A token covers one project, so
-  each project needs its own.
-- Robot: a separate webservice user. Another project's documentation says it has no
-  read-only kind, so it could also order and cancel servers.
+`HCLOUD_TOKEN`, from the 1Password item `titan/global`. It covers one project. Robot
+(dedicated servers) is left out.

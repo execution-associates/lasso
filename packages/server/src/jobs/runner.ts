@@ -15,12 +15,13 @@
 import type { Questions } from "../decisions/model.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
+import { rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { bun, type Build, buildRevision, built, refreshSdk } from "./build.ts"
-import { retryDelaySeconds, secretsOf, hooksOf } from "./spec.ts"
+import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
 import {
   JobError,
   type Job,
@@ -457,6 +458,17 @@ export class JobRunner implements JobWorkService {
       await this.deps.store.setBuild(jobId, revision, done)
       return done
     })
+  }
+
+  /** Builds a spec to see whether it would, keeping nothing. */
+  async check(spec: JobSpec): Promise<Build> {
+    if (spec.bot) return { ok: true, at: Date.now() }
+    const dir = join(this.deps.root, `.check-${randomBytes(8).toString("hex")}`)
+    try {
+      return await buildRevision(dir, spec)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 
   /** One build of a folder at a time: a build starts by emptying it. */
