@@ -71,28 +71,48 @@ const workerUrl = new URL(
 )
 let available = 4
 const waiting: (() => void)[] = []
+/**
+ * A check that reached no verdict: its isolate did not start, ran past its
+ * deadline or died, as happens on a busy machine. Not an RpcError: callers take
+ * those as the peer's or the caller's fault and pause or end a subscription,
+ * where this is retried.
+ */
+export class SchemaCheckUnfinished extends Error {
+  constructor() {
+    super("Event schema check did not finish")
+  }
+}
+
 async function check(request: SchemaCheck) {
   for (const schema of [request.input, request.payload])
     if (schema && Buffer.byteLength(JSON.stringify(schema)) > 256 * 1024) return false
 
   // Bound concurrent isolates even when several catalogs or batches arrive
-  // together. The deadline includes worker startup, compilation and evaluation.
+  // together. Starting one has a deadline of its own: it takes most of a second
+  // on a busy machine, and says nothing about the schema. The second one covers
+  // compilation and evaluation.
   if (available) available--
   else {
     const slot = Promise.withResolvers<void>()
     waiting.push(slot.resolve)
     await slot.promise
   }
-  const { promise, resolve } = Promise.withResolvers<boolean>()
-  const timer = setTimeout(() => resolve(false), 1000)
+  const { promise, resolve } = Promise.withResolvers<boolean | undefined>()
+  let timer = setTimeout(() => resolve(undefined), 10_000)
   let worker: Worker | undefined
   try {
     worker = new Worker(workerUrl)
-    worker.addEventListener("message", ({ data }: MessageEvent<unknown>) => resolve(data === true))
-    worker.addEventListener("error", () => resolve(false))
-    worker.addEventListener("close", () => resolve(false))
+    worker.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (data !== "ready") return resolve(data === true)
+      clearTimeout(timer)
+      timer = setTimeout(() => resolve(undefined), 1000)
+    })
+    worker.addEventListener("error", () => resolve(undefined))
+    worker.addEventListener("close", () => resolve(undefined))
     worker.postMessage(request)
-    return await promise
+    const verdict = await promise
+    if (verdict === undefined) throw new SchemaCheckUnfinished()
+    return verdict
   } finally {
     clearTimeout(timer)
     worker?.terminate()

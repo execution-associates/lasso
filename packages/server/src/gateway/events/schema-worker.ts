@@ -91,3 +91,4 @@ globalThis.addEventListener("message", ({ data }: MessageEvent<SchemaCheck>) => 
     postMessage(false)
   }
 })
+postMessage("ready")
