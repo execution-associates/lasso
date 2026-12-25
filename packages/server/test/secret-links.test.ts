@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import type { Db } from "@throne/chat-server/pg"
+import { AsyncLocalStorage } from "node:async_hooks"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -286,4 +287,26 @@ test("an edit someone else made meanwhile is named, and a sync never puts back a
   state.items[0]!.version++
   await racing.sync()
   expect((await secrets.values(["STRIPE_KEY"])).values.STRIPE_KEY).toBe("sk-written-later")
+})
+
+test("a read made while a change commits is not kept past it", async () => {
+  const { db, links } = await setup()
+  // Outside every transaction, as another request's read is.
+  const outside = AsyncLocalStorage.snapshot()
+  const tx = db.tx.bind(db)
+  // A query on its own is a transaction too: the one read here is left alone.
+  let reading = false
+  db.tx = (fn) =>
+    tx(async () => {
+      const result = await fn()
+      if (!reading) {
+        reading = true
+        // Written, not yet committed: this reads what was there before.
+        await outside(() => links.logins())
+        reading = false
+      }
+      return result
+    })
+  await links.link({ provider: "1password", vault: "Agents", mode: "logins" })
+  expect((await links.logins()).map((one) => one.title)).toEqual(["GitHub"])
 })
