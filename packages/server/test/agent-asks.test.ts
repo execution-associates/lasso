@@ -5,6 +5,7 @@ import { AgentAsks, lineOf } from "../src/agent-asks.ts"
 import {
   agentAskTools,
   askerOf,
+  newAskOf,
   inboxAskTools,
   serveAgentAsks,
   type AgentAskDeps,
@@ -681,4 +682,21 @@ test("a dialog's questions are answered all at once or not at all, and dismissed
     ],
   })
   expect(stray.status).toBe(400)
+})
+
+test("throne's own alert takes no answer, lists below every ask, and is only throne's to file", async () => {
+  const { asks, now } = await setup()
+  const throne = { address: "", title: "Throne" }
+  const { ask: alert } = await asks.create(throne, { question: "1 push is stuck", alert: true })
+  expect(alert).toMatchObject({ alert: true, options: [], allow_other: false })
+  await expect(asks.answer(alert.id, { other: "ok" })).rejects.toThrow("an alert takes no answer")
+  now.ms += 3600_000
+  const { ask } = await asks.create(throne, { ...newAskOf({ question: "Ship?", alert: true }) })
+  expect(ask.alert).toBeUndefined()
+  const items = inboxItems({ terminals: [], asks: await asks.listOpen() })
+  expect(items.map((one) => (one.kind === "ask" ? one.ask.id : one.kind))).toEqual([
+    ask.id,
+    alert.id,
+  ])
+  expect((await asks.drop(alert.id)).state).toBe("dropped")
 })

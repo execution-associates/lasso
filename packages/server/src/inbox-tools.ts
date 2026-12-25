@@ -59,6 +59,7 @@ const askEntry = (ask: AgentAskView | BotAsk) => {
     ...(ask.task ? { task: ask.task } : {}),
     ...(ask.answer ? { answer: ask.answer } : {}),
   }
+  if ("agent" in ask && ask.alert) return { from: "alert" as const, ...common }
   if ("agent" in ask && isAgentAsk(ask)) {
     return {
       from: "agent" as const,
@@ -150,7 +151,7 @@ export function inboxTools(deps: InboxToolDeps): ReadonlyArray<Tool> {
     {
       name: "inbox",
       description:
-        "The person's whole Throne Inbox in one list, as the UI shows it: every open ask from agents (ask_user) and from bots, each agent blocked on a dialog no ask stands for, and each bot alerted down; the longest wait first. Each entry's from says which (agent, bot, agent_dialog, bot_down). Answer an ask with inbox_answer and dismiss one with inbox_drop, whoever asked. state closed lists settled asks of the last days instead, newest first.",
+        "The person's whole Throne Inbox in one list, as the UI shows it: every open ask from agents (ask_user) and from bots, each agent blocked on a dialog no ask stands for, and each bot alerted down; the longest wait first, throne's own alerts last. Each entry's from says which (agent, bot, agent_dialog, bot_down, alert). An alert asks nothing: it takes no answer, only inbox_drop. Answer an ask with inbox_answer and dismiss one with inbox_drop, whoever asked. state closed lists settled asks of the last days instead, newest first.",
       inputSchema: {
         type: "object",
         properties: {

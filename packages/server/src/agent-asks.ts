@@ -61,6 +61,11 @@ export interface NewAsk {
   readonly allow_other?: boolean | undefined
   readonly blocking?: boolean | undefined
   readonly dedupe_key?: string | undefined
+  /**
+   * Throne's own notice, not a question: it takes no answer, only Dismiss.
+   * Only throne sets it (`newAskOf` never reads it from a caller).
+   */
+  readonly alert?: boolean | undefined
   /** File it without a push notification. */
   readonly quiet?: boolean | undefined
   /** How long it stays open before it expires, in minutes. */
@@ -119,6 +124,7 @@ interface Row {
   group_key: string | null
   group_index: number | null
   group_size: number | null
+  alert: number
 }
 
 /** How a settlement reached its agent. `self`: the agent's own withdrawal. `before`: settled before throne kept this. */
@@ -184,6 +190,8 @@ export interface AgentAskView {
     readonly terminal_only?: boolean
   }
   readonly blocking?: boolean
+  /** Throne's own notice: shown as an alert, with no answer to give. */
+  readonly alert?: boolean
   readonly answer?: { readonly choice?: string; readonly label?: string; readonly other?: string }
   /** One question of a dialog of several, answered together. */
   readonly group?: AskGroup
@@ -229,6 +237,9 @@ function answerFor(
   req: { choice?: string | undefined; other?: string | undefined },
   now: number,
 ): Answer {
+  if (row.alert === 1) {
+    throw new AskError("an alert takes no answer: dismiss it", 409)
+  }
   if (row.terminal_only === 1) {
     throw new AskError("this one is answered in the agent's terminal", 409)
   }
@@ -351,6 +362,7 @@ export class AgentAsks {
         ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
       },
       ...(row.blocking === 1 ? { blocking: true } : {}),
+      ...(row.alert === 1 ? { alert: true } : {}),
       ...(row.group_key !== null
         ? {
             group: {
@@ -593,7 +605,8 @@ export class AgentAsks {
     const plan = input.source === "hook" && question === "Approve omp's plan?"
     const why = input.why === undefined ? "" : clean(input.why, plan ? 128_000 : LIMITS.why)
     const taken = new Set<string>()
-    const given = input.options ?? []
+    const alert = input.alert === true
+    const given = alert ? [] : (input.options ?? [])
     if (given.length > LIMITS.options) throw new AskError(`at most ${LIMITS.options} options`)
     const options: AskOption[] = given.map((one, index) => {
       const label = clean(String(one.label ?? ""), LIMITS.option)
@@ -606,8 +619,8 @@ export class AgentAsks {
       if (!url.ok) throw new AskError(`option ${index + 1}: ${url.reason}`)
       return { id, label, url: url.url }
     })
-    const allowOther = input.allow_other ?? true
-    if (options.length === 0 && !allowOther && input.terminal_only !== true) {
+    const allowOther = !alert && (input.allow_other ?? true)
+    if (options.length === 0 && !allowOther && input.terminal_only !== true && !alert) {
       throw new AskError("give options, or let the person answer in their own words")
     }
     const dedupe = input.dedupe_key === undefined ? "" : clean(input.dedupe_key, 200)
@@ -637,8 +650,8 @@ export class AgentAsks {
       await this.db.run(
         `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
           dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms, task_id,
-          group_key, group_index, group_size)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)`,
+          group_key, group_index, group_size, alert)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         asker.address,
         asker.session ?? null,
@@ -660,6 +673,7 @@ export class AgentAsks {
         group?.key ?? null,
         group?.index ?? null,
         group?.size ?? null,
+        alert ? 1 : 0,
       )
       return undefined
     })

@@ -141,9 +141,27 @@ test("no live coordinator, a refused login and no login at all are plain errors"
   const none = fakeApi({ data: [row("gone", "archived", "2026-12-17T05:00:00Z")] })
   await expect(runAction(tools(none.fetchFn).get, {})).rejects.toThrow("no live Duet coordinator")
   const expired = fakeApi({}, [], 401)
-  await expect(runAction(tools(expired.fetchFn).get, {})).rejects.toThrow("login has expired")
+  await expect(runAction(tools(expired.fetchFn).get, {})).rejects.toThrow(
+    "login was refused (HTTP 401",
+  )
   await expect(runAction(tools(none.fetchFn, async () => undefined).get, {})).rejects.toThrow(
     "no Claude login",
+  )
+})
+
+test("a session limited to trusted devices is told apart from a refused login", async () => {
+  const refused = (message: string) =>
+    new Response(JSON.stringify({ error: { type: "permission_error", message } }), { status: 403 })
+  const listed = { data: [row("session_a", "running", "2026-12-17T01:00:00Z")] }
+  const send = (answer: Response) =>
+    runAction(tools(fakeApi(listed, [answer]).fetchFn).send, { message: "hi" })
+  const said = await send(refused("untrusted_device sk-ant-oat-x")).catch((e: Error) => e.message)
+  expect(said).toBe(
+    "this Claude session takes messages only from a trusted device, and did not take titan for one (HTTP 403 permission_error: untrusted_device [token])",
+  )
+  await expect(send(refused("OAuth token has been revoked"))).rejects.toThrow("sign in again")
+  await expect(send(refused("not yours"))).rejects.toThrow(
+    "Claude refused titan's request (HTTP 403 permission_error: not yours)",
   )
 })
 

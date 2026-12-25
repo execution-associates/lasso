@@ -171,7 +171,7 @@ export function inboxNotice(
       return {
         kind: "agent_question",
         notice: {
-          title: `${ask.agent.title ?? "An agent"} asks`,
+          title: ask.alert ? "Throne alert" : `${ask.agent.title ?? "An agent"} asks`,
           body: ask.question,
           tag,
           url: askLink(ask.id),
