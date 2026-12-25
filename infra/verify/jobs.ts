@@ -87,6 +87,24 @@ interface Result {
   readonly log: string
 }
 
+// Longer than any job takes: one still running is stuck where no test's own
+// timeout reaches. It is ended, and shows what it said and what was running,
+// which a cancelled CI run would not.
+const deadline = Number(process.env.THRONE_JOB_DEADLINE_SECONDS ?? 30 * 60) * 1000
+
+/** Each job's process group, so that ending this one ends theirs. */
+const groups = new Set<number>()
+const endGroup = (pid: number) => {
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch {}
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, () => {
+    for (const pid of groups) endGroup(pid)
+    process.exit(130)
+  })
+
 const runJob = async (job: Job, cwd: string): Promise<Result> => {
   const started = Date.now()
   const child = Bun.spawn(["bash", "-c", `exec 2>&1; ${job.command}`], {
@@ -95,9 +113,37 @@ const runJob = async (job: Job, cwd: string): Promise<Result> => {
     stdin: "ignore",
     stdout: "pipe",
     stderr: "inherit",
+    detached: true,
   })
-  const [log, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
-  return { name: job.name, ok: code === 0, seconds: Math.round((Date.now() - started) / 1000), log }
+  groups.add(child.pid)
+  const reader = child.stdout.getReader()
+  const decoder = new TextDecoder()
+  let log = ""
+  const read = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return
+      log += decoder.decode(value, { stream: true })
+    }
+  })()
+  let stuck = ""
+  const timer = setTimeout(() => {
+    const running = Bun.spawnSync(["ps", "-eo", "pid,ppid,etime,stat,args"]).stdout.toString()
+    stuck = `\n=== ${job.name} was still running after ${deadline / 1000}s and was ended. Running then:\n${running}`
+    endGroup(child.pid)
+    // Something outside the group may hold the pipe: it is not waited for.
+    setTimeout(() => void reader.cancel(), 5000).unref()
+  }, deadline)
+  await read
+  const code = await child.exited
+  clearTimeout(timer)
+  groups.delete(child.pid)
+  return {
+    name: job.name,
+    ok: code === 0 && stuck === "",
+    seconds: Math.round((Date.now() - started) / 1000),
+    log: log + stuck,
+  }
 }
 
 const what = process.argv[2] ?? "all"
