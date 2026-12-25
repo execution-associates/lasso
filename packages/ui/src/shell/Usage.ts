@@ -327,7 +327,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
       h.div
         // Where the two sides do not both fit, the quotas scroll and the server's figures stay.
         .class(
-          "usage-metrics flex min-w-0 items-center gap-6 overflow-x-auto scrollbar-none max-lg:gap-4",
+          "usage-metrics flex min-w-0 items-center gap-6 self-stretch overflow-x-auto px-1 scrollbar-none max-lg:gap-4",
         )
         .children(
           // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
