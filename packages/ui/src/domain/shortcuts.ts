@@ -170,3 +170,16 @@ export const ariaKeys = (id: ShortcutId): string | undefined => {
     : [has("ctrl") ? "Control" : has("meta") ? "Meta" : null]
   return firsts.map((first) => [first, ...rest].filter(Boolean).join("+")).join(" ")
 }
+
+/** The choices once `id` has `keys` ("" for none, null for its default), and what lost its key to it. */
+export const withShortcut = (id: ShortcutId, keys: string | null, chosen: ShortcutKeys) => {
+  const next: Record<string, string> = { ...chosen }
+  // Left out only when it is the default everywhere: a Mac's can be another than elsewhere.
+  if (keys === null || [true, false].every((onMac) => defaultKeys(id, onMac) === keys))
+    delete next[id]
+  else next[id] = keys
+  // One key does one thing: whatever had it before loses it.
+  const taken = takenBy(id, next)
+  for (const one of taken) next[one.id] = ""
+  return { next, taken }
+}

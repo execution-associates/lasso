@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { comboLabel, comboOf, defaultKeys, rowsFor, takenBy } from "./shortcuts.ts"
+import { comboLabel, comboOf, defaultKeys, rowsFor, takenBy, withShortcut } from "./shortcuts.ts"
 
 const on = (platform: string) =>
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform as never)
@@ -33,6 +33,13 @@ describe("shortcuts", () => {
     expect(comboLabel(combo)).toBe("⌘⇧+")
   })
 
+  it("removing New task's key keeps another that has a Mac's default for it", () => {
+    const chosen = { sidebar: "mod+e", "new-task": "mod+shift+e" }
+    const removed = withShortcut("new-task", "", chosen)
+    expect(removed.next).toEqual({ sidebar: "mod+e", "new-task": "" })
+    expect(removed.taken).toEqual([])
+    expect(withShortcut("new-task", null, { "new-task": "" }).next).toEqual({})
+  })
   it("finds a key taken on either platform", () => {
     on("Linux x86_64")
     // New task has ⌘E on a Mac, though none here.
