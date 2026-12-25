@@ -302,19 +302,24 @@ const appPage = async (file: ReturnType<typeof Bun.file>): Promise<Response> =>
     headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" },
   })
 
+/** One of the UI's own files. A backdrop's loop is kept a day, so opening throne does not download it again. */
+const uiFile = (file: ReturnType<typeof Bun.file>): Response =>
+  file.type.startsWith("video/")
+    ? new Response(file, { headers: { "cache-control": "private, max-age=86400" } })
+    : new Response(file)
+
 async function staticFile(pathname: string): Promise<Response> {
   // A release binary carries the UI inside it.
   if (Object.keys(embedded).length > 0) {
     const known = embedded[pathname === "/" ? "/index.html" : pathname]
-    if (known && pathname !== "/" && pathname !== "/index.html")
-      return new Response(Bun.file(known))
+    if (known && pathname !== "/" && pathname !== "/index.html") return uiFile(Bun.file(known))
     const index = embedded["/index.html"]
     return index ? appPage(Bun.file(index)) : new Response("not found", { status: 404 })
   }
   const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "")
   if (clean !== "/" && clean !== "/index.html") {
     const file = Bun.file(join(uiDir, clean))
-    if (await file.exists()) return new Response(file)
+    if (await file.exists()) return uiFile(file)
   }
   // The UI routes on the client, so an unknown path is the app.
   const index = Bun.file(join(uiDir, "index.html"))

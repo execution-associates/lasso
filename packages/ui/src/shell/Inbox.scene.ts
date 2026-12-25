@@ -1,4 +1,5 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
+import { PlayBackdrop } from "../ui/MovingBackdrop.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "@effect/ui"
@@ -83,6 +84,7 @@ const scene = (asks = examples, route = nowRoute) =>
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
+    s.expectMount(PlayBackdrop())
     s.expectMount(pageMotion(route))
     // Now's cards stand on their own carousel.
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))

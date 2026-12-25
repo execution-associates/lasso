@@ -72,6 +72,8 @@ export const Wallpaper = Schema.Struct({
   label: Schema.String,
   /** Relative to the page: the files ship beside it. */
   image: Schema.String,
+  /** The same picture as a silent loop that starts and ends on it, where there is one. */
+  video: Schema.optionalKey(Schema.String),
   /** A small data URI, inlined. */
   thumb: Schema.String,
 })
@@ -127,11 +129,15 @@ const throneFonts = {
   display: '"Space Grotesk", system-ui, sans-serif',
 }
 
+/** The backdrops with a loop beside their picture: `<file>.mp4`. */
+const moving = new Set(["execution-associates/01-golden-hour", "ocai/06-laguna-cliffs"])
+
 const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
   id: file,
   label,
   // Served by throne from the UI's own files, so the path is absolute: a page at /agent/x must not resolve it there.
   image: `/wallpapers/${theme}/${file}.webp`,
+  ...(moving.has(`${theme}/${file}`) ? { video: `/wallpapers/${theme}/${file}.mp4` } : {}),
   thumb: thumbs[`${theme}-${file}`] ?? `/wallpapers/${theme}/${file}.webp`,
 })
 
@@ -193,7 +199,7 @@ export const executionAssociates: ThemeDef = {
     density: "regular",
   },
   texture: "subtle",
-  backdrop: "02-night",
+  backdrop: "01-golden-hour",
   dim: 0.7,
   wallpapers: [
     wallpaper("execution-associates", "01-golden-hour", "Golden Hour"),

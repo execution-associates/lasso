@@ -51,6 +51,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("appearance", "background", "Background", [
     "Texture",
     "Backdrop",
+    "Moving backdrop",
     "Liquid glass",
     "Surface opacity",
     "Dimming",

@@ -1,9 +1,48 @@
 import { expect } from "bun:test"
 import type { System } from "./system.ts"
 
+/** Each built-in theme's own backdrop moves until it is switched off, and stays off after a reload. */
+async function backdrop({ base, page, api }: System) {
+  const playing = () =>
+    page.waitForFunction(() => {
+      const video = document.querySelector<HTMLVideoElement>(".moving-backdrop[data-playing] video")
+      return video !== null && !video.paused && video.currentTime > 0
+    })
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
+  await page.goto(`${base}/settings/appearance/background`)
+  await page.waitForSelector('.moving-backdrop video[data-src$="/06-laguna-cliffs.mp4"]')
+  await playing()
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
+  await page.waitForSelector('.moving-backdrop video[data-src$="/01-golden-hour.mp4"]')
+  await playing()
+
+  // A phone on its side holds still.
+  const size = page.viewport()
+  await page.setViewport({ width: 852, height: 393 })
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".moving-backdrop[data-playing]") === null &&
+      document.querySelector<HTMLVideoElement>(".moving-backdrop video")?.paused === true,
+  )
+  await page.setViewport(size)
+  await playing()
+
+  await page.click(".motion-row label.switch")
+  await page.waitForFunction(() => document.querySelector(".moving-backdrop") === null)
+  for (let tries = 0; tries < 50; tries++) {
+    if ((await api<{ appearance: { motion?: boolean } }>("appearance")).appearance.motion === false)
+      break
+    await Bun.sleep(100)
+  }
+  await page.reload()
+  await page.waitForSelector(".motion-row .switch-input:not(:checked)")
+  expect(await page.$(".moving-backdrop")).toBeNull()
+}
+
 /** Ctrl+E is left to text fields; a key chosen in Settings works, and stays after a reload. */
 export async function run(s: System) {
   const { base, page } = s
+  await backdrop(s)
   await page.goto(`${base}/settings/appearance/shortcuts`)
   await page.click('button[aria-label="Change New task"]')
   await page.waitForSelector('button[aria-label="Cancel New task"]')
