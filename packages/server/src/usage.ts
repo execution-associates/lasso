@@ -59,8 +59,10 @@ export interface UsageOptions {
 }
 
 const hour = 60 * 60 * 1000
+/** Between good readings of Claude's usage. */
 const cacheMs = 5 * 60 * 1000
-const codexCacheMs = 25_000
+/** Between readings of Codex's, and before trying again after Claude's could not be read. */
+const briefMs = 25_000
 const cooldownMs = 5 * 60 * 1000
 /** Added to Retry-After, so the next read lands after the wait and not on its edge. */
 const marginMs = 10_000
@@ -193,6 +195,8 @@ export class Usage {
   private lastGood: UsageProvider | undefined
   /** The kept reading, read once, before the first read uses it. */
   private loaded: Promise<void> | undefined
+  /** Whether the latest reading was a good one, not the last good one repeated. */
+  private fresh = false
   private quietUntil = 0
   private running: Promise<ReadonlyArray<UsageProvider>> | undefined
   private codexCached: { at: number; provider: UsageProvider | undefined } | undefined
@@ -217,7 +221,7 @@ export class Usage {
 
   /** Claude Code's windows; an empty list when it is not signed in here. */
   read(): Promise<ReadonlyArray<UsageProvider>> {
-    if (this.cached && this.now() - this.cached.at < cacheMs)
+    if (this.cached && this.now() - this.cached.at < (this.fresh ? cacheMs : briefMs))
       return Promise.resolve(this.cached.providers)
     this.running ??= this.fetchClaude()
       .then((provider) => {
@@ -233,7 +237,7 @@ export class Usage {
 
   /** Codex's windows; undefined when this machine has no ChatGPT login for Codex. */
   readCodex(): Promise<UsageProvider | undefined> {
-    if (this.codexCached && this.now() - this.codexCached.at < codexCacheMs)
+    if (this.codexCached && this.now() - this.codexCached.at < briefMs)
       return Promise.resolve(this.codexCached.provider)
     this.codexRunning ??= this.fetchCodex()
       .then((provider) => {
@@ -288,6 +292,7 @@ export class Usage {
   }
 
   private async fetchClaude(): Promise<UsageProvider | undefined> {
+    this.fresh = false
     await this.loadKept()
     const token = await (this.options.credentials ?? (() => claudeToken()))()
     if (!token) return undefined
@@ -327,6 +332,7 @@ export class Usage {
       asOf: new Date(this.now()).toISOString(),
     }
     if (limits.length > 0) {
+      this.fresh = true
       this.lastGood = provider
       await this.options.kept?.save(provider).catch(() => undefined)
     }

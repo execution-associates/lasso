@@ -70,3 +70,42 @@ test("Retry-After reads as seconds or a date, within bounds", () => {
   expect(restMs("nonsense", now)).toBe(300_000)
   expect(restMs("9999999", now)).toBe(6 * 60 * 60_000)
 })
+
+test("a read that failed is tried again soon, a good one is kept five minutes", async () => {
+  let at = Date.parse("2026-12-25T02:40:00Z")
+  let calls = 0
+  let status = 503
+  const usage = new Usage({
+    now: () => at,
+    credentials: async () => "token",
+    fetch: (async () => {
+      calls++
+      return status === 200 ? Response.json(good) : new Response("", { status })
+    }) as unknown as typeof fetch,
+  })
+  expect((await usage.read())[0]?.err).toBe("http 503")
+  status = 200
+  at += 30_000
+  expect((await usage.read())[0]?.limits.length).toBeGreaterThan(0)
+  at += 4 * 60_000
+  await usage.read()
+  expect(calls).toBe(2)
+  at += 61_000
+  await usage.read()
+  expect(calls).toBe(3)
+})
+
+test("figures kept without their time are not shown as current", async () => {
+  const usage = new Usage({
+    credentials: async () => "token",
+    fetch: (async () => new Response("", { status: 429 })) as unknown as typeof fetch,
+    kept: {
+      load: async () => ({
+        name: "Claude Code",
+        limits: [{ label: "7-Day Rolling", percent: 54, elapsedPct: 50 }],
+      }),
+      save: async () => undefined,
+    },
+  })
+  expect((await usage.read())[0]?.limits).toEqual([])
+})

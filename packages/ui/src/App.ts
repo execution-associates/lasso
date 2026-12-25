@@ -2259,10 +2259,12 @@ export const App = Html.component({
       case "ChangedVisibility": {
         if (!message.visible || model.visible) return $.set({ ...model, visible: message.visible })
         const rev = world.askRev + 1
-        const back = $.set({ ...withWorld({ askRev: rev }), visible: true })
+        const seen = $.set({ ...withWorld({ askRev: rev }), visible: true })
           .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
+        // Nothing was read while hidden, so the footer's figures would call themselves old.
+        const back = world.usageAvailable === "absent" ? seen : seen.run(LoadUsage.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
       case "ToggledRail": {

@@ -62,7 +62,7 @@ const Age = (h: Html.H<AppMessage>, provider: UsageProvider, now: number) => {
     age !== "" &&
     h.span
       .class("usage-age text-warn")
-      .attr("title", `${provider.name} is refusing usage reads for now; these are the last figures`)
+      .attr("title", `Usage could not be read since; these are ${provider.name}'s last figures`)
       .children(age)
   )
 }
