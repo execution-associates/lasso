@@ -1,14 +1,14 @@
 import type { Html } from "@effect/ui/html"
-import type { UsageLimit, UsageProvider } from "../domain/world.ts"
+import type { HostStats, UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { Tip } from "../ui/Tip.ts"
 
 // The usage line along the foot of the main view, ported from the current
 // app's components/UsageFooter.tsx: per provider, each quota window as
-// `LABEL [pace bar] nn%`. The bar's fill is usage and its notch how far
-// through the window the clock is; fill past the notch is burning faster
-// than the clock. The bar shows at every width, since the percentage alone
+// `LABEL (pace ring) nn%`. The ring's fill is usage and its tick how far
+// through the window the clock is; fill past the tick is burning faster
+// than the clock. The ring shows at every width, since the percentage alone
 // says nothing of where the limit is; where the footer is tight only the
 // provider's name shortens.
 
@@ -122,13 +122,12 @@ const Metric = (
   /** Its short label, as it reads beside its provider's others. */
   label: string,
   where = "usage",
-  /** The phone's strip: a narrow bar, and a tap opens the details. */
+  /** The phone's strip: a size up, and a tap opens the details. */
   compact = false,
 ) => {
   const elapsed = elapsedOf(limit, now)
   const p = Math.max(0, Math.min(100, limit.percent))
   const onPace = Math.min(p, elapsed)
-  const over = Math.max(0, p - elapsed)
   const reset = resetText(limit, now)
   const pace = paceText(limit, elapsed)
   const tone = level(limit.percent)
@@ -160,26 +159,21 @@ const Metric = (
         .children(
           h.span.class("metric-label").children(label),
           h.span
-            .class(
-              "pace relative inline-block h-2 flex-none overflow-hidden rounded-full bg-badge",
-              compact ? "w-3" : "w-8",
-            )
+            .class("pace relative inline-block size-4 flex-none")
             .attr("aria-hidden", "true")
             .children(
               h.span
-                // The theme's blue into its accent.
-                .class(
-                  "pace-fill absolute inset-y-0 left-0 bg-linear-to-r from-ansi-blue to-accent",
-                )
-                .style({ width: `${onPace}%` }),
-              over > 0
-                ? h.span
-                    .class("pace-over absolute inset-y-0 bg-bad")
-                    .style({ left: `${onPace}%`, width: `${over}%` })
-                : false,
+                .class("gauge gauge-pace block size-4 rounded-full")
+                .style({ "--on": `${onPace}%`, "--gauge": `${p}%` }),
+              // The clock: a tick across the ring, turned to how far through the window it is.
               h.span
-                .class("pace-notch absolute inset-y-0 w-px bg-strong ring-1 ring-surface-deep")
-                .style({ left: `${elapsed}%` }),
+                .class("pace-notch absolute inset-0")
+                .style({ rotate: `${elapsed * 3.6}deg` })
+                .children(
+                  h.span.class(
+                    "absolute -top-0.5 left-1/2 h-2 w-px -translate-x-1/2 bg-strong ring-1 ring-surface-deep",
+                  ),
+                ),
             ),
           h.span
             .class("metric-pct", levelTone[tone])
@@ -287,27 +281,60 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
       ),
     )
 
-/** Desktop footer: usage, centred. */
+const hostReadings: ReadonlyArray<readonly [keyof HostStats, string]> = [
+  ["cpu", "CPU"],
+  ["ram", "RAM"],
+  ["disk", "Disk"],
+]
+
+/** A ring filled clockwise from the top to `percent`, in its level's colour. */
+const Gauge = (h: Html.H<AppMessage>, percent: number) =>
+  h.span
+    .class("gauge size-4 flex-none rounded-full")
+    .style({ "--gauge": `${percent}%` })
+    .attr("data-level", level(percent))
+    .attr("aria-hidden", "true")
+
+/** The server machine's CPU, RAM and disk in use, toned as the quotas are. */
+const Host = (h: Html.H<AppMessage>, host: HostStats) =>
+  h.div
+    .class("usage-host inline-flex items-center gap-4 max-lg:gap-2")
+    .attr("role", "group")
+    .attr("aria-label", "This server")
+    .children(
+      hostReadings.map(([key, label]) => {
+        const tone = level(host[key])
+        return h.span
+          .key(key)
+          .class("host-reading inline-flex items-center gap-2 max-lg:gap-1")
+          .children(
+            h.span.class("metric-label").children(label),
+            Gauge(h, host[key]),
+            h.span.class("metric-pct", levelTone[tone]).children(`${host[key]}%`),
+          )
+      }),
+    )
+
+/** Desktop footer: AI usage on the left, the server's CPU, RAM and disk on the right. */
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
     .class(
-      // Three columns, the two outer ones equal: the usage sits in the true middle
-      // however wide the end's buttons are.
-      "usage usage-grid grid h-footer flex-none items-center gap-6 border-t border-line bg-plate-deep px-page",
+      "usage flex h-footer flex-none items-center justify-between gap-6 border-t border-line bg-plate-deep px-page",
       "font-mono text-11 uppercase tracking-label whitespace-nowrap text-muted max-md:hidden",
     )
     .attr("aria-label", "Usage")
     .children(
-      // Holds the first column, so the usage stays in the middle.
-      h.span.attr("aria-hidden", "true"),
       h.div
-        .class("usage-metrics flex min-w-0 items-center justify-center gap-6 max-lg:gap-4")
+        // Where the two sides do not both fit, the quotas scroll and the server's figures stay.
+        .class(
+          "usage-metrics flex min-w-0 items-center gap-6 self-stretch overflow-x-auto px-1 scrollbar-none max-lg:gap-4",
+        )
         .children(
           // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
       h.div
-        .class("usage-end flex items-center justify-end gap-2")
+        .class("usage-end flex flex-none items-center justify-end gap-4")
         .children(
           model.world.fleetLoaded &&
             !model.world.connected &&
@@ -315,5 +342,6 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
               .class("usage-down text-bad")
               .attr("role", "status")
               .children("herdr-core is not connected"),
+          model.world.host !== null && Host(h, model.world.host),
         ),
     )

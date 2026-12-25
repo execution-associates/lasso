@@ -126,6 +126,12 @@ export async function run(s: System) {
     const text = document.body.innerText
     return text.includes("Stdio fixture") && text.includes("4 tools") && text.includes("stdio")
   })
+  // The footer says how much of the server's machine is in use.
+  await page.waitForFunction(() =>
+    /CPU\d+%RAM\d+%Disk\d+%/.test(
+      document.querySelector('[aria-label="This server"]')?.textContent ?? "",
+    ),
+  )
   // A skill in Settings opens on its folder's files, SKILL.md read.
   const skills = join(s.home, "skills")
   await mkdir(join(skills, "journey"), { recursive: true })

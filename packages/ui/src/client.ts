@@ -18,7 +18,7 @@ import { Schema } from "effect"
 import { type Answer, reasonOf, request } from "./api.ts"
 import { Ask, AsksAnswer, askPath } from "./domain/chat.ts"
 import { TranscriptPage } from "./domain/transcript.ts"
-import { UsageProvider } from "./domain/world.ts"
+import { UsageProvider, HostStats } from "./domain/world.ts"
 
 export { reasonOf, request }
 
@@ -238,11 +238,16 @@ export const loadAsks = async (): Promise<
 
 /**
  * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`. The footer shows Claude Code's windows
- * only (`name: "Claude Code"`: the 5-hour block and the weekly limits), so
- * that is all the server needs to report.
+ * only (`name: "Claude Code"`: the 5-hour block and the weekly limits), and
+ * `host`, the server machine's CPU, RAM and disk.
  */
-const usageOf = Schema.decodeUnknownSync(Schema.Struct({ providers: Schema.Array(UsageProvider) }))
-export const loadUsage = () => read((body) => usageOf(body).providers)("GET", "/api/usage")
+const usageOf = Schema.decodeUnknownSync(
+  Schema.Struct({
+    providers: Schema.Array(UsageProvider),
+    host: Schema.optionalKey(HostStats),
+  }),
+)
+export const loadUsage = () => read(usageOf)("GET", "/api/usage")
 
 /** `GET /api/calendar/next`: `{meeting}`, null when nothing is coming; 404 when no calendar is set up. */
 const meetingOf = Schema.decodeUnknownSync(Schema.Struct({ meeting: Schema.NullOr(Meeting) }))

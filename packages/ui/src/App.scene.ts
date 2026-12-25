@@ -70,7 +70,7 @@ import {
   working,
 } from "./domain/fleet.fixtures.ts"
 import type { Fleet, Terminal } from "./domain/fleet.ts"
-import type { UsageProvider } from "./domain/world.ts"
+import type { HostStats, UsageProvider } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
 import {
   agentRoute,
@@ -103,6 +103,7 @@ const scene = (
   meeting?: Meeting,
   usage?: ReadonlyArray<UsageProvider>,
   asks?: ReadonlyArray<Ask>,
+  host?: HostStats,
 ) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(App, { route, now: 0 })
@@ -129,7 +130,7 @@ const scene = (
         LoadUsage,
         usage === undefined
           ? AppMessage.LostUsage({ absent: true })
-          : AppMessage.LoadedUsage({ usage }),
+          : AppMessage.LoadedUsage({ usage, ...(host ? { host } : {}) }),
       )
       .resolve(
         LoadMeeting,
@@ -221,6 +222,19 @@ describe("the footer's usage", () => {
       const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T23:55:00.000Z", 63))
       s.expect(HtmlLocator.role("button", { name: /^Claude Code, 7-Day Rolling\. 63%/ })).toExist()
       s.expect(withClass("usage-age")).toBeAbsent()
+    }),
+  )
+})
+
+describe("the footer's server figures", () => {
+  it.effect("CPU, RAM and disk show at the footer's end", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, [], undefined, {
+        cpu: 12,
+        ram: 34,
+        disk: 91,
+      })
+      s.expect(HtmlLocator.role("group", { name: "This server" })).toHaveText("CPU12%RAM34%Disk91%")
     }),
   )
 })
