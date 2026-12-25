@@ -71,6 +71,8 @@ export type JobSettings = typeof JobSettings.Type
 
 export const JobSpec = Schema.Struct({
   code: Schema.String,
+  /** Its other files, by their path beside main.ts. */
+  files: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** The bot it fires, which throne does itself: its script is only shown. */
   bot: Schema.optionalKey(Schema.Struct({ bot: Schema.String, name: Schema.String })),
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
@@ -258,6 +260,8 @@ export interface JobChange {
   readonly description?: string
   readonly enabled?: boolean
   readonly code?: string
+  /** Its other files by path: only those given change. */
+  readonly files?: Readonly<Record<string, string>>
   readonly dependencies?: Readonly<Record<string, string>>
   readonly settings?: JobSettings
   /** Its UI tab: {spec} or {html}; null removes it. */

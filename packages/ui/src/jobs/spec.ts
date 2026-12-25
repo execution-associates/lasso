@@ -47,6 +47,7 @@ export const triggerWord = (kind: string): string =>
     event: "Event",
     retry: "Retry",
     job: "Another job",
+    push: "Pushed",
   })[kind] ?? kind
 
 const eventWords: Record<string, string> = {
@@ -98,6 +99,34 @@ export const inputOf = (
     return { error: "That is not JSON." }
   }
 }
+
+/** The Code tab's name for a job's script, and for its UI (no file's: a path has no colon). */
+export const mainFile = "main.ts"
+export const uiFile = "ui:"
+
+/** A job's files as the Code tab lists them: main.ts, those beside it, then each folder's. */
+export const filePaths = (files: Readonly<Record<string, string>>): ReadonlyArray<string> => {
+  const folder = (path: string) => path.slice(0, path.lastIndexOf("/") + 1)
+  const others = Object.keys(files).toSorted(
+    (a, b) => folder(a).localeCompare(folder(b)) || a.localeCompare(b),
+  )
+  return [mainFile, ...others]
+}
+
+/** What the editor reads a file as: a script, JSON, or plain text. */
+export const fileLanguage = (path: string): "ts" | "json" | "text" =>
+  /\.[cm]?[jt]sx?$/.test(path) ? "ts" : path.endsWith(".json") ? "json" : "text"
+
+/** The files whose text is not what it was, as a save sends them. */
+export const changedFiles = (
+  files: Readonly<Record<string, string>>,
+  base: Readonly<Record<string, string>>,
+): Record<string, string> =>
+  Object.fromEntries(Object.entries(files).filter(([path, text]) => base[path] !== text))
+
+/** The tab a job's card opens: its own UI when it has one. */
+export const cardTab = (job: Pick<JobView, "spec">): "ui" | "overview" =>
+  (job.spec.ui ?? null) === null ? "overview" : "ui"
 
 /** A job's UI as the Code tab edits it: its spec as JSON, its HTML as it is, or nothing. */
 export const uiText = (ui: unknown): string =>

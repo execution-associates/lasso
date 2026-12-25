@@ -589,6 +589,10 @@ export const steps: readonly string[] = [
   `CREATE TABLE job_services (job_id TEXT PRIMARY KEY REFERENCES jobs ON DELETE CASCADE,
     state TEXT NOT NULL, since BIGINT NOT NULL, run_id TEXT, revision INTEGER, port INTEGER,
     pgid BIGINT, restarts INTEGER NOT NULL DEFAULT 0, last_exit TEXT, next_start BIGINT);`,
+  // A route to a job may gather items that belong together (push/model.ts, Gather):
+  // gather_key is what they have in common.
+  `ALTER TABLE push_routes ADD COLUMN gather JSONB;
+   ALTER TABLE push_deliveries ADD COLUMN gather_key TEXT;`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

@@ -7,7 +7,11 @@ import {
   uiText,
   cardMatches,
   cardState,
+  cardTab,
+  changedFiles,
   dependenciesOf,
+  fileLanguage,
+  filePaths,
   freshName,
   keyOfShape,
   runStats,
@@ -272,4 +276,23 @@ describe("a job's UI in the Code tab", () => {
     expect(uiFrom("{")).toHaveProperty("error")
     expect(uiFrom('{"root":"x","elements":{}}')).toEqual({ error: "UI: spec.root x is no element" })
   })
+})
+
+test("the Code tab lists main.ts, the files beside it, then each folder's", () => {
+  const files = { "src/push.ts": "", "loop.ts": "", "lib/b.ts": "", "lib/a.ts": "" }
+  expect(filePaths(files)).toEqual(["main.ts", "loop.ts", "lib/a.ts", "lib/b.ts", "src/push.ts"])
+  expect(["a.ts", "a.mjs", "a.json", "a.md"].map(fileLanguage)).toEqual([
+    "ts",
+    "ts",
+    "json",
+    "text",
+  ])
+  expect(changedFiles({ "a.ts": "1", "b.ts": "2" }, { "a.ts": "1", "b.ts": "1" })).toEqual({
+    "b.ts": "2",
+  })
+})
+
+test("a card opens the job's own UI when it has one", () => {
+  expect(cardTab(job())).toBe("overview")
+  expect(cardTab(job({ spec: { code: "", ui: { html: "<p>" } } }))).toBe("ui")
 })

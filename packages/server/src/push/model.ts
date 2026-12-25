@@ -34,6 +34,8 @@ export type PushTarget =
   | { readonly kind: "duet"; readonly channel: string }
   /** A Claude project's coordinator, by the project's id; the name is for reading. */
   | { readonly kind: "project"; readonly id: string; readonly name: string }
+  /** A job, by its id: each message is a run of it, with the items whole as its input. */
+  | { readonly kind: "job"; readonly id: string; readonly name: string }
 
 /** All of a route's conditions must hold. */
 export interface Condition {
@@ -51,6 +53,17 @@ export interface Digest {
   readonly zone: string
 }
 
+/**
+ * Items of one kind wait for each other and go together: those whose `by` field
+ * is the same, once none has come for `quiet_seconds`, or `most_seconds` after
+ * the first. One without the field waits for nothing.
+ */
+export interface Gather {
+  readonly by: string
+  readonly quiet_seconds: number
+  readonly most_seconds: number
+}
+
 export interface Route {
   readonly id: string
   readonly source: string
@@ -59,6 +72,8 @@ export interface Route {
   readonly filter: ReadonlyArray<Condition>
   readonly outcome: Outcome
   readonly digest: Digest | null
+  /** A job's alone. */
+  readonly gather: Gather | null
   /** What decides each item's outcome; null sends every one by `outcome`. */
   readonly decision: Decision | null
   /** `shadow` decides and records, and sends nothing. */
@@ -97,6 +112,8 @@ export interface PushItem {
 
 /** What of an item a delivery keeps until it is delivered. */
 export interface Payload {
+  /** The source's own id for it: a job's alone, as are its data and facts once decided. */
+  readonly id?: string
   readonly at: number
   readonly source: string
   readonly from?: string
