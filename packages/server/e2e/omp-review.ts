@@ -64,4 +64,34 @@ process.stdin.once("data", () => {
       message("assistant", "Crossing at high tide"),
   )
   process.stdout.write("\x1b]7501;state=idle:app=omp\x1b\\")
+  prompt()
 })
+
+// omp's inline prompt, over a first row already written: keys edit it, and
+// nothing asks for the mouse.
+function prompt() {
+  const rows = ["first row", ""]
+  let row = 1
+  let at = 0
+  const draw = () =>
+    process.stdout.write(
+      `\x1b[2J\x1b[H╭── omp ──╮\r\n│  ${rows[0]}   │\r\n╰─ ${rows[1]}  ─╯\x1b[${row + 2};${at + 4}H`,
+    )
+  draw()
+  process.stdin.on("data", (data) => {
+    // oxlint-disable-next-line no-control-regex -- the escape is an arrow key's own
+    for (const [key] of data.toString().matchAll(/\x1b\[[A-Z]|[^\x1b]/g)) {
+      const text = rows[row]!
+      if (key === "\x1b[D") at = Math.max(0, at - 1)
+      else if (key === "\x1b[C") at = Math.min(text.length, at + 1)
+      else if (key === "\x1b[A" || key === "\x1b[B") {
+        row = key === "\x1b[A" ? 0 : 1
+        at = Math.min(rows[row]!.length, at)
+      } else if (key.length === 1) {
+        rows[row] = text.slice(0, at) + key + text.slice(at)
+        at += 1
+      }
+    }
+    draw()
+  })
+}

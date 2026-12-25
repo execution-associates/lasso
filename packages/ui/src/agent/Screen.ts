@@ -26,6 +26,7 @@ export const Screen = (h: Html.H<AppMessage>, model: AppModel, terminal: Termina
           cols: 0,
           rows: 0,
           painting: xtermTheme(activeTheme(model), model.appearance.text),
+          program: terminal.program,
         },
       }),
     )

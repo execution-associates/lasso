@@ -17,6 +17,7 @@ import { type Access, AccessError } from "./cloudflare.ts"
 import { ProjectError, type Projects } from "./projects.ts"
 import { type AdminPush, PushError } from "./push.ts"
 import type { Usage, UsageProvider } from "./usage.ts"
+import { readHostStats } from "./host-stats.ts"
 import { keyReference } from "./naming.ts"
 import { resolveRef } from "./secrets.ts"
 import { type Credits, readCredits } from "./sdk/credits.ts"
@@ -706,19 +707,21 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "get_usage",
       description:
-        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too.",
+        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too. `host` is the CPU, RAM and disk this machine has in use, as percents.",
       method: "GET",
       path: "usage",
       run: async () => {
         const appearance = (await readStoredAppearance(store, themeStore)) as {
           codexUsage?: unknown
         }
-        const [providers, codex, credits] = await Promise.all([
+        const [providers, codex, credits, host] = await Promise.all([
           deps.usage.read(),
           appearance.codexUsage === true ? deps.usage.readCodex() : undefined,
           creditsNow(),
+          readHostStats().catch(() => undefined),
         ])
         return {
+          ...(host ? { host } : {}),
           providers: [
             ...providers,
             ...(codex ? [codex] : []),

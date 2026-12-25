@@ -4,6 +4,7 @@ import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { arrowsToColumn, arrowsToRow } from "./clickArrows.ts"
 import {
   holdClipboard,
   machineOfAddress,
@@ -125,6 +126,7 @@ export const AttachTerminal = Mount.makeStream(
       cols: Schema.Number,
       rows: Schema.Number,
       painting: Schema.optional(Schema.String),
+      program: Schema.optional(Schema.NullOr(Schema.String)),
     },
   },
   (node: HTMLElement, _args, changes) =>
@@ -212,17 +214,61 @@ export const AttachTerminal = Mount.makeStream(
               const from = pressed
               pressed = undefined
               if (!from) return
+              const selecting =
+                event.detail > 1 || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4
               const text = term.getSelection()
-              if (text !== "") {
+              // A click whose pointer slips over the middle of a cell selects its
+              // character; in omp's prompt it is still a click.
+              if (text.length === 1 && !selecting && current?.program === "omp") {
+                term.clearSelection()
+              } else if (text !== "") {
                 writeClipboard(text)
                 return
               }
               // A plain click copies nothing, so it opens no write.
-              const selecting =
-                event.detail > 1 || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4
               if (selecting && term.modes.mouseTrackingMode !== "none") held = holdClipboard(2000)
+              if (!selecting) moveCursor(event)
             }
+            // omp's prompt takes no clicks of its own (clickArrows.ts). Alt-click is xterm's.
+            const moveCursor = (event: MouseEvent) => {
+              if (watching || current?.program !== "omp") return
+              if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+              const size = term.dimensions?.css.cell
+              const box = node.querySelector(".xterm-screen")?.getBoundingClientRect()
+              if (!size || !box) return
+              const column = Math.floor((event.clientX - box.left) / size.width)
+              const row = Math.floor((event.clientY - box.top) / size.height)
+              const keys = arrowsToRow(term, row)
+              if (keys === null) return
+              if (keys !== "") moving = { column, row, until: performance.now() + 3000 }
+              else sendKeys(arrowsToColumn(term, column))
+              sendKeys(keys)
+            }
+            const sendKeys = (keys: string) => {
+              const to = moving
+              if (keys !== "") term.input(keys)
+              // `typed` takes these for the person's own, which end a move.
+              moving = to
+            }
+            // A click on another row: its column follows once omp has drawn the
+            // cursor there. A key typed or a press meanwhile ends it.
+            let moving: { column: number; row: number; until: number } | undefined
+            let arrived: ReturnType<typeof setTimeout> | undefined
+            const drawn = term.onWriteParsed(() => {
+              if (!moving || arrived !== undefined) return
+              // A frame can come in pieces, with the cursor passing through.
+              arrived = setTimeout(() => {
+                arrived = undefined
+                const to = moving
+                if (!to) return
+                const there = arrowsToRow(term, to.row) === ""
+                const late = performance.now() > to.until
+                if (there || late) moving = undefined
+                if (there && !late) sendKeys(arrowsToColumn(term, to.column))
+              }, 30)
+            })
             const onMouseDown = (event: MouseEvent) => {
+              moving = undefined
               if (event.button !== 0) return
               pressed = { x: event.clientX, y: event.clientY }
               document.addEventListener("mouseup", onMouseUp, { capture: true, once: true })
@@ -269,6 +315,7 @@ export const AttachTerminal = Mount.makeStream(
               cols: number
               rows: number
               painting?: string | undefined
+              program?: string | null | undefined
             }
             let current: Args | undefined
             let socket: WebSocket | undefined
@@ -474,6 +521,7 @@ export const AttachTerminal = Mount.makeStream(
               return false
             })
             const typed = term.onData((data) => {
+              moving = undefined
               if (!watching && socket?.readyState === WebSocket.OPEN) {
                 const cell = term.dimensions?.css.cell
                 socket.send(encoder.encode(inPixels && cell ? toToldPixels(data, cell) : data))
@@ -501,6 +549,8 @@ export const AttachTerminal = Mount.makeStream(
                 follow.dispose()
                 osc.dispose()
                 selected.dispose()
+                drawn.dispose()
+                clearTimeout(arrived)
                 reset.dispose()
                 for (const mode of pixelModes) mode.dispose()
                 clearTimeout(copying)
@@ -562,6 +612,8 @@ const TerminalPaneProps = Schema.Struct({
   rows: Schema.Number,
   /** The theme's colours and font as JSON (`xtermTheme`); the default palette without it. */
   painting: Schema.optional(Schema.String),
+  /** The foreground program's name: a click moves omp's cursor. */
+  program: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
 const TerminalPaneModel = Schema.Struct({
@@ -600,6 +652,7 @@ export const TerminalPane = Html.component({
             cols: h.props.cols,
             rows: h.props.rows,
             painting: h.props.painting,
+            program: h.props.program,
           }).pipe(
             Mount.map((report) =>
               report.state === "live"

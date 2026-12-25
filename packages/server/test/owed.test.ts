@@ -583,7 +583,14 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
     }),
   )
   const w = await world({ usage })
-  const first = (await w.http("GET", "usage")).json
+  // The machine's own figures move between reads; the providers are what is cached.
+  const providers = async (at = w) => (await at.http("GET", "usage")).json.providers
+  const { host, ...first } = (await w.http("GET", "usage")).json
+  expect(host).toEqual({
+    cpu: expect.any(Number),
+    ram: expect.any(Number),
+    disk: expect.any(Number),
+  })
   expect(first.providers[0]).toMatchObject({ name: "Claude Code" })
   expect(
     first.providers[0].limits.map((one: { label: string; percent: number }) => [
@@ -609,13 +616,13 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
   expect(seen.length).toBe(1)
   now += 5 * 60_000
   answers.push(new Response("", { status: 429 }))
-  expect((await w.http("GET", "usage")).json).toEqual(first)
+  expect(await providers()).toEqual(first.providers)
   now += 30_000
   // Cooling down: nobody is asked, the last reading stands.
-  expect((await w.http("GET", "usage")).json).toEqual(first)
+  expect(await providers()).toEqual(first.providers)
   expect(seen.length).toBe(2)
   // Not signed in: no provider at all.
-  expect((await (await world()).http("GET", "usage")).json).toEqual({ providers: [] })
+  expect(await providers(await world())).toEqual([])
   expect(claudeLimits({}, now)).toEqual([])
 })
 
