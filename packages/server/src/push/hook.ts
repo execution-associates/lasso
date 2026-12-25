@@ -111,7 +111,7 @@ export async function servePushHook(
   }
   const over = limited(id)
   if (over) return over
-  const { entry, duplicate } = await deps.store.accept(
+  const { entry, duplicate } = await deps.store.acceptInTurn(
     source,
     itemOf(bytes, request.headers, delivery === "" ? undefined : delivery.slice(0, 256)),
   )

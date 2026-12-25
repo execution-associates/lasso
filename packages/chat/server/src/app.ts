@@ -208,21 +208,37 @@ class Waiters {
     for (const key of this.waiting.keys()) this.wake(key)
   }
 
-  /** Resolves on a wake, after `ms`, or when the request goes away. */
-  wait(key: string, ms: number, signal: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-      const set = this.waiting.get(key) ?? new Set()
-      this.waiting.set(key, set)
-      const done = () => {
-        clearTimeout(timer)
-        signal.removeEventListener("abort", done)
-        set.delete(done)
-        resolve()
-      }
-      const timer = setTimeout(done, ms)
-      signal.addEventListener("abort", done, { once: true })
-      set.add(done)
-    })
+  /**
+   * Listens from now, so a wake that comes while the caller is still reading
+   * what there is, before it waits, is not lost. `wait` resolves on a wake,
+   * after `ms`, or when the request goes away; `drop` stops listening.
+   */
+  listen(key: string, signal: AbortSignal) {
+    const set = this.waiting.get(key) ?? new Set()
+    this.waiting.set(key, set)
+    let woken = signal.aborted
+    let resume = () => {}
+    const wake = () => {
+      woken = true
+      resume()
+    }
+    signal.addEventListener("abort", wake, { once: true })
+    set.add(wake)
+    return {
+      wait: (ms: number): Promise<void> =>
+        new Promise((resolve) => {
+          if (woken) return resolve()
+          const timer = setTimeout(resolve, ms)
+          resume = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+        }),
+      drop: () => {
+        signal.removeEventListener("abort", wake)
+        set.delete(wake)
+      },
+    }
   }
 }
 
@@ -297,9 +313,12 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
           last = Date.now()
         }
         watching.set(auth.personId, (watching.get(auth.personId) ?? 0) + 1)
+        let listening: ReturnType<Waiters["listen"]> | undefined
         try {
           send("hello", { events_cursor: String(cursor) })
           while (!signal.aborted) {
+            listening?.drop()
+            listening = waiters.listen(`person:${auth.personId}`, signal)
             // Revocation is read on every pass, never cached.
             if (!(await store.deviceStands(auth))) {
               send("closed", { reason: "access_revoked" })
@@ -319,11 +338,12 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
               controller.enqueue(enc.encode(": keepalive\n\n"))
               last = Date.now()
             }
-            await waiters.wait(`person:${auth.personId}`, tick, signal)
+            await listening.wait(tick)
           }
         } catch {
           // The client went away mid-write.
         }
+        listening?.drop()
         const left = (watching.get(auth.personId) ?? 1) - 1
         if (left > 0) watching.set(auth.personId, left)
         else watching.delete(auth.personId)
@@ -431,10 +451,15 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
     for (;;) {
       // Nothing is claimed for a caller that has already gone.
       if (signal.aborted) return json(200, { event: null })
-      const event = await store.claim(auth.botId, session)
-      const left = deadline - Date.now()
-      if (event || left <= 0) return json(200, { event })
-      await waiters.wait(`bot:${auth.botId}`, Math.min(left, 5000), signal)
+      const listening = waiters.listen(`bot:${auth.botId}`, signal)
+      try {
+        const event = await store.claim(auth.botId, session)
+        const left = deadline - Date.now()
+        if (event || left <= 0) return json(200, { event })
+        await listening.wait(Math.min(left, 5000))
+      } finally {
+        listening.drop()
+      }
     }
   }
 

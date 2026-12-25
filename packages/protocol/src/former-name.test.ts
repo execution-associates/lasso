@@ -23,7 +23,8 @@ test("labels are read in either spelling, the present one first, and written in 
 })
 
 test("labels are found wherever a terminal is in an answer, and nothing else is touched", () => {
-  const data = { terminals: [{ title: "lasso", labels: { "lasso.bot": "stub" } }], labels: null }
+  const stub: Record<string, string> = { "lasso.bot": "stub" }
+  const data = { terminals: [{ title: "lasso", labels: stub }], labels: null }
   expect(presentRecords(data)).toEqual({
     terminals: [{ title: "lasso", labels: { "throne.bot": "stub", [formerSessionLabel]: "1" } }],
     labels: null,
