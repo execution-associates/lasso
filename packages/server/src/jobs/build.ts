@@ -14,10 +14,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
+import { isBuiltin } from "node:module"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
-import { importsOf, type JobSpec } from "./spec.ts"
+import { filesOf, importNames, type JobSpec } from "./spec.ts"
 import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
@@ -51,10 +52,18 @@ export function syntaxError(code: string): string | undefined {
   }
 }
 
-/** The packages a revision installs: those it names, and any it imports without naming, at their latest. */
-export function dependenciesOf(spec: JobSpec): Record<string, string> {
+/**
+ * The packages a revision installs: those it names, and any it imports without
+ * naming, at their latest. A built-in (`fs`) is none, though npm has packages of
+ * those names; a lock written when they were installed too still gets them, or
+ * it would not match and the revision could not be built again.
+ */
+export function dependenciesOf(spec: JobSpec, lock?: string): Record<string, string> {
   const named = { ...spec.dependencies }
-  for (const name of importsOf(spec.code)) named[name] ??= "latest"
+  for (const name of importNames(spec.code)) {
+    if (isBuiltin(name) && !lock?.includes(`"${name}": "latest"`)) continue
+    named[name] ??= "latest"
+  }
   return named
 }
 
@@ -79,6 +88,23 @@ export function refreshSdk(dir: string): void {
   }
 }
 
+/** What its files import that is not there, by bundling them without running anything. */
+async function unresolved(dir: string, timeoutMs: number): Promise<string | undefined> {
+  const runner = bun()
+  const into = join(dir, ".checked")
+  const argv = [...runner.command, "build", "./main.ts", "--target=bun", `--outdir=${into}`]
+  const proc = Bun.spawn(argv, {
+    cwd: dir,
+    stdout: "ignore",
+    stderr: "pipe",
+    timeout: timeoutMs,
+    env: { HOME: homedir(), PATH: process.env.PATH ?? "/usr/bin:/bin", ...runner.env },
+  })
+  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  rmSync(into, { recursive: true, force: true })
+  return code === 0 ? undefined : err.trim().slice(-4000) || `bun build exited ${code}`
+}
+
 /**
  * Makes `dir` the revision's folder. With `lock` (the revision was built
  * before) its packages are installed from it and nothing else.
@@ -94,7 +120,10 @@ export async function buildRevision(
   if (wrong) return { ok: false, at, error: `main.ts: ${wrong}` }
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(join(dir, sdkFolder), { recursive: true })
-  writeFileSync(join(dir, "main.ts"), spec.code)
+  for (const [path, text] of Object.entries(filesOf(spec))) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), text)
+  }
   writeFileSync(join(dir, sdkFolder, "jobs.ts"), sdkSource)
   writeFileSync(
     join(dir, sdkFolder, "package.json"),
@@ -107,9 +136,11 @@ export async function buildRevision(
   )
   writeFileSync(
     join(dir, starterFile),
-    `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
+    spec.service
+      ? `import * as main from "./main.ts"\nimport { __serve } from "${sdkPackage}/jobs"\nawait __serve(main.default)\n`
+      : `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
   )
-  const dependencies = dependenciesOf(spec)
+  const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify(
@@ -138,7 +169,13 @@ export async function buildRevision(
   if (lock !== undefined) writeFileSync(join(dir, "bun.lock"), lock)
   const runner = bun()
   const proc = Bun.spawn(
-    [...runner.command, "install", ...(lock === undefined ? [] : ["--frozen-lockfile"])],
+    // No package runs a script of its own as it installs.
+    [
+      ...runner.command,
+      "install",
+      "--ignore-scripts",
+      ...(lock === undefined ? [] : ["--frozen-lockfile"]),
+    ],
     {
       cwd: dir,
       stdout: "pipe",
@@ -169,6 +206,10 @@ export async function buildRevision(
   for (const name of sdkNames) {
     const at = join(dir, "node_modules", name)
     if (!existsSync(at)) symlinkSync(join("..", sdkFolder), at)
+  }
+  if (lock === undefined) {
+    const missing = await unresolved(dir, timeoutMs)
+    if (missing !== undefined) return { ok: false, at, error: missing }
   }
   const written = existsSync(join(dir, "bun.lock"))
     ? readFileSync(join(dir, "bun.lock"), "utf8")

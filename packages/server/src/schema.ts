@@ -584,6 +584,11 @@ export const steps: readonly string[] = [
     WHERE terminal = '' AND title IN ('Throne', initcap('${FORMER_NAME}'))
       AND (state = 'open' OR (state = 'dropped' AND tell_ms IS NOT NULL))
       AND (dedupe_key LIKE 'push-%' OR dedupe_key LIKE 'job-move:%');`,
+  // Service jobs (jobs/services.ts): how each stands. What it is, is its job's
+  // spec, and each start is a row of job_runs.
+  `CREATE TABLE job_services (job_id TEXT PRIMARY KEY REFERENCES jobs ON DELETE CASCADE,
+    state TEXT NOT NULL, since BIGINT NOT NULL, run_id TEXT, revision INTEGER, port INTEGER,
+    pgid BIGINT, restarts INTEGER NOT NULL DEFAULT 0, last_exit TEXT, next_start BIGINT);`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

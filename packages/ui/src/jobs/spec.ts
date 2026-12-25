@@ -305,7 +305,32 @@ export interface CardState {
   readonly rank: number
 }
 
+/** A service's card: how it is, not how its last start ended. */
+const serviceState = (job: JobView, now: number): CardState => {
+  const service = job.service
+  const why = service?.last_exit?.split("\n").at(-1) ?? "it ended"
+  if (!job.enabled)
+    return { edge: null, mark: "quiet", line: "service · off", tone: "muted", rank: 5 }
+  switch (service?.state) {
+    case "failing":
+    case "backing_off":
+      return { edge: "bad", mark: "error", line: `restarting: ${why}`, tone: "bad", rank: 1 }
+    case "unhealthy":
+      return { edge: "warn", mark: "error", line: "not answering", tone: "warn", rank: 1 }
+    case "stopped":
+      return { edge: null, mark: "quiet", line: "service · ended", tone: "muted", rank: 5 }
+    case "healthy": {
+      const again = service.restarts === 0 ? "" : ` · restarted ${service.restarts}×`
+      const line = `up ${tookOf(service.since, null, now)}${again}`
+      return { edge: null, mark: "working", line, tone: "muted", rank: 2 }
+    }
+    default:
+      return { edge: null, mark: "working", line: "starting", tone: "muted", rank: 2 }
+  }
+}
+
 export const cardState = (job: JobView, now: number, when: (at: number) => string): CardState => {
+  if (job.spec.service !== undefined) return serviceState(job, now)
   const last = job.recent[0]
   if (last?.status === "waiting")
     return {

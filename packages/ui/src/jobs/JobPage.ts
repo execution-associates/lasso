@@ -46,6 +46,7 @@ import {
   readRunLog,
   removeAlertRule,
   removeTrigger,
+  restartService,
   retryRun,
   rotateWebhook,
   RunDetail,
@@ -62,7 +63,15 @@ import { CodeEditor, type CodeEvent } from "./editor.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine } from "./parts.ts"
 import { JobUi } from "./JobUi.ts"
 import { RunsList } from "./RunsList.ts"
-import { dependenciesOf, inputOf, triggerLine, uiFrom, uiLanguage, uiText } from "./spec.ts"
+import {
+  cardState,
+  dependenciesOf,
+  inputOf,
+  triggerLine,
+  uiFrom,
+  uiLanguage,
+  uiText,
+} from "./spec.ts"
 
 /** Which file the Code tab's editor shows. */
 const CodeFile = Schema.Literals(["script", "ui"])
@@ -113,6 +122,8 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   Changed: {},
   ToggledJob: { enabled: Schema.Boolean },
   ClickedRun: {},
+  ClickedRestart: {},
+  Restarted: { job: JobView },
   ClosedRun: {},
   SubmittedRun: {},
   Typed: { field: Field, value: Schema.String },
@@ -228,9 +239,21 @@ const Save = Command.make(
   ({ name, change }) =>
     Effect.promise(async () => {
       const got = await updateJob(name, change as JobChange)
-      return got.ok
-        ? JobPageMessage.Saved({ job: got.value.job })
-        : JobPageMessage.Failed({ reason: got.reason })
+      if (!got.ok) return JobPageMessage.Failed({ reason: got.reason })
+      const { job, rejected, rolled_back: undone, unhealthy } = got.value
+      if (undone) {
+        const reason = `It did not run well, so the version before is back: ${undone.error}`
+        return JobPageMessage.Failed({ reason })
+      }
+      if (unhealthy) {
+        const reason = `It saved, but does not run well: ${unhealthy.error}`
+        return JobPageMessage.Failed({ reason })
+      }
+      return rejected
+        ? JobPageMessage.Failed({
+            reason: `It did not build, so nothing changed: ${rejected.error}`,
+          })
+        : JobPageMessage.Saved({ job })
     }),
 )
 
@@ -256,6 +279,15 @@ const Run = Command.make(
         ? JobPageMessage.Started({ run: got.value.run.id })
         : JobPageMessage.Failed({ reason: got.reason })
     }),
+)
+
+const Restart = Command.make("job/Restart", { args: { name: Schema.String } }, ({ name }) =>
+  Effect.promise(async () => {
+    const got = await restartService(name)
+    return got.ok
+      ? JobPageMessage.Restarted({ job: got.value.job })
+      : JobPageMessage.Failed({ reason: got.reason })
+  }),
 )
 
 const Retry = Command.make("job/Retry", { args: { run: Schema.String } }, ({ run }) =>
@@ -725,6 +757,9 @@ export const JobPage = Html.component({
       $.evolve({ job: (job) => (job === null ? null : { ...job, enabled }) }).run(
         Change.make({ name: $.props.name, change: { enabled } }),
       ),
+    ClickedRestart: ($) =>
+      $.evolve({ running: true, error: null }).run(Restart.make({ name: $.props.name })),
+    Restarted: ($, { job }) => $.evolve({ job, running: false }),
     ClickedRun: ($) => $.evolve({ asking: true, input: "", inputError: null, error: null }),
     ClosedRun: ($) => $.evolve({ asking: false }),
     SubmittedRun: ($) => {
@@ -1043,6 +1078,7 @@ export const JobPage = Html.component({
         })),
     })
 
+    const service = job.spec.service !== undefined
     const lastWords =
       last === undefined
         ? "never run"
@@ -2230,20 +2266,37 @@ export const JobPage = Html.component({
       Bar(h, {
         title: job.name,
         back,
-        meta: [job.enabled ? lastWords : "off", `rev ${job.revision}`],
+        meta: [
+          service ? cardState(job, now, () => "").line : job.enabled ? lastWords : "off",
+          `rev ${job.revision}`,
+        ],
         controls: [
           SwitchBare(h, {
             on: job.enabled,
-            label: job.enabled ? "On: its triggers fire" : "Off: only by hand",
+            label: service
+              ? job.enabled
+                ? "On: kept running"
+                : "Off: stopped"
+              : job.enabled
+                ? "On: its triggers fire"
+                : "Off: only by hand",
             message: JobPageMessage.ToggledJob({ enabled: !job.enabled }),
           }),
-          Button(h, {
-            kind: "primary",
-            label: model.running ? "Starting…" : "Run now",
-            icon: "start",
-            pending: model.running,
-            hook: "job-run-now",
-          }).on("click", JobPageMessage.ClickedRun()),
+          service
+            ? job.enabled &&
+              Button(h, {
+                kind: "secondary",
+                label: model.running ? "Restarting…" : "Restart",
+                pending: model.running,
+                hook: "job-restart",
+              }).on("click", JobPageMessage.ClickedRestart())
+            : Button(h, {
+                kind: "primary",
+                label: model.running ? "Starting…" : "Run now",
+                icon: "start",
+                pending: model.running,
+                hook: "job-run-now",
+              }).on("click", JobPageMessage.ClickedRun()),
         ],
       }),
       h.div.class(bodyClass).children(

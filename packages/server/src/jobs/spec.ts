@@ -3,8 +3,9 @@
 // run runs the revision it started on, its packages pinned by that
 // revision's bun.lock (build.ts), so editing a job never changes a run that
 // is going.
-import { checkJobUi, type JobUi } from "@throne/protocol"
+import { checkJobUi, FORMER_NAME, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
+import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
 import { sdkNames } from "./former-name.ts"
 import { shapeOf } from "./shape.ts"
@@ -80,14 +81,34 @@ import { job } from "throne/jobs"
 export default job({ run: (ctx) => ctx.botJob() })
 `
 
+/**
+ * A job that is a program kept running (services.ts), not one that runs and
+ * ends: its default export has `fetch`, `run` or both, or it only keeps going.
+ */
+export const ServiceSpec = S.Struct({
+  /** The loopback port its `fetch` is served on; "auto" picks one and keeps it. */
+  port: optional(S.Union([S.Number, S.Literal("auto")])),
+  /** What answers 2xx while it is well: /healthz when it has a port. */
+  health: optional(S.Struct({ http: S.String })),
+  /** Plain values for its environment; secrets go in settings.secrets. */
+  env: optional(S.Record(S.String, S.String)),
+  /** When it is started again after it ends. */
+  restart: optional(S.Literals(["always", "on_failure", "never"])),
+})
+export type ServiceSpec = typeof ServiceSpec.Type
+
 export const JobSpec = S.Struct({
   /** main.ts: `export default job({ run })`, from "throne/jobs". */
   code: S.String,
+  /** Its other files, by their path beside main.ts. */
+  files: optional(S.Record(S.String, S.String)),
   /** A job that fires a bot: its code is then botTargetCode. */
   bot: optional(BotTarget),
   /** npm packages it imports, by name: a version or range ("^3.23"), pinned at save. */
   dependencies: optional(S.Record(S.String, S.String)),
   settings: optional(JobSettings),
+  /** Kept running, instead of run and ended. */
+  service: optional(ServiceSpec),
   /** Its own UI tab: a json-render spec or an HTML document (@throne/protocol's jobui.ts). */
   ui: optional(S.Unknown),
 })
@@ -119,6 +140,55 @@ export class SpecError extends Error {}
 const packageName = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const packageVersion = /^[A-Za-z0-9^~<>=*.+|\- :/@#]{1,100}$/
 
+/** The file `code` is. */
+export const mainFile = "main.ts"
+const filesCap = 2 * 1024 * 1024
+
+/** Every file a job is written as, main.ts first. */
+export const filesOf = (spec: Pick<JobSpec, "code" | "files">): Record<string, string> => ({
+  [mainFile]: spec.code,
+  ...spec.files,
+})
+
+/** A path inside the job's folder that throne does not write itself. */
+function checkPath(path: string): void {
+  const parts = path.split("/")
+  const plain = parts.every((part) => /^[A-Za-z0-9_@[\]-][A-Za-z0-9_.@[\]-]*$/.test(part))
+  if (!plain || path.length > 200) {
+    throw new SpecError(`${JSON.stringify(path)} is no path for a job's file (such as lib/read.ts)`)
+  }
+  const own = [mainFile, "package.json", "tsconfig.json", "bun.lock", "bunfig.toml"]
+  if (own.includes(path) || parts.includes("node_modules")) {
+    throw new SpecError(`${path} is throne's to write`)
+  }
+}
+
+export interface Edit {
+  readonly file?: string
+  readonly old: string
+  readonly new: string
+}
+
+/** The files with each edit made in turn; its `old` must be there exactly once. */
+export function editFiles(
+  files: Readonly<Record<string, string>>,
+  edits: ReadonlyArray<Edit>,
+): Record<string, string> {
+  const next = { ...files }
+  for (const [index, edit] of edits.entries()) {
+    const file = edit.file ?? mainFile
+    const text = next[file]
+    if (text === undefined) throw new SpecError(`edit ${index + 1}: there is no ${file}`)
+    const found = edit.old === "" ? 0 : text.split(edit.old).length - 1
+    if (found !== 1) {
+      throw new SpecError(`edit ${index + 1}: old is in ${file} ${found} times, not once`)
+    }
+    // A function, or a "$&" in the new text would be read as a pattern.
+    next[file] = text.replace(edit.old, () => edit.new)
+  }
+  return next
+}
+
 /** Refuses a spec a run could not carry out. */
 function checkBotTarget(target: BotTarget): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(target.bot)) {
@@ -142,13 +212,53 @@ function checkBotTarget(target: BotTarget): void {
   }
 }
 
+/** What throne sets itself, under either of its names. */
+const taken = new RegExp(`^(THRONE|${FORMER_NAME})_|^(PORT|HOST|STATE_DIR|PATH|HOME)$`, "i")
+
+function checkService(spec: JobSpec): void {
+  const { service, settings } = spec
+  if (service === undefined) return
+  if (spec.bot !== undefined) throw new SpecError("a bot's job is no service")
+  for (const name of ["timeout_seconds", "retries", "one_at_a_time"] as const) {
+    if (settings?.[name]) throw new SpecError(`a service keeps running: it takes no ${name}`)
+  }
+  const { port, health, env } = service
+  if (typeof port === "number" && !(Number.isInteger(port) && port >= 1024 && port <= 65535)) {
+    throw new SpecError('service.port is "auto" or 1024 to 65535')
+  }
+  if (health !== undefined && port === undefined) {
+    throw new SpecError("service.health needs a port to ask")
+  }
+  if (health !== undefined && !health.http.startsWith("/")) {
+    throw new SpecError('service.health.http is a path, such as "/healthz"')
+  }
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (!envNameRule.test(name) || taken.test(name)) {
+      throw new SpecError(`service.env: ${name} is throne's, or no variable's name`)
+    }
+    if (/^(op:\/\/|env:)/.test(value)) {
+      throw new SpecError(`service.env: ${name} is a secret; name it in settings.secrets`)
+    }
+  }
+}
+
 export function checkSpec(spec: JobSpec): JobSpec {
+  checkService(spec)
   if (spec.bot !== undefined) {
     checkBotTarget(spec.bot)
     spec = { ...spec, code: botTargetCode }
   }
   if (spec.code.trim() === "") throw new SpecError("a job needs its script")
   if (spec.code.length > 512 * 1024) throw new SpecError("a script is at most 512 KB")
+  let size = spec.code.length
+  for (const [path, text] of Object.entries(spec.files ?? {})) {
+    checkPath(path)
+    size += text.length
+  }
+  const paths = [mainFile, ...Object.keys(spec.files ?? {})]
+  const folder = paths.find((path) => paths.some((other) => other.startsWith(`${path}/`)))
+  if (folder !== undefined) throw new SpecError(`${folder} is both a file and a folder`)
+  if (size > filesCap) throw new SpecError("a job's files are at most 2 MB together")
   // Bun runs prebuilt bundles as JavaScript even when the file is main.ts.
   // Check before advancing the live revision, not just during installation.
   const bundled = /^(?:\uFEFF)?(?:#![^\n]*\n)?\s*\/\/[ \t]*@bun\b/.test(spec.code)
@@ -167,6 +277,17 @@ export function checkSpec(spec: JobSpec): JobSpec {
     if (!packageVersion.test(version)) {
       throw new SpecError(`${name}: ${JSON.stringify(version)} is no version`)
     }
+  }
+  const packages = [
+    ...Object.keys(spec.dependencies ?? {}),
+    ...Object.entries(filesOf(spec)).flatMap(([path, text]) =>
+      /\.[cm]?[jt]sx?$/.test(path) ? importsOf(text) : [],
+    ),
+  ]
+  if (packages.length > 0) {
+    throw new SpecError(
+      `it runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
+    )
   }
   for (const secret of spec.settings?.secrets ?? []) {
     if (!envNameRule.test(secret)) throw new SpecError(`${secret} is no secret's name`)
@@ -210,8 +331,12 @@ export const hooksOf = (spec: JobSpec): ReadonlyArray<readonly [string, string]>
 
 const scanner = new Bun.Transpiler({ loader: "ts" })
 
+/** The npm packages a script imports: not Bun's and Node's own modules, `fs` as much as `node:fs`. */
+export const importsOf = (code: string): ReadonlyArray<string> =>
+  importNames(code).filter((name) => !isBuiltin(name))
+
 /** Ask Bun which modules the script loads. Diagram labels aren't imports. */
-export function importsOf(code: string): ReadonlyArray<string> {
+export function importNames(code: string): ReadonlyArray<string> {
   const names = new Set<string>()
   let imports
   try {

@@ -15,12 +15,13 @@
 import type { Questions } from "../decisions/model.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
+import { rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { bun, type Build, buildRevision, built, refreshSdk } from "./build.ts"
-import { retryDelaySeconds, secretsOf, hooksOf } from "./spec.ts"
+import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
 import {
   JobError,
   type Job,
@@ -32,6 +33,13 @@ import {
 import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
 import { bothVariables } from "@throne/protocol"
 import { starterFile } from "./former-name.ts"
+
+/** A script going: its process, and how it ended. */
+export interface Script {
+  readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">
+  readonly part: Part
+  readonly ended: Promise<{ readonly code: number; readonly stderr: string }>
+}
 
 /** Starts, cancels and wakes runs: DBOS's, once it is up (durable.ts). */
 export interface RunControl {
@@ -172,7 +180,7 @@ const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 const retryIdOf = (run: string) => `run_${sha(`retry:${run}`).slice(0, 20)}`
 
 /** A part going now: its run, the secret values it was handed, how its script ended. */
-interface Part {
+export interface Part {
   readonly run: string
   readonly values: ReadonlyArray<string>
   output?: unknown
@@ -275,6 +283,9 @@ export class JobRunner implements JobWorkService {
         throw new JobError(`${bot.bot}'s channel is not connected, so the job was not queued`, 409)
       }
     }
+    if (job.spec.service) {
+      throw new JobError(`${job.name} is a service: restart_service starts it again`, 409)
+    }
     const settings = job.spec.settings ?? {}
     // A start with its own id (a schedule's firing, an event's, a child) is
     // the same run however often it is asked for.
@@ -336,6 +347,9 @@ export class JobRunner implements JobWorkService {
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at === null) throw new JobError("that run is still going; cancel it first", 409)
     const job = await this.deps.store.must(run.job_id)
+    if (run.trigger_kind === "service" || job.spec.service) {
+      throw new JobError(`${job.name} is a service: restart_service starts it again`, 409)
+    }
     const input = await this.deps.store.runInput(runId)
     const id = `run_${randomBytes(10).toString("hex")}`
     // Retried by hand: its tries count from 1 again, and a retry still due is
@@ -408,6 +422,9 @@ export class JobRunner implements JobWorkService {
       }
       return (await this.deps.store.run(runId))!
     }
+    if (run.trigger_kind === "service") {
+      throw new JobError(`${run.job} is a service: turn it off to stop it`, 409)
+    }
     // Marked before the kill: a part about to spawn looks again after it
     // records its group (runPart), so one of the two always sees the other.
     await this.deps.store.markRun(runId, "cancelled", { error: why })
@@ -457,6 +474,17 @@ export class JobRunner implements JobWorkService {
       await this.deps.store.setBuild(jobId, revision, done)
       return done
     })
+  }
+
+  /** Builds a spec to see whether it would, keeping nothing. */
+  async check(spec: JobSpec): Promise<Build> {
+    if (spec.bot) return { ok: true, at: Date.now() }
+    const dir = join(this.deps.root, `.check-${randomBytes(8).toString("hex")}`)
+    try {
+      return await buildRevision(dir, spec)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 
   /** One build of a folder at a time: a build starts by emptying it. */
@@ -623,6 +651,49 @@ export class JobRunner implements JobWorkService {
     const spec = await store.specAt(job.id, run.revision)
     if (spec.bot) return await this.firePart(runId)
     const dir = join(this.deps.root, job.id, `r${run.revision}`)
+    const script = await this.script(run, job, spec, dir, n)
+    if ("error" in script) return { kind: "failed", error: script.error }
+    const { proc, part } = script
+    const { code, stderr } = await script.ended
+    if (code === 0) {
+      return { kind: "done", ...(part.output === undefined ? {} : { output: part.output }) }
+    }
+    // Throne is shutting down: whatever ended the script (a signal to its
+    // group, an SDK call throne no longer answers), the part is left unanswered,
+    // so DBOS checkpoints nothing and runs it again on recovery, finished
+    // steps answered from job_run_steps. Failing it here would end the run.
+    if (code !== 0 && code !== suspendedExit && (await this.cutOffByShutdown(proc))) {
+      this.deps.log?.(`jobs: run ${runId} part ${n} cut off by shutdown; it runs again on start`)
+      return never()
+    }
+    if (code === suspendedExit) {
+      const waits = await store.waits(runId)
+      if (waits.count === 0)
+        return { kind: "failed", error: "the script stopped to wait on nothing" }
+      await store.markRun(runId, "waiting")
+      return { kind: "suspended", ...(waits.wakeAt === null ? {} : { wakeAt: waits.wakeAt }) }
+    }
+    return {
+      kind: "failed",
+      error: part.error ?? (stderr || `the script exited ${code}`),
+    }
+  }
+
+  /**
+   * A revision's script started for a run, in a process group of its own that
+   * dies with throne, what it prints kept masked in the run's log.
+   */
+  async script(
+    run: RunSummary,
+    job: Job,
+    spec: JobSpec,
+    dir: string,
+    n: number,
+    more: Readonly<Record<string, string>> = {},
+    /** Once it has exited, how long its output is waited for: a child that left its group may hold it open. */
+    drainMs?: number,
+  ): Promise<{ readonly error: string } | Script> {
+    const store = this.deps.store
     const build = await this.once(dir, async () => {
       // Looked at again under the folder's turn: a build that just finished counts.
       const kept = await store.buildOf(job.id, run.revision)
@@ -634,7 +705,7 @@ export class JobRunner implements JobWorkService {
       await store.setBuild(job.id, run.revision, done)
       return done
     })
-    if (!build.ok) return { kind: "failed", error: build.error ?? "its packages did not install" }
+    if (!build.ok) return { error: build.error ?? "its packages did not install" }
     const names = secretsOf(spec)
     let env: Record<string, string> = {}
     if (names.length > 0) {
@@ -642,7 +713,6 @@ export class JobRunner implements JobWorkService {
       const missing = Object.entries(got.missing)
       if (missing.length > 0) {
         return {
-          kind: "failed",
           error: missing.map(([name, why]) => `secret ${name}: ${why}`).join("; "),
         }
       }
@@ -650,6 +720,7 @@ export class JobRunner implements JobWorkService {
     }
     const values = Object.values(env)
     const token = `ljt_${randomBytes(24).toString("base64url")}`
+    const runId = run.id
     const part: Part = { run: runId, values }
     this.parts.set(sha(token), part)
     await store.markRun(runId, "running")
@@ -673,6 +744,7 @@ export class JobRunner implements JobWorkService {
         THRONE_JOB: job.name,
         THRONE_JOB_INPUT: JSON.stringify((await store.runInput(runId)) ?? null),
         THRONE_JOB_SECRETS: names.join(","),
+        ...more,
         ...env,
       }),
     })
@@ -714,41 +786,38 @@ export class JobRunner implements JobWorkService {
         if (into.size > 16 * 1024) flush()
       }
     }
-    await Promise.all([read(proc.stdout, false), read(proc.stderr, true)])
-    const code = await proc.exited
-    clearInterval(timer)
-    flush(true)
-    await flushing
-    try {
-      proc.stdin.end()
-    } catch {}
-    this.parts.delete(sha(token))
-    this.groups.delete(runId)
-    if (code === 0) {
-      return { kind: "done", ...(part.output === undefined ? {} : { output: part.output }) }
-    }
-    // Throne is shutting down: whatever ended the script (a signal to its
-    // group, an SDK call throne no longer answers), the part is left unanswered,
-    // so DBOS checkpoints nothing and runs it again on recovery, finished
-    // steps answered from job_run_steps. Failing it here would end the run.
-    if (code !== 0 && code !== suspendedExit && (await this.cutOffByShutdown(proc))) {
-      this.deps.log?.(`jobs: run ${runId} part ${n} cut off by shutdown; it runs again on start`)
-      return never()
-    }
-    if (code === suspendedExit) {
-      const waits = await store.waits(runId)
-      if (waits.count === 0)
-        return { kind: "failed", error: "the script stopped to wait on nothing" }
-      await store.markRun(runId, "waiting")
-      return { kind: "suspended", ...(waits.wakeAt === null ? {} : { wakeAt: waits.wakeAt }) }
-    }
-    return {
-      kind: "failed",
-      error:
-        part.error ??
-        (redact((stderrCut ? stderrTail.slice(longest) : stderrTail).trim(), values).slice(-4000) ||
-          `the script exited ${code}`),
-    }
+    const ended = (async () => {
+      const read_ = Promise.all([read(proc.stdout, false), read(proc.stderr, true)])
+      await (drainMs === undefined
+        ? read_
+        : Promise.race([read_, proc.exited.then(() => Bun.sleep(drainMs))]))
+      const code = await proc.exited
+      clearInterval(timer)
+      flush(true)
+      await flushing
+      try {
+        proc.stdin.end()
+      } catch {}
+      this.parts.delete(sha(token))
+      this.groups.delete(runId)
+      const cut = (stderrCut ? stderrTail.slice(longest) : stderrTail).trim()
+      return { code, stderr: redact(cut, values).slice(-4000) }
+    })()
+    return { proc, part, ended }
+  }
+
+  /** A service's start (services.ts): its revision's folder, and `more` in its environment. */
+  async serve(run: RunSummary, job: Job, more: Readonly<Record<string, string>>) {
+    const spec = await this.deps.store.specAt(job.id, run.revision)
+    return this.script(
+      run,
+      job,
+      spec,
+      join(this.deps.root, job.id, `r${run.revision}`),
+      1,
+      more,
+      2000,
+    )
   }
 
   /**

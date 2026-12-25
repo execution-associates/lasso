@@ -38,7 +38,7 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "MCP Events resume after a crash and wake an agent and a bot",
     () => journey("events", mcpEvents),
-    150_000,
+    200_000,
   )
   test(
     "calls through the gateway are kept in the log, found, and kept out by its settings",

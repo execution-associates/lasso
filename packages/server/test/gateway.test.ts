@@ -1010,6 +1010,14 @@ test("sandbox bounds CPU, memory, logs, output and pending network calls", async
     status: "error",
     error: expect.stringContaining("memory"),
   })
+  // Many small buffers get past QuickJS's own limit, so the WebAssembly memory is what stops them.
+  const before = process.memoryUsage().rss
+  let peak = before
+  const watch = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 5)
+  const hoard = await sandbox("const a=[];for(;;)a.push(new Uint8Array(1000000))", [])
+  clearInterval(watch)
+  expect(hoard).toMatchObject({ status: "error" })
+  expect((peak - before) / 1024 / 1024).toBeLessThan(400)
   expect((await sandbox('console.log("x".repeat(100000));return 1', [])).logs[0]).toHaveLength(8192)
   expect((await sandbox('return "x".repeat(2000000)', [])).status).toBe("error")
   expect(
