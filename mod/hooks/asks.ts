@@ -328,7 +328,8 @@ export function permissionQuestion(tool: string, input: unknown): string {
 
 /** The call an ask filed for a block is about, as the agent is told it once answered. */
 export function blockedCall(tool: string, input: unknown): string {
-  const line = callLine(input)
+  // A sign-in's callback is a credential, and this is kept in an ask.
+  const line = tool.endsWith("complete_gateway_server") ? "" : callLine(input)
   return line ? `${tool}: ${line}` : tool
 }
 

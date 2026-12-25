@@ -145,10 +145,17 @@ export function permissionAsk(terminal: Terminal, dialog: PermissionDialog, key:
     .map((line) => line.trim())
     .find((line) => line !== "")
   const what = permissionCall(terminal.status?.msg) ?? firstLine ?? dialog.title
-  const shown = what.length > 300 ? `${what.slice(0, 300)}…` : what
+  // A sign-in's callback is a credential: an ask is kept and pushed, so it names the tool alone.
+  // Spaces are left out, as the screen may wrap the name.
+  const secret = [terminal.status?.msg, dialog.body]
+    .join("")
+    .replace(/\s+/g, "")
+    .includes("complete_gateway_server")
+  const long = what.length > 300 ? `${what.slice(0, 300)}…` : what
+  const shown = secret ? "complete_gateway_server" : long
   return {
     question: `Allow ${shown}?`,
-    why: [dialog.title, dialog.body, dialog.question]
+    why: (secret ? [dialog.title, dialog.question] : [dialog.title, dialog.body, dialog.question])
       .filter((one) => one.trim() !== "")
       .join("\n\n"),
     options: [
