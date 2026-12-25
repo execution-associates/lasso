@@ -535,6 +535,8 @@ async function jobUi(s: System) {
   await page.screenshot({ path: `${captures}/job-files.png` })
   await page.click(words)
   await page.keyboard.type("// said first\n")
+  // The page has the edit a moment after the editor does.
+  await page.waitForSelector("::-p-text(changed, not saved)")
   // An edit waits in the draft while another file is open.
   await openFile("notes.md")
   await page.waitForSelector('.job-editor .cm-content[aria-label="notes.md"]')

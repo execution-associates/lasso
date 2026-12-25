@@ -32,14 +32,15 @@ export const PlayBackdrop = Mount.makeStream("PlayBackdrop", {}, (video: HTMLVid
           asked = true
           try {
             const answer = await fetch(src, { signal: gone.signal })
-            if (!answer.ok) return
+            if (!answer.ok) throw new Error(`${src}: ${answer.status}`)
             const bytes = await answer.blob()
             if (gone.signal.aborted) return
             loop = URL.createObjectURL(bytes)
             video.src = loop
             follow()
           } catch {
-            // No loop: the still picture stays.
+            // The still picture stays, and the next return to the tab asks again.
+            asked = false
           }
         }
         const follow = () => {

@@ -1706,10 +1706,11 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
       new URLSearchParams({ state: query.get("state")!, code: "good" }),
     ),
   ).toBe(true)
+  // Before the sync a sign-in starts has read it: that sync is the copy's too.
+  registry.options.home = "/elsewhere/copy"
   const key = keyOf(s, owner.user)
   const stored = JSON.parse((await readSecret(db, key))!)
   expect(stored.home).toBe("/state/signed-in")
-  registry.options.home = "/elsewhere/copy"
   await Bun.sleep(1100)
   const copy = await gateway.refresh(s, owner.user)
   expect(copy.status).toBe("needs_auth")
