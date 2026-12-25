@@ -19,30 +19,100 @@ wrapper `supervise` from `commands.ts`. It does not go through DBOS.
 
 ## Definition
 
-`create_job` and `update_job` take `service` in place of `code`:
+`create_job` and `update_job` take `service`. The program comes from one of two places.
+
+**Code kept in throne.** Files and packages are sent with the job, and throne
+installs and runs them. This is the usual way.
+
+```json
+{
+  "name": "notes-api",
+  "files": { "main.ts": "import { Hono } from \"hono\" ...", "routes/notes.ts": "..." },
+  "dependencies": { "hono": "^4" },
+  "service": { "port": "auto", "health": { "http": "/healthz" } },
+  "settings": { "secrets": ["NOTES_KEY"] }
+}
+```
+
+**A program already on disk.** `command` and an absolute `cwd`; throne installs nothing.
 
 ```json
 {
   "name": "hetzner",
   "service": {
-    "command": "node /srv/hetzner-mcp/cli.js --http --port 8931",
+    "command": "node cli.js --http --port $PORT",
     "cwd": "/srv/hetzner-mcp",
-    "env": { "HETZNER_MCP_MODE": "read-only" },
     "port": 8931,
-    "health": { "http": "/healthz" },
-    "restart": "always"
+    "health": { "http": "/healthz" }
   },
   "settings": { "secrets": ["HETZNER_READ_TOKEN"] }
 }
 ```
 
+- With `files`, the command is `bun main.ts` unless `command` says otherwise, such
+  as `node server.js`. The packages are in the same `node_modules` either way. Node
+  must be on throne's `PATH`; Bun is always there, as throne's own binary.
+- A service needs no SDK. Throne gives it its secrets, `env`, `PORT` and
+  `HOST=127.0.0.1` as environment variables.
+- `port` is `auto` or a number. An `auto` port is chosen once and kept. Two services
+  may not have the same one. A service whose port is open beyond loopback is
+  stopped, and its log says why (Bun listens on every interface unless told not to).
 - `env` holds plain values. An `op://` or `env:` value is refused, as for a
   stdio server; secrets are named in `settings.secrets`.
-- `port` is the loopback port it listens on. Two services may not name the same one.
 - `health` is `{http: path}`, `{tcp: true}`, or absent, when a live process is
   enough. It is checked every 10 seconds with a 5 second timeout.
 - `restart` is `always` (the default), `on_failure` or `never`.
 - A service takes no triggers, input, retries or timeout.
+
+## Files and packages
+
+These apply to every job, not only services. `build.ts` does the work, as it does now.
+
+| Today                                                                | Proposed                                                                                                                       |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| A job is one file, `main.ts`                                         | `files`: paths inside the job's folder and their text, 2 MB in all. `code` stays as the short way to give `main.ts`            |
+| Each save resolves packages afresh, so any edit can upgrade one      | A save starts from the last revision's `bun.lock`. Only packages that were added, changed or named in `packages.update` move   |
+| `dependencies` is sent whole to change one                           | `packages: {set: {"hono": "^4"}, remove: ["zod"], update: ["hono"]}`                                                           |
+| A save checks syntax and installs                                    | It also bundles the program without running it, which finds imports that do not resolve. Types are not checked                 |
+| A failed build is the live revision, and runs fail until it is fixed | A failed build is kept with its error and never goes live                                                                      |
+| Built folders stay                                                   | The live revision and the two before it are kept, and any with a run going. Others are built again from their lock when needed |
+
+Packages come from npm, or from anywhere else `bun install` takes a version. Bun
+runs install scripts only for packages on its trusted list, and throne adds none.
+Python and other languages use `command`; `uv run` installs a script's own packages.
+
+## For agents
+
+An agent should be able to write, ship, check and fix a job or service with
+throne's MCP tools alone, and learn from each answer whether it worked.
+
+| To                     | Call                                                                                                                       |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Create                 | `create_job`                                                                                                               |
+| Change a few lines     | `update_job` with `edits: [{file, old, new}]`; each `old` must occur exactly once                                          |
+| Change packages        | `update_job` with `packages`                                                                                               |
+| Try without going live | `create_job` or `update_job` with `check: true`: builds, answers what would change, saves nothing                          |
+| Look                   | `list_jobs`, without scripts, so it stays short; `get_job` for one job's files, packages and state                         |
+| Read the log           | `read_run_log`, which also takes a job's name for its latest run, and `tail` for the last lines                            |
+| Start, stop            | `update_job` with `enabled`                                                                                                |
+| Restart                | `restart_service` (new)                                                                                                    |
+| Undo                   | `list_job_revisions` (new), then `restore_job_revision` (new), which makes an old revision the newest with the lock it had |
+
+- **The answer says how it went.** Saving a service waits up to 60 seconds and
+  answers its state, port, installed packages, and the end of its log when it is not
+  healthy. An agent need not poll.
+- **A bad update undoes itself.** The new revision is built while the old one runs.
+  Then the old one stops and the new one starts, a gap of a few seconds. If it is not
+  healthy within 60 seconds, the last healthy revision is started again, and the
+  answer says so. Without `health`, staying up for 10 seconds counts.
+- **Two agents do not overwrite each other.** `update_job` takes the `revision` it
+  was written against and is refused when that is no longer the newest.
+- **A skill, `throne:jobs`,** ships in the mod with a worked job, a worked Hono
+  service and what to do about common failures.
+
+Permissions stay as they are for jobs: the person and agents may do all of this, a
+bot may not. A service runs as throne's user with that user's files and network, and
+is not sandboxed. Its card names who made it.
 
 ## Supervision
 
@@ -58,8 +128,8 @@ wrapper `supervise` from `commands.ts`. It does not go through DBOS.
 - Five failures in ten minutes make it `failing`. That sends one alert through the
   job's alert rules, and throne keeps trying every 60 seconds.
 - A stop is SIGTERM to its process group, then SIGKILL after 10 seconds.
-- A new revision, or `restart_service`, stops it and starts it again. A changed
-  secret takes effect at the next start.
+- `restart_service` stops it and starts it again. A changed secret takes effect at
+  the next start.
 - A missing secret fails the start by name.
 
 **A throne restart restarts every service.** Services are throne's children, so a
@@ -71,8 +141,8 @@ second implementation for macOS and another way to pass secrets and collect logs
 
 - Tools: `list_jobs` and `get_job` answer `service: {state, since, restarts,
   last_exit, health}`, its state one of `starting`, `healthy`, `unhealthy`,
-  `backing_off`, `failing`, `stopped`. `read_run_log` has its log. `restart_service`
-  is the one new tool. `run_job` on a service is refused and names it.
+  `backing_off`, `failing`, `stopped`. `run_job` on a service is refused and names
+  `restart_service`.
 - UI: a card on Jobs with its state and uptime, a Service filter, and a job page
   with its definition, live log, past starts, and Restart and Stop.
 
@@ -90,11 +160,15 @@ health). The definition lives in the job's spec, with its revisions.
 
 ## Order of work
 
-1. The supervisor, its table and tools, with an end-to-end journey: create, crash,
-   restart, hang, secret masking, throne restart, stop.
-2. The UI.
-3. The gateway's `service` transport.
-4. The Hetzner server, as a commit of its own.
+1. Files, locked packages, edits, checks and revisions, for the jobs there are now.
+2. The supervisor, its table and tools.
+3. The UI and the skill.
+4. The gateway's `service` transport.
+5. The Hetzner server, as a commit of its own.
+
+The end-to-end journey is an agent's, over MCP alone: create a Hono service from
+files, call it, break it with an edit and see it put back, add a package, crash it,
+hang it, restart throne, restore a revision, stop it.
 
 # Hetzner, the first service
 
