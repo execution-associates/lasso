@@ -7,7 +7,7 @@ const right = (count: number) => "\x1b[C".repeat(count)
 
 /** The first keys a click sends (null: it moves nothing), with `screen` written to a small terminal. */
 const click = async (screen: string, column: number, row = 0) => {
-  const term = createTerminal({ cols: 30, rows: 4 })
+  const term = createTerminal({ cols: 30, rows: 4, theme: { foreground: "#ede4eb" } })
   try {
     await new Promise<void>((resolve) => term.write(screen, resolve))
     const up = arrowsToRow(term, row)
@@ -34,6 +34,18 @@ test("a wide character is one step, from either of its cells", async () => {
   expect(await click(box("a漢字b", 3), 7)).toBe(right(2))
 })
 
+test("a chip is one step however wide it is", async () => {
+  // foo at 3, the chip at 7-11, bar at 13; the cursor at the end, then the start.
+  const row = "foo \x1b[1;32m📄 #1\x1b[22;39m  bar"
+  expect(await click(box(row, 17), 3)).toBe(left(10))
+  expect(await click(box(row, 3), 14)).toBe(right(7))
+  expect(await click(box(row, 3), 9)).toBe(right(4))
+  // With the cursor on it, omp draws it plain.
+  expect(await click(box("foo 📄 #1  bar", 7), 14)).toBe(right(3))
+  // A bold keyword is typed text.
+  expect(await click(box("\x1b[1mthink\x1b[22m now", 3), 6)).toBe(right(3))
+})
+
 test("a click beside the text stops at its ends", async () => {
   expect(await click(box("hello", 5), 25)).toBe(right(3))
   expect(await click(box("hello", 5), 0)).toBe(left(2))
@@ -44,6 +56,11 @@ test("a click beside the text stops at its ends", async () => {
   // omp's suggestion after the cursor, which Right would accept, is not text.
   expect(await click(box("cd\x1b[90mp\x1b[39m", 5), 25)).toBe("")
   expect(await click(box("cd\x1b[90mp\x1b[39m", 5), 3)).toBe(left(2))
+  // Nor is the whole message it predicts in an empty prompt.
+  expect(await click(box("\x1b[90mrun the tests\x1b[39m", 3), 9)).toBe("")
+  // Plain text after a coloured word is, and so is text in the theme's own colour.
+  expect(await click(box("\x1b[35mgo\x1b[39m now", 5), 7)).toBe(right(2))
+  expect(await click(box("\x1b[38;2;237;228;235mhello\x1b[39m", 3), 5)).toBe(right(2))
 })
 
 test("a click on another row of the box goes to that row", async () => {

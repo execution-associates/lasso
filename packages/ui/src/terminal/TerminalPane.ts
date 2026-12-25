@@ -240,29 +240,35 @@ export const AttachTerminal = Mount.makeStream(
               const row = Math.floor((event.clientY - box.top) / size.height)
               const keys = arrowsToRow(term, row)
               if (keys === null) return
-              if (keys === "") term.input(arrowsToColumn(term, column))
-              else {
-                term.input(keys)
-                moving = { column, row, until: performance.now() + 1000 }
-              }
+              if (keys !== "") moving = { column, row, until: performance.now() + 3000 }
+              else sendKeys(arrowsToColumn(term, column))
+              sendKeys(keys)
+            }
+            const sendKeys = (keys: string) => {
+              const to = moving
+              if (keys !== "") term.input(keys)
+              // `typed` takes these for the person's own, which end a move.
+              moving = to
             }
             // A click on another row: its column follows once omp has drawn the
-            // cursor there. A key typed meanwhile ends it.
+            // cursor there. A key typed or a press meanwhile ends it.
             let moving: { column: number; row: number; until: number } | undefined
             let arrived: ReturnType<typeof setTimeout> | undefined
             const drawn = term.onWriteParsed(() => {
-              if (!moving) return
-              clearTimeout(arrived)
+              if (!moving || arrived !== undefined) return
               // A frame can come in pieces, with the cursor passing through.
               arrived = setTimeout(() => {
+                arrived = undefined
                 const to = moving
                 if (!to) return
-                const there = term.buffer.active.cursorY === to.row
-                if (there || performance.now() > to.until) moving = undefined
-                if (there) term.input(arrowsToColumn(term, to.column))
+                const there = arrowsToRow(term, to.row) === ""
+                const late = performance.now() > to.until
+                if (there || late) moving = undefined
+                if (there && !late) sendKeys(arrowsToColumn(term, to.column))
               }, 30)
             })
             const onMouseDown = (event: MouseEvent) => {
+              moving = undefined
               if (event.button !== 0) return
               pressed = { x: event.clientX, y: event.clientY }
               document.addEventListener("mouseup", onMouseUp, { capture: true, once: true })
