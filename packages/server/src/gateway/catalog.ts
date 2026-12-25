@@ -2,7 +2,13 @@ import type { EventLog } from "../log/log.ts"
 import { logged } from "../log/tools.ts"
 import { Skills } from "./skills.ts"
 import type { Runtime } from "./events/model.ts"
-import { type EventType, validateDescriptor, validateArguments, wire } from "./events/protocol.ts"
+import {
+  type EventType,
+  SchemaCheckUnfinished,
+  validateDescriptor,
+  validateArguments,
+  wire,
+} from "./events/protocol.ts"
 // Vendored under beta/ from modelcontextprotocol/ext-events schema/beta at
 // 537c03d0815f422ce2b347651185164d53abbd32 (see spec.LICENSE).
 import type { ListEventsResult } from "./events/beta/schema.ts"
@@ -75,7 +81,10 @@ async function eventList(client: Upstream, signal: AbortSignal) {
       signal.throwIfAborted()
       try {
         result.push(await validateDescriptor(raw, checked))
-      } catch {
+      } catch (error) {
+        // Left out for want of time, the event would read as gone and end its
+        // subscriptions: the listing fails instead, and is asked for again.
+        if (error instanceof SchemaCheckUnfinished) throw error
         // Unsupported contracts do not invalidate their siblings.
       }
     }
