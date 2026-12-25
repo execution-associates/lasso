@@ -64,6 +64,8 @@ const Appearance = S.Struct({
   ),
   /** The backdrop under the whole window (the rail, bars and work areas see-through), or only at its edges. */
   whole: S.optional(S.Boolean),
+  /** The backdrop moves, where it has a loop; absent is on. */
+  motion: S.optional(S.Boolean),
   /** What floats over the page (dialogs, menus, tips, notices) drawn as liquid glass; absent is on. */
   glass: S.optional(S.Boolean),
   /** Chat and terminal text (text.ts): fonts, sizes, weights, spacing; checked in the run. */

@@ -72,6 +72,8 @@ export const Appearance = Schema.Struct({
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
   whole: Schema.optionalKey(Schema.Boolean),
+  /** The backdrop moves, where it has a loop: absent is on. */
+  motion: Schema.optionalKey(Schema.Boolean),
   /** What floats over the page (dialogs, menus, tips, notices) as liquid glass: absent is on. */
   glass: Schema.optionalKey(Schema.Boolean),
   /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */

@@ -1,4 +1,5 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
+import { PlayBackdrop } from "../ui/MovingBackdrop.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "@effect/ui"
@@ -55,6 +56,7 @@ const appearance = Effect.gen(function* () {
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
   s.expectMount(AnswerPastes({}))
   s.expectMount(EdgeBack())
+  s.expectMount(PlayBackdrop())
   s.expectMount(pageMotion(settingsRoute("appearance", "themes")))
   return s
 })

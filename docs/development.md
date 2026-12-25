@@ -2043,6 +2043,13 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in throne's database.
 
+A built-in backdrop may have a loop beside its still (`<file>.mp4`, named in
+`moving`, `themes.ts`), drawn over the still by `ui/MovingBackdrop.ts` unless
+Settings › Appearance › Moving backdrop is off. A phone, a system set to less
+motion and a hidden tab hold still. To make one, generate a clip from the still
+as both its first and last frame, then
+`bun scripts/wallpaper-loop.ts <clip.mp4> packages/ui/public/wallpapers/<theme>/<file>.mp4`.
+
 Claude Code paints with the terminal's colours on throne's scheme
 (`claude-theme.ts`), chosen under Settings › Appearance › Claude Code theme. Follow,
 the default, keeps `~/.claude/themes/throne.json` on `light-ansi` or `dark-ansi`

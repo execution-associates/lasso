@@ -190,7 +190,7 @@ import { PageEvents, pageEventProvider } from "./page-events.ts"
 import { pageTokens } from "./page-assets.ts"
 import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
 import { pageActions, pageEventsConfig, pageRoute } from "./pages.ts"
-import { serveFileRaw } from "./file-media.ts"
+import { rangeOf, serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
@@ -302,19 +302,40 @@ const appPage = async (file: ReturnType<typeof Bun.file>): Promise<Response> =>
     headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-cache" },
   })
 
-async function staticFile(pathname: string): Promise<Response> {
+/**
+ * One of the UI's own files. A backdrop's loop is answered by the range a
+ * browser asks for (Safari plays no video without) and kept a day, so opening
+ * throne does not download it again.
+ */
+const uiFile = (file: ReturnType<typeof Bun.file>, request: Request): Response => {
+  if (!file.type.startsWith("video/")) return new Response(file)
+  const headers = { "accept-ranges": "bytes", "cache-control": "private, max-age=86400" }
+  const range = rangeOf(request.headers.get("range"), file.size)
+  if (range === null) return new Response(file, { headers })
+  if (range === undefined)
+    return new Response(null, {
+      status: 416,
+      headers: { "accept-ranges": "bytes", "content-range": `bytes */${file.size}` },
+    })
+  return new Response(file.slice(range.start, range.end + 1, file.type), {
+    status: 206,
+    headers: { ...headers, "content-range": `bytes ${range.start}-${range.end}/${file.size}` },
+  })
+}
+
+async function staticFile(pathname: string, request: Request): Promise<Response> {
   // A release binary carries the UI inside it.
   if (Object.keys(embedded).length > 0) {
     const known = embedded[pathname === "/" ? "/index.html" : pathname]
     if (known && pathname !== "/" && pathname !== "/index.html")
-      return new Response(Bun.file(known))
+      return uiFile(Bun.file(known), request)
     const index = embedded["/index.html"]
     return index ? appPage(Bun.file(index)) : new Response("not found", { status: 404 })
   }
   const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "")
   if (clean !== "/" && clean !== "/index.html") {
     const file = Bun.file(join(uiDir, clean))
-    if (await file.exists()) return new Response(file)
+    if (await file.exists()) return uiFile(file, request)
   }
   // The UI routes on the client, so an unknown path is the app.
   const index = Bun.file(join(uiDir, "index.html"))
@@ -2265,7 +2286,8 @@ const events = (request: Request) => request.headers.get("accept")?.includes("te
 
 function routesFor(role: Role) {
   const local = role === "local"
-  const fallback: Handler = role === "bots" ? notFound : ({ url }) => staticFile(url.pathname)
+  const fallback: Handler =
+    role === "bots" ? notFound : ({ url, request }) => staticFile(url.pathname, request)
   const resolveGatewayCaller = async ({ request, caller }: Admitted) => {
     const held = /^Bearer\s+(lbt_\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
     const named = held ? await botToolTokens.botOf(held) : undefined

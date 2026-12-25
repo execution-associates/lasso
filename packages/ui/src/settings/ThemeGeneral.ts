@@ -96,6 +96,16 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
     ),
     FormRow(
       h,
+      { label: "Motion", hook: "motion-row" },
+      Switch(h, {
+        on: a.motion !== false,
+        label: "Moving backdrop",
+        hint: "Backdrops that have a loop move gently. Still on a phone, and where the system asks for less motion. For every theme.",
+        message: AppMessage.ToggledBackdropMotion(),
+      }),
+    ),
+    FormRow(
+      h,
       { label: "Glass", hook: "glass-row" },
       Switch(h, {
         on: a.glass !== false,

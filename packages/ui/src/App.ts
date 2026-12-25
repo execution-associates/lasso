@@ -357,6 +357,7 @@ import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
+import { MovingBackdrop } from "./ui/MovingBackdrop.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
 import { NameWithAi } from "./ui/Field.ts"
@@ -5049,6 +5050,11 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, whole: model.appearance.whole === false },
         })
+      case "ToggledBackdropMotion":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, motion: model.appearance.motion === false },
+        })
       case "ToggledGlass":
         return restyle({
           ...model,
@@ -6127,6 +6133,9 @@ export const App = Html.component({
           : undefined,
       })
       .children(
+        wallpaper?.video !== undefined &&
+          model.appearance.motion !== false &&
+          MovingBackdrop(h, wallpaper.video, scrim),
         // The page root and the browser's bar in this theme (the iOS status bar's strip).
         h.span
           .class("hidden")
