@@ -1,9 +1,11 @@
 // Claude Code's usage windows: the 5-hour block, the 7-day window and a
 // model's own weekly limit, as the endpoint Claude Code itself reads reports
-// them, with the token from ~/.claude/.credentials.json. Answered from a
-// cache for 25 s, since several browsers poll; after a 429 the endpoint is
-// left alone for five minutes and the last good reading is served. The
-// token is never logged and never leaves this module but in the request.
+// them, with the token from ~/.claude/.credentials.json. Read at most every
+// five minutes, however many browsers poll: the endpoint allows few reads.
+// After a 429 it is left alone for as long as its Retry-After says (a read
+// before then is refused again), and the last good reading is served with
+// when it was read (`asOf`), so a page can say it is old. The token is never
+// logged and never leaves this module but in the request.
 //
 // Codex's windows come the same way when asked for (Settings › Appearance ›
 // Footer): from the endpoint Codex CLI reads, with its ChatGPT login
@@ -34,6 +36,8 @@ export interface UsageProvider {
   readonly name: string
   readonly plan?: string
   readonly limits: ReadonlyArray<UsageLimit>
+  /** When these figures were read; later answers repeat them while the endpoint refuses. */
+  readonly asOf?: string
   readonly err?: string
 }
 
@@ -55,8 +59,24 @@ export interface UsageOptions {
 }
 
 const hour = 60 * 60 * 1000
-const cacheMs = 25_000
+/** Between good readings of Claude's usage. */
+const cacheMs = 5 * 60 * 1000
+/** Between readings of Codex's, and before trying again after Claude's could not be read. */
+const briefMs = 25_000
 const cooldownMs = 5 * 60 * 1000
+/** Added to Retry-After, so the next read lands after the wait and not on its edge. */
+const marginMs = 10_000
+/** No wait is longer than this, whatever the endpoint answers. */
+const longestWaitMs = 6 * hour
+
+/** How long a 429 says to stay away: its Retry-After (seconds or a date), never under five minutes. */
+export function restMs(retryAfter: string | null, now: number): number {
+  const seconds = retryAfter === null || retryAfter.trim() === "" ? Number.NaN : Number(retryAfter)
+  const asked = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(retryAfter ?? "") - now
+  return Number.isNaN(asked)
+    ? cooldownMs
+    : Math.min(longestWaitMs, Math.max(cooldownMs, asked + marginMs))
+}
 
 /** The OAuth access token Claude Code signed in with, or undefined. */
 export async function claudeToken(
@@ -175,6 +195,8 @@ export class Usage {
   private lastGood: UsageProvider | undefined
   /** The kept reading, read once, before the first read uses it. */
   private loaded: Promise<void> | undefined
+  /** Whether the latest reading was a good one, not the last good one repeated. */
+  private fresh = false
   private quietUntil = 0
   private running: Promise<ReadonlyArray<UsageProvider>> | undefined
   private codexCached: { at: number; provider: UsageProvider | undefined } | undefined
@@ -187,7 +209,8 @@ export class Usage {
   private loadKept(): Promise<void> {
     this.loaded ??= (async () => {
       const kept = await this.options.kept?.load().catch(() => undefined)
-      this.lastGood ??= kept
+      // One kept without its time cannot be told from a current one.
+      if (kept?.asOf !== undefined) this.lastGood ??= kept
     })()
     return this.loaded
   }
@@ -198,7 +221,7 @@ export class Usage {
 
   /** Claude Code's windows; an empty list when it is not signed in here. */
   read(): Promise<ReadonlyArray<UsageProvider>> {
-    if (this.cached && this.now() - this.cached.at < cacheMs)
+    if (this.cached && this.now() - this.cached.at < (this.fresh ? cacheMs : briefMs))
       return Promise.resolve(this.cached.providers)
     this.running ??= this.fetchClaude()
       .then((provider) => {
@@ -214,7 +237,7 @@ export class Usage {
 
   /** Codex's windows; undefined when this machine has no ChatGPT login for Codex. */
   readCodex(): Promise<UsageProvider | undefined> {
-    if (this.codexCached && this.now() - this.codexCached.at < cacheMs)
+    if (this.codexCached && this.now() - this.codexCached.at < briefMs)
       return Promise.resolve(this.codexCached.provider)
     this.codexRunning ??= this.fetchCodex()
       .then((provider) => {
@@ -244,7 +267,8 @@ export class Usage {
     } catch {
       return failed("request failed")
     }
-    if (answer.status === 429) this.codexQuietUntil = this.now() + cooldownMs
+    if (answer.status === 429)
+      this.codexQuietUntil = this.now() + restMs(answer.headers.get("retry-after"), this.now())
     if (!answer.ok) {
       await answer.body?.cancel().catch(() => undefined)
       return failed(`http ${answer.status}`)
@@ -257,12 +281,18 @@ export class Usage {
     }
     const limits = codexLimits(root ?? {}, this.now())
     const plan = planName(root?.plan_type)
-    const provider: UsageProvider = { name: "Codex", ...(plan ? { plan } : {}), limits }
+    const provider: UsageProvider = {
+      name: "Codex",
+      ...(plan ? { plan } : {}),
+      limits,
+      asOf: new Date(this.now()).toISOString(),
+    }
     if (limits.length > 0) this.codexGood = provider
     return provider
   }
 
   private async fetchClaude(): Promise<UsageProvider | undefined> {
+    this.fresh = false
     await this.loadKept()
     const token = await (this.options.credentials ?? (() => claudeToken()))()
     if (!token) return undefined
@@ -283,7 +313,8 @@ export class Usage {
     } catch {
       return failed("request failed")
     }
-    if (answer.status === 429) this.quietUntil = this.now() + cooldownMs
+    if (answer.status === 429)
+      this.quietUntil = this.now() + restMs(answer.headers.get("retry-after"), this.now())
     if (!answer.ok) {
       await answer.body?.cancel().catch(() => undefined)
       return failed(`http ${answer.status}`)
@@ -295,8 +326,13 @@ export class Usage {
       return failed("bad response")
     }
     const limits = claudeLimits(root ?? {}, this.now())
-    const provider: UsageProvider = { name: "Claude Code", limits }
+    const provider: UsageProvider = {
+      name: "Claude Code",
+      limits,
+      asOf: new Date(this.now()).toISOString(),
+    }
     if (limits.length > 0) {
+      this.fresh = true
       this.lastGood = provider
       await this.options.kept?.save(provider).catch(() => undefined)
     }
