@@ -320,6 +320,31 @@ describe("a session's transcript as a chat", () => {
     ])
   })
 
+  it("names each subagent's model, the one Claude Code resolved over the one asked for", () => {
+    const chat = chatOfRecords([
+      assistant({
+        type: "tool_use",
+        id: "one",
+        name: "Agent",
+        input: { description: "Docs", model: "sonnet" },
+      }),
+      user([{ type: "tool_result", tool_use_id: "one", content: "Launched" }], {
+        toolUseResult: {
+          status: "async_launched",
+          agentId: "a1",
+          resolvedModel: "claude-sonnet-5-6",
+        },
+      }),
+      assistant({
+        type: "tool_use",
+        id: "two",
+        name: "Agent",
+        input: { description: "Tests", model: "opus" },
+      }),
+    ])
+    expect(chat.map((event) => event.model)).toEqual(["claude-sonnet-5-6", "opus"])
+  })
+
   it("keeps Claude background agents through launch until their own completion notice", () => {
     const records = [
       assistant({

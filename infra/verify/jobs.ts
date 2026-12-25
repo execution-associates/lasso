@@ -58,7 +58,15 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command: "bun test --timeout 20000 packages/server packages/protocol",
+          command:
+            "bun test --timeout 20000 packages/server/test packages/server/src packages/protocol",
+          env: { THRONE_TEST_DATABASE_URL: database },
+        },
+        // The browser journeys mostly wait: beside the other server tests, not after.
+        {
+          kind: "test" as const,
+          name: "test-journeys",
+          command: "bun test --timeout 20000 packages/server/e2e",
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {
