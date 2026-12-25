@@ -157,8 +157,9 @@ export function jobActions(deps: {
     const how = await services.settled(job.id, job.revision)
     if (how === undefined || how.ok) return {}
     const failed = job.revision
-    const run = (await store.runs({ job: job.id, limit: 1 }))[0]
-    const log = run ? (await store.readLog(run.id, runLog)).split("\n").slice(-40).join("\n") : ""
+    // The run that failed: by now the service may have started the next.
+    const run = how.run ?? (await store.runs({ job: job.id, limit: 1 }))[0]?.id
+    const log = run ? (await store.readLog(run, runLog)).split("\n").slice(-40).join("\n") : ""
     if (back === undefined) return { unhealthy: { error: how.error, log } }
     // Put back as a new revision, so the live one is always the newest.
     const rejected = await release(job, await store.specAt(job.id, back))

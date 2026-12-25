@@ -87,6 +87,25 @@ const http =
     return { status: response.status, text: await response.text() }
   }
 
+/**
+ * Waits out the passes a delivery starts itself. A pass asked for while one of
+ * those is pushing leaves the session to it and returns, so it is no barrier.
+ */
+const settling = (pusher: AskDelivery) => {
+  const passes: Array<Promise<void>> = []
+  const pass = pusher.pass.bind(pusher)
+  pusher.pass = () => {
+    const running = pass()
+    passes.push(running)
+    return running
+  }
+  return async () => {
+    // A kick is a timer of its own: it has fired by the end of this one.
+    await Bun.sleep(10)
+    await Promise.all(passes)
+  }
+}
+
 // ---- 1. server-recorded delivery, and the pull that cannot drop an answer
 
 test("an answer settled while no client waits is handed to the next one, and only until it is acknowledged", async () => {
@@ -261,6 +280,7 @@ test("a: an omp agent, which has no mod: it names its terminal, throne reads its
 test("b: held while the terminal is blocked on a dialog, delivered when it clears; herdr-core's own refusal holds it too", async () => {
   const { asks, ask, world, delivery } = await setup()
   const pusher = delivery()
+  const settled = settling(pusher)
   const id = await ask()
   await asks.answer(id, { choice: "yes" })
   const blocked = terminal("t7", {
@@ -277,8 +297,7 @@ test("b: held while the terminal is blocked on a dialog, delivered when it clear
   world.terminals = [terminal("t7")]
   world.fail = new HcError("t7 is blocked (question)", "blocked", undefined)
   pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
-  await pusher.pass()
+  await settled()
   expect(world.sent).toEqual([])
   expect(await asks.deliveryOf(id)).toBeNull()
   // It clears. A change of the fleet's mark is what starts the next try.
@@ -288,8 +307,7 @@ test("b: held while the terminal is blocked on a dialog, delivered when it clear
   pusher.fleetChanged(world.terminals)
   world.terminals = [terminal("t7")]
   pusher.fleetChanged(world.terminals)
-  await Bun.sleep(10)
-  await pusher.pass()
+  await settled()
   expect(world.sent).toEqual([{ address: "t7", text: `${PUSH_PREFIX} ${id} answered yes Yes` }])
 })
 

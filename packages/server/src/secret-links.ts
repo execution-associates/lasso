@@ -188,6 +188,8 @@ export class SecretLinks {
   private readonly writing = new Map<string, Promise<unknown>>()
   /** The state as last read, for a moment: a read of many secrets parses it once. */
   private snapshot: { at: number; kept: Kept } | undefined
+  /** How many changes have committed: a read begun before one is not kept. */
+  private changes = 0
 
   constructor(
     private readonly db: Db,
@@ -200,9 +202,22 @@ export class SecretLinks {
     // Inside a transaction, always the table itself: a change is made to what is there.
     const at = Date.now()
     if (this.snapshot && at - this.snapshot.at < 2000) return this.snapshot.kept
+    const before = this.changes
     const kept = await loadKept(this.db)
-    this.snapshot = { at, kept }
+    if (before === this.changes) this.snapshot = { at, kept }
     return kept
+  }
+
+  /**
+   * Drops the state as read, now and once the change in hand commits: until
+   * then another request still reads what was there, and would keep it.
+   */
+  private forget(): void {
+    this.snapshot = undefined
+    this.db.afterCommit(() => {
+      this.changes++
+      this.snapshot = undefined
+    })
   }
 
   private async fresh(): Promise<Kept> {
@@ -212,7 +227,7 @@ export class SecretLinks {
 
   /** Inside a locked transaction, after `fresh()`: what is not given stays as `kept` has it. */
   private async write(kept: Kept, next: Partial<Omit<Kept, "revision">>): Promise<void> {
-    this.snapshot = undefined
+    this.forget()
     await storeKept(this.db, {
       links: next.links ?? kept.links,
       meta: next.meta ?? kept.meta,
@@ -478,7 +493,7 @@ export class SecretLinks {
         await this.write(kept, { links })
         return true
       }
-      this.snapshot = undefined
+      this.forget()
       await this.db.run(
         "UPDATE kv SET value = ? WHERE key = ?",
         JSON.stringify({ ...kept, links } satisfies Kept),

@@ -1696,6 +1696,9 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
 
 test("a copy of the database never refreshes the sign-in it holds", async () => {
   const { gateway, fake, save, registry, db } = await world()
+  // A sign-in asks for a sync in the background a moment later, which would
+  // refresh this one-second token before the database is made a copy's.
+  gateway.warm = async () => {}
   fake.state.expire = true
   const s = await save("oauth", { auth: "oauth" })
   const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
@@ -1727,6 +1730,9 @@ test("a sign-in that names no throne is never refreshed, not even by a forced re
   const { gateway, registry, fake, save, db } = await world()
   // Its sync ends by what it finds: on a busy machine, half a second would end it first.
   registry.options.syncMs = 10_000
+  // A sign-in asks for a sync in the background a moment later, which would
+  // refresh this one-second token before its stored home is taken away.
+  gateway.warm = async () => {}
   fake.state.expire = true
   const s = await save("oauth", { auth: "oauth" })
   const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)

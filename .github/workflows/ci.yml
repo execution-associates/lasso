@@ -11,6 +11,9 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # A run takes under 20 minutes; a stuck job is ended and shown after 30
+    # (infra/verify/jobs.ts), well inside this.
+    timeout-minutes: 45
     # The server and chat tests need a Postgres server: each test makes a database of its own.
     services:
       postgres:

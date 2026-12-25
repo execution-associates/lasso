@@ -946,25 +946,28 @@ export class JobStore {
     wakeAt: number | null = null,
     call: { readonly id: string; readonly from: string } | null = null,
   ): Promise<void> {
-    await this.db.run(
-      `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at, call_id, call_from, began_seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, nextval('job_step_seq'))
-       ON CONFLICT (run_id, step, attempt) DO UPDATE SET status = excluded.status, started_at = excluded.started_at,
-         ended_at = NULL, error = NULL, wake_at = excluded.wake_at,
-         began_seq = excluded.began_seq, ended_seq = NULL`,
-      runId,
-      step,
-      attempt,
-      kind,
-      status,
-      this.now(),
-      wakeAt,
-      call?.id ?? null,
-      call?.from ?? null,
-    )
-    // Steps side by side all write this one row: in turn, or they refuse each
-    // other until one has used up its transaction's retries and fails its run.
-    await this.inTurn(() => this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId))
+    // In turn: every step writes its run's row, and a step's own row reads it
+    // (the foreign key). Steps side by side would refuse each other until one
+    // has used up its transaction's retries and fails its run.
+    await this.inTurn(async () => {
+      await this.db.run(
+        `INSERT INTO job_run_steps (run_id, step, attempt, kind, status, started_at, wake_at, call_id, call_from, began_seq)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, nextval('job_step_seq'))
+         ON CONFLICT (run_id, step, attempt) DO UPDATE SET status = excluded.status, started_at = excluded.started_at,
+           ended_at = NULL, error = NULL, wake_at = excluded.wake_at,
+           began_seq = excluded.began_seq, ended_seq = NULL`,
+        runId,
+        step,
+        attempt,
+        kind,
+        status,
+        this.now(),
+        wakeAt,
+        call?.id ?? null,
+        call?.from ?? null,
+      )
+      await this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId)
+    })
   }
 
   /**

@@ -535,10 +535,15 @@ async function jobUi(s: System) {
   await page.screenshot({ path: `${captures}/job-files.png` })
   await page.click(words)
   await page.keyboard.type("// said first\n")
-  // The page has the edit a moment after the editor does.
-  await page.waitForSelector("::-p-text(changed, not saved)")
-  // An edit waits in the draft while another file is open.
-  await openFile("notes.md")
+  // An edit waits in the draft while another file is open, even one left at
+  // once: typed and switched away from before the page does anything else.
+  await page.evaluate(async () => {
+    document.execCommand("insertText", false, "// and last")
+    await Promise.resolve()
+    ;[...document.querySelectorAll<HTMLElement>(".code-files button")]
+      .find((one) => one.title === "notes.md")!
+      .click()
+  })
   await page.waitForSelector('.job-editor .cm-content[aria-label="notes.md"]')
   await page.click(".code-save")
   const saved = await s.until(async () => {
@@ -547,6 +552,7 @@ async function jobUi(s: System) {
     }>("get_job", { job: "greeter" })
     return job.spec.files["lib/words.ts"]?.includes("// said first") ? job.spec : undefined
   }, "the saved file")
+  assert.match(saved.files["lib/words.ts"]!, /\/\/ and last/)
   assert.equal(saved.code, greeter)
   assert.equal(saved.files["notes.md"], "# Greeter\n")
 
