@@ -606,26 +606,36 @@ export default job({ run: () => { console.log("one\\ntwo\\n" + greet("Ada")) } }
     act("update_job", { job: "files", edits: [{ old: "nowhere", new: "" }] }),
   ).rejects.toThrow("0 times, not once")
 
-  // What does not build is kept with why, and never runs.
+  // What does not build is answered with why, and is nowhere after.
   const broken = await act("update_job", {
     job: "files",
     files: { "lib/greet.ts": null },
     enabled: false,
   })
-  expect(broken.rejected).toMatchObject({ revision: 3, error: expect.stringContaining("greet") })
+  expect(broken.rejected.error).toContain("greet")
   expect(broken.job).toMatchObject({ revision: 2, enabled: true })
   expect(await said()).toBe("Bye $& Ada")
 
   const restored = await act("restore_job_revision", { job: "files", revision: 1 })
-  expect(restored.job.revision).toBe(4)
+  expect(restored.job.revision).toBe(3)
   expect(await said()).toBe("Hello Ada")
   const { revisions } = await act("list_job_revisions", { job: "files" })
   expect(revisions.map((one: any) => [one.revision, one.ok, one.live])).toEqual([
-    [4, true, true],
-    [3, false, false],
+    [3, true, true],
     [2, true, false],
     [1, true, false],
   ])
+
+  // A name that is taken changes nothing else.
+  await act("create_job", { name: "taken" })
+  await expect(
+    act("update_job", { job: "files", name: "taken", code: "export default 1" }),
+  ).rejects.toThrow("already named")
+  expect((await jobs.must("files")).revision).toBe(3)
+  await jobs.remove("taken")
+  await expect(
+    act("update_job", { job: "files", files: { lib: "x", "lib/b.ts": "1" } }),
+  ).rejects.toThrow("both a file and a folder")
 
   for (const path of [
     "../out.ts",

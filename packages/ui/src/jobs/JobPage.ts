@@ -240,7 +240,15 @@ const Save = Command.make(
     Effect.promise(async () => {
       const got = await updateJob(name, change as JobChange)
       if (!got.ok) return JobPageMessage.Failed({ reason: got.reason })
-      const { job, rejected } = got.value
+      const { job, rejected, rolled_back: undone, unhealthy } = got.value
+      if (undone) {
+        const reason = `It did not run well, so the version before is back: ${undone.error}`
+        return JobPageMessage.Failed({ reason })
+      }
+      if (unhealthy) {
+        const reason = `It saved, but does not run well: ${unhealthy.error}`
+        return JobPageMessage.Failed({ reason })
+      }
       return rejected
         ? JobPageMessage.Failed({
             reason: `It did not build, so nothing changed: ${rejected.error}`,

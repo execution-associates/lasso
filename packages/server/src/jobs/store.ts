@@ -348,7 +348,7 @@ export class JobStore {
     })
   }
 
-  /** Past every revision there is, those that did not build included. */
+  /** Past every revision there is, one being built included. */
   private async nextRevision(jobId: string): Promise<number> {
     const row = await this.db.get<{ n: number }>(
       "SELECT coalesce(max(revision), 0) + 1 AS n FROM job_versions WHERE job_id = ?",
@@ -364,6 +364,30 @@ export class JobStore {
         409,
       )
     }
+  }
+
+  /**
+   * Forgets a revision that did not go live. The live one is so always the
+   * newest: a release from before drafts numbers its next save by it.
+   */
+  async discard(jobId: string, revision: number): Promise<void> {
+    await this.db.run(
+      `DELETE FROM job_versions WHERE job_id = ? AND revision = ?
+         AND NOT EXISTS (SELECT 1 FROM jobs WHERE id = ? AND revision = ?)`,
+      jobId,
+      revision,
+      jobId,
+      revision,
+    )
+  }
+
+  /** Refuses a name `update` would refuse, before anything else of a change is made. */
+  async checkName(job: Job, name: string): Promise<void> {
+    if (!jobName.test(name.trim())) {
+      throw new JobError("a job's name is 1 to 64 letters, digits, spaces, _, . and -")
+    }
+    const other = await this.get(name.trim())
+    if (other && other.id !== job.id) throw new JobError(`a job is already named ${name}`, 409)
   }
 
   /** Keeps a new revision that is not live yet, to be built first (`promote`). */

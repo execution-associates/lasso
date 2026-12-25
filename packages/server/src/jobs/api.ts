@@ -156,12 +156,15 @@ export function jobActions(deps: {
     if (!services || !job.spec.service || !job.enabled) return {}
     const how = await services.settled(job.id, job.revision)
     if (how === undefined || how.ok) return {}
+    const failed = job.revision
     const run = (await store.runs({ job: job.id, limit: 1 }))[0]
     const log = run ? (await store.readLog(run.id, runLog)).split("\n").slice(-40).join("\n") : ""
     if (back === undefined) return { unhealthy: { error: how.error, log } }
-    await store.promote(job.id, back, job.revision)
-    await services.settled(job.id, back)
-    return { rolled_back: { revision: job.revision, to: back, error: how.error, log } }
+    // Put back as a new revision, so the live one is always the newest.
+    const rejected = await release(job, await store.specAt(job.id, back))
+    if (rejected) return { unhealthy: { error: how.error, log } }
+    await services.settled(job.id, (await store.must(job.id)).revision)
+    return { rolled_back: { revision: failed, to: back, error: how.error, log } }
   }
   /** Saved and built: a revision whose packages did not install says why, and runs fail until fixed. */
   const saved = async (id: string) => {
@@ -173,11 +176,32 @@ export function jobActions(deps: {
   /** Builds a new revision and makes it live; when it does not build, the job stays as it was. */
   const release = async (current: Job, spec: JobSpec) => {
     const revision = await store.draft(current.id, spec, current.revision)
-    const build = await runner.build(current.id, revision)
-    if (!build.ok) return { revision, error: build.error ?? "it did not build" }
-    await store.promote(current.id, revision, current.revision)
-    return undefined
+    try {
+      const build = await runner.build(current.id, revision)
+      if (!build.ok) {
+        await store.discard(current.id, revision)
+        return { error: build.error ?? "it did not build" }
+      }
+      await store.promote(current.id, revision, current.revision)
+      return undefined
+    } catch (error) {
+      await store.discard(current.id, revision).catch(() => undefined)
+      throw error
+    }
   }
+  /** Refuses what a job cannot become: a service with triggers, or on another's port. */
+  const fits = async (current: Job, spec: JobSpec) => {
+    if (spec.service && !current.spec.service) {
+      const { triggers } = (await store.list()).find((one) => one.id === current.id)!
+      if (triggers.length > 0) {
+        throw new JobError("nothing fires a service: remove its triggers first", 409)
+      }
+    }
+    await services?.checkPort(spec.service?.port, current.id)
+  }
+  /** Whether it is a service that runs well now: then a change that does not is undone. */
+  const well = async (current: Job) =>
+    current.enabled && (await services?.views())?.get(current.id)?.state === "healthy"
   /** What a job's files become: code is main.ts, a null file goes, edits come last. */
   const written = (
     had: Readonly<Record<string, string>>,
@@ -364,14 +388,9 @@ export function jobActions(deps: {
             ...(nextUi === undefined ? {} : { ui: nextUi }),
           }
           if (check === true) return checked(next)
-          if (service && !current.spec.service) {
-            const { triggers } = (await store.list()).find((one) => one.id === current.id)!
-            if (triggers.length > 0) {
-              throw new JobError("nothing fires a service: remove its triggers first", 409)
-            }
-          }
-          await services?.checkPort(service?.port, current.id)
-          const was = (await services?.views())?.get(current.id)
+          if (patch.name !== undefined) await store.checkName(current, patch.name)
+          await fits(current, next)
+          const good = changes && (await well(current))
           if (changes) {
             const hooks = await bound(settings, current.spec)
             const rejected = await release(
@@ -381,10 +400,9 @@ export function jobActions(deps: {
             if (rejected) return { ...(await jobView(current.id)), rejected }
           }
           if (Object.keys(patch).length > 0) await store.update(current.id, patch)
-          const well = changes && current.enabled && was?.state === "healthy"
           const up =
             changes || (patch.enabled === true && !current.enabled)
-              ? await cameUp(current.id, well ? current.revision : undefined)
+              ? await cameUp(current.id, good ? current.revision : undefined)
               : {}
           return { ...(await jobView(current.id)), ...up }
         },
@@ -393,7 +411,7 @@ export function jobActions(deps: {
     action({
       name: "list_job_revisions",
       description:
-        "A job's revisions, newest first: when each was saved, whether it built and why not, and which is live. Give revision for that one's files and settings.",
+        "A job's revisions, newest first: when each was saved, whether it built, and which is live. Give revision for that one's files and settings.",
       method: "GET",
       path: "jobs/:job/revisions",
       input: S.Struct({ job: S.String, revision: optional(Count) }),
@@ -424,8 +442,11 @@ export function jobActions(deps: {
       input: S.Struct({ job: S.String, revision: Count }),
       run: guarded(async ({ job, revision }) => {
         const current = await store.must(job)
-        const rejected = await release(current, await store.specAt(current.id, Number(revision)))
-        const up = rejected ? { rejected } : await cameUp(current.id)
+        const spec = await store.specAt(current.id, Number(revision))
+        await fits(current, spec)
+        const back = (await well(current)) ? current.revision : undefined
+        const rejected = await release(current, spec)
+        const up = rejected ? { rejected } : await cameUp(current.id, back)
         return { ...(await jobView(current.id)), ...up }
       }),
     }),

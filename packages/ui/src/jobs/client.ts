@@ -226,8 +226,15 @@ const runAt = (id: string) => `/api/runs/${encodeURIComponent(id)}`
 
 const Jobs = Schema.Struct({ jobs: Schema.Array(JobView) })
 /** A change that did not build: the job is as it was. */
-const Rejected = Schema.Struct({ revision: Schema.Number, error: Schema.String })
-const OneJob = Schema.Struct({ job: JobView, rejected: Schema.optionalKey(Rejected) })
+const Rejected = Schema.Struct({ error: Schema.String })
+const OneJob = Schema.Struct({
+  job: JobView,
+  rejected: Schema.optionalKey(Rejected),
+  /** A service's change that did not come up well: the revision before is back. */
+  rolled_back: Schema.optionalKey(Rejected),
+  /** A service that did not come up well, and stays so. */
+  unhealthy: Schema.optionalKey(Rejected),
+})
 const Runs = Schema.Struct({ runs: Schema.Array(RunSummary) })
 const OneRun = Schema.Struct({ run: RunSummary })
 const Log = Schema.Struct({ log: Schema.String })

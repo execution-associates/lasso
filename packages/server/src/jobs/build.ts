@@ -91,7 +91,9 @@ export function refreshSdk(dir: string): void {
 /** What its files import that is not there, by bundling them without running anything. */
 async function unresolved(dir: string, timeoutMs: number): Promise<string | undefined> {
   const runner = bun()
-  const proc = Bun.spawn([...runner.command, "build", "./main.ts", "--target=bun"], {
+  const into = join(dir, ".checked")
+  const argv = [...runner.command, "build", "./main.ts", "--target=bun", `--outdir=${into}`]
+  const proc = Bun.spawn(argv, {
     cwd: dir,
     stdout: "ignore",
     stderr: "pipe",
@@ -99,6 +101,7 @@ async function unresolved(dir: string, timeoutMs: number): Promise<string | unde
     env: { HOME: homedir(), PATH: process.env.PATH ?? "/usr/bin:/bin", ...runner.env },
   })
   const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  rmSync(into, { recursive: true, force: true })
   return code === 0 ? undefined : err.trim().slice(-4000) || `bun build exited ${code}`
 }
 

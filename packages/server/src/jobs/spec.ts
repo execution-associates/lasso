@@ -255,6 +255,9 @@ export function checkSpec(spec: JobSpec): JobSpec {
     checkPath(path)
     size += text.length
   }
+  const paths = [mainFile, ...Object.keys(spec.files ?? {})]
+  const folder = paths.find((path) => paths.some((other) => other.startsWith(`${path}/`)))
+  if (folder !== undefined) throw new SpecError(`${folder} is both a file and a folder`)
   if (size > filesCap) throw new SpecError("a job's files are at most 2 MB together")
   // Bun runs prebuilt bundles as JavaScript even when the file is main.ts.
   // Check before advancing the live revision, not just during installation.

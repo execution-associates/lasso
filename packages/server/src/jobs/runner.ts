@@ -690,6 +690,8 @@ export class JobRunner implements JobWorkService {
     dir: string,
     n: number,
     more: Readonly<Record<string, string>> = {},
+    /** Once it has exited, how long its output is waited for: a child that left its group may hold it open. */
+    drainMs?: number,
   ): Promise<{ readonly error: string } | Script> {
     const store = this.deps.store
     const build = await this.once(dir, async () => {
@@ -785,7 +787,10 @@ export class JobRunner implements JobWorkService {
       }
     }
     const ended = (async () => {
-      await Promise.all([read(proc.stdout, false), read(proc.stderr, true)])
+      const read_ = Promise.all([read(proc.stdout, false), read(proc.stderr, true)])
+      await (drainMs === undefined
+        ? read_
+        : Promise.race([read_, proc.exited.then(() => Bun.sleep(drainMs))]))
       const code = await proc.exited
       clearInterval(timer)
       flush(true)
@@ -804,7 +809,15 @@ export class JobRunner implements JobWorkService {
   /** A service's start (services.ts): its revision's folder, and `more` in its environment. */
   async serve(run: RunSummary, job: Job, more: Readonly<Record<string, string>>) {
     const spec = await this.deps.store.specAt(job.id, run.revision)
-    return this.script(run, job, spec, join(this.deps.root, job.id, `r${run.revision}`), 1, more)
+    return this.script(
+      run,
+      job,
+      spec,
+      join(this.deps.root, job.id, `r${run.revision}`),
+      1,
+      more,
+      2000,
+    )
   }
 
   /**

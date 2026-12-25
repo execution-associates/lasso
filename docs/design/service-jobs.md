@@ -1,6 +1,6 @@
 # Service jobs
 
-Status: proposed. Nothing here is built.
+Status: steps 1 and 2 are built, with a card and a Restart button in the UI.
 
 A service job is a long-running program that is not an agent, such as an MCP
 server, which throne starts, watches, restarts and shows beside its other jobs.
@@ -133,7 +133,7 @@ These apply to every job, not only services. `build.ts` does the work, as it doe
 | Each save resolves packages afresh, so any edit can upgrade one      | A save starts from the last revision's `bun.lock`. Only packages that were added, changed or named in `packages.update` move   |
 | `dependencies` is sent whole to change one                           | `packages: {set: {"hono": "^4"}, remove: ["zod"], update: ["hono"]}`                                                           |
 | A save checks syntax and installs                                    | It also bundles the program without running it, which finds imports that do not resolve. Types are not checked                 |
-| A failed build is the live revision, and runs fail until it is fixed | A failed build is kept with its error and never goes live                                                                      |
+| A failed build is the live revision, and runs fail until it is fixed | A failed build is answered with its error and never goes live                                                                  |
 | Built folders stay                                                   | The live revision and the two before it are kept, and any with a run going. Others are built again from their lock when needed |
 
 Every install follows three rules: no package runs an install script

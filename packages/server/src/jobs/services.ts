@@ -162,7 +162,8 @@ export class Services {
   private readonly going = new Map<string, Going>()
   private ticking = false
   private closed = false
-  private readonly bornAt = Date.now()
+  /** Since when each job's process of another throne has been waited for. */
+  private readonly waitedFor = new Map<string, number>()
 
   constructor(
     private readonly deps: {
@@ -254,8 +255,8 @@ export class Services {
     this.ticking = true
     try {
       if (!this.deps.held()) {
-        await Promise.all([...this.going.values()].map((one) => this.end(one)))
-        this.going.clear()
+        // One being started sees for itself that it may not, and is stopped after.
+        for (const one of this.going.values()) if (!one.busy) this.letGo(one)
         return
       }
       const rows = await this.deps.store.db.all<{ id: string; enabled: boolean; revision: number }>(
@@ -264,11 +265,15 @@ export class Services {
       const wanted = new Map(rows.filter((row) => row.enabled).map((row) => [row.id, row]))
       for (const one of this.going.values()) {
         if (one.busy || wanted.has(one.job)) continue
-        this.during(one, async () => {
-          await this.end(one)
-          this.going.delete(one.job)
-          await this.put(one.job, { state: "stopped", pgid: null, next_start: null })
-        })
+        this.letGo(one, () => this.off(one.job))
+      }
+      // Turned off while no throne was there to stop it.
+      const left = await this.deps.store.db.all<{ job_id: string }>(
+        "SELECT DISTINCT job_id FROM job_runs WHERE trigger_kind = 'service' AND ended_at IS NULL",
+      )
+      for (const { job_id: id } of left) {
+        if (wanted.has(id) || this.going.has(id) || !(await this.orphanGone(id))) continue
+        await this.off(id)
       }
       for (const row of wanted.values()) {
         let one = this.going.get(row.id)
@@ -291,8 +296,16 @@ export class Services {
             busy: false,
             done: false,
           }
+          const { service } = (await this.deps.store.get(row.id))?.spec ?? {}
+          const had = await this.row(row.id)
+          // It ended before this throne started, and is not to be started again.
+          one.done =
+            (service?.restart ?? "always") !== "always" &&
+            had?.state === "stopped" &&
+            had.last_exit !== null &&
+            num(had.revision) === one.revision
           this.going.set(row.id, one)
-          await this.put(row.id, { restarts: 0, last_exit: null })
+          if (!one.done) await this.put(row.id, { restarts: 0, last_exit: null })
         }
         if (!one.busy) this.look(one, Number(row.revision))
       }
@@ -317,6 +330,27 @@ export class Services {
       })
   }
 
+  private letGo(one: Going, then?: () => Promise<void>): void {
+    this.during(one, async () => {
+      await this.end(one)
+      this.going.delete(one.job)
+      await then?.()
+    })
+  }
+
+  private async off(jobId: string): Promise<void> {
+    await this.endRuns(jobId, "stopped")
+    await this.put(jobId, { state: "stopped", pgid: null, next_start: null, last_exit: null })
+  }
+
+  /** Ends the rows of starts that are over, whatever kept them from being ended then. */
+  private async endRuns(jobId: string, why: string): Promise<void> {
+    for (const run of await this.deps.store.live()) {
+      if (run.job_id !== jobId || run.trigger_kind !== "service") continue
+      await this.deps.store.markRun(run.id, "cancelled", { error: why })
+    }
+  }
+
   /**
    * Whether the process a throne before this one started is gone: it dies with
    * that throne, and only then may another start. A pid can be another's after
@@ -325,11 +359,13 @@ export class Services {
   private async orphanGone(jobId: string): Promise<boolean> {
     const row = await this.row(jobId)
     const pgid = num(row?.pgid)
-    if (pgid !== null && alive(pgid) && Date.now() - this.bornAt < 30_000) return false
-    for (const run of await this.deps.store.live()) {
-      if (run.job_id !== jobId || run.trigger_kind !== "service") continue
-      await this.deps.store.markRun(run.id, "cancelled", { error: "throne stopped" })
+    if (pgid !== null && alive(pgid)) {
+      const since = this.waitedFor.get(jobId) ?? Date.now()
+      this.waitedFor.set(jobId, since)
+      if (Date.now() - since < 30_000) return false
     }
+    this.waitedFor.delete(jobId)
+    await this.endRuns(jobId, "throne stopped")
     return true
   }
 
@@ -347,8 +383,8 @@ export class Services {
       if (!one.done && now >= one.nextStart) this.during(one, () => this.start(one))
       return
     }
+    // Its failures still count for the ten minutes: one that ends every other minute is failing.
     if (one.healthyAt !== null && now - one.healthyAt > this.times.forgiveMs && one.misses === 0) {
-      one.failures = []
       one.backoff = this.times.firstBackoffMs
     }
     // Asked often until it first answers, then at its own pace.
@@ -365,12 +401,25 @@ export class Services {
   }
 
   private async start(one: Going): Promise<void> {
+    // Whatever goes wrong here, it is not tried again every second.
+    one.nextStart = Date.now() + one.backoff
+    try {
+      await this.launch(one)
+    } catch (error) {
+      if (one.script) await this.halt(one)
+      const job = await this.deps.store.get(one.job)
+      if (job) await this.failed(one, job, error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  private async launch(one: Going): Promise<void> {
     const { store, runner } = this.deps
     if (this.closed || !this.deps.held()) return
     const job = await store.get(one.job)
     if (!job?.enabled || !job.spec.service || job.revision !== one.revision) return
     const service = job.spec.service
     const had = await this.row(job.id)
+    await this.endRuns(job.id, "it did not end cleanly")
     const port =
       service.port === undefined
         ? null
@@ -413,6 +462,8 @@ export class Services {
       return
     }
     one.script = script
+    // The lease went, or throne began to stop, while it was made ready.
+    if (this.closed || !this.deps.held()) return this.end(one)
     await this.put(job.id, { pgid: script.proc.pid })
     // What it started goes with it, or would hold its output open.
     void script.proc.exited.then(() => signal(script, "SIGKILL"))
@@ -426,19 +477,10 @@ export class Services {
         const why =
           script.part.error ?? (stderr.split("\n").slice(-20).join("\n") || `exit ${code}`)
         const now = await store.get(one.job)
-        const restart = now?.spec.service?.restart ?? "always"
-        if (restart === "never" || (restart === "on_failure" && code === 0)) {
+        if (code === 0 && (now?.spec.service?.restart ?? "always") !== "always") {
           one.done = true
-          await store.markRun(
-            run.id,
-            code === 0 ? "succeeded" : "failed",
-            code === 0 ? {} : { error: why },
-          )
-          await this.put(one.job, {
-            state: "stopped",
-            pgid: null,
-            last_exit: code === 0 ? "it ended" : why,
-          })
+          await store.markRun(run.id, "succeeded")
+          await this.put(one.job, { state: "stopped", pgid: null, last_exit: "it ended" })
           return
         }
         await this.failed(one, now ?? job, code === 0 ? "it ended by itself" : why)
@@ -452,7 +494,13 @@ export class Services {
     const now = Date.now()
     const run = one.run
     if (run) await store.markRun(run.id, "failed", { error: why })
-    const before = one.failures.length >= failing.count
+    const service = job.spec.service
+    if (service?.restart === "never") {
+      one.done = true
+      await this.put(job.id, { state: "stopped", pgid: null, last_exit: why.slice(-2000) })
+      return
+    }
+    const before = one.failures.filter((at) => now - at < failing.withinMs).length >= failing.count
     one.failures = [...one.failures.filter((at) => now - at < failing.withinMs), now]
     const keeps = one.failures.length >= failing.count
     const wait = keeps ? this.times.mostBackoffMs : one.backoff
@@ -463,6 +511,10 @@ export class Services {
       pgid: null,
       last_exit: why.slice(-2000),
       next_start: one.nextStart,
+      // Something else took the port it was given: another is picked.
+      ...(service?.port === "auto" && /EADDRINUSE|port \d+ in use/i.test(why)
+        ? { port: null }
+        : {}),
     })
     if (!keeps || before || !run) return
     const ended = await store.run(run.id)
@@ -526,9 +578,10 @@ export class Services {
   }
 
   private async giveUp(one: Going, job: Job, why: string): Promise<void> {
-    if (one.run) await this.deps.store.log(one.run.id, runLog, 1, `\n[throne] ${why}\n`)
+    if (one.busy) return
     one.busy = true
     try {
+      if (one.run) await this.deps.store.log(one.run.id, runLog, 1, `\n[throne] ${why}\n`)
       await this.halt(one)
       await this.failed(one, job, why)
     } finally {
@@ -578,11 +631,12 @@ export class Services {
     return job
   }
 
-  /** How `revision` came up: "healthy", or why not. Undefined when it is still not known. */
+  /** How `revision` came up: "healthy", or why not. Undefined when this throne does not run it. */
   async settled(
     jobId: string,
     revision: number,
-    waitMs = this.times.startMs + this.times.stopMs + 5000,
+    // The one before stopped, this one given its time, its last probe, and it stopped.
+    waitMs = this.times.startMs + this.times.stopMs * 2 + this.times.probeTimeoutMs + 5000,
   ): Promise<{ ok: true } | { ok: false; error: string } | undefined> {
     const asked = Date.now()
     const until = asked + waitMs
@@ -598,12 +652,14 @@ export class Services {
       }
       await Bun.sleep(100)
     }
-    return undefined
+    if (!this.deps.held() || this.closed) return undefined
+    return { ok: false, error: "it was still not healthy when throne stopped waiting" }
   }
 
   /** Stops one and forgets its data: its job is going away. */
   async forget(jobId: string): Promise<void> {
     const one = this.going.get(jobId)
+    for (let waited = 0; one?.busy && waited < 200; waited++) await Bun.sleep(100)
     if (one) {
       await this.end(one)
       this.going.delete(jobId)
@@ -614,6 +670,8 @@ export class Services {
   /** Throne is stopping: they all are, and it waits for them. */
   async close(): Promise<void> {
     this.closed = true
-    await Promise.all([...this.going.values()].map((one) => this.end(one).catch(() => undefined)))
+    const stopped = [...this.going.values()].map((one) => this.end(one).catch(() => undefined))
+    // Any left dies with throne: its stop never waits on one longer than this.
+    await Promise.race([Promise.all(stopped), Bun.sleep(this.times.stopMs + 5000)])
   }
 }

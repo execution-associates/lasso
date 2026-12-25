@@ -171,7 +171,8 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   })
   expect(bad.rolled_back).toMatchObject({ revision: 3, to: 2 })
   expect(bad.rolled_back.log).toContain("no word today")
-  expect(bad.job).toMatchObject({ revision: 2, service: { state: "healthy" } })
+  // Put back as a new revision: the live one is the newest there is.
+  expect(bad.job).toMatchObject({ revision: 4, service: { state: "healthy" } })
   expect(await ask("/")).toContain('"word":"two"')
 
   // Told apart from a job that runs and ends.
@@ -279,7 +280,7 @@ setInterval(() => {}, 1000)
   expect(made.unhealthy.error).toContain("not yet")
   await until("failing", async () => (await view("flaky")).state === "failing")
   await until("more starts", async () => (await view("flaky")).restarts >= 7)
-  expect(told).toHaveLength(1)
+  expect(told.filter((run) => run.job === "flaky")).toHaveLength(1)
   writeFileSync(flag, "")
   await until("health", async () => (await view("flaky")).state === "healthy")
   await act("update_job", { job: "flaky", enabled: false })
@@ -292,6 +293,65 @@ setInterval(() => {}, 1000)
   })
   expect(lost.unhealthy.error).toContain("secret NOPE: no such secret")
   await act("update_job", { job: "keyless", enabled: false })
+}, 60_000)
+
+test("a lease lost during a start, a child that leaves its group, and a start that throws", async () => {
+  const mark = join(h.dir, "started")
+  await act("create_job", {
+    name: "slow",
+    code: `import { appendFileSync } from "node:fs"
+appendFileSync(${JSON.stringify(mark)}, process.pid + "\\n")
+// It keeps this one's output open, in a session of its own.
+Bun.spawn(["setsid", "sleep", "15"], { stdout: "inherit", stderr: "inherit" }).unref()
+setInterval(() => {}, 1000)
+`,
+    service: {},
+  })
+  const pids = () => readFileSync(mark, "utf8").trim().split("\n").map(Number)
+  const live = () => pids().filter((pid) => !gone(pid))
+  // Stopped in good time, whatever still holds its output.
+  const asked = Date.now()
+  await act("restart_service", { job: "slow" })
+  expect(Date.now() - asked).toBeLessThan(8000)
+  expect(live()).toHaveLength(1)
+
+  // The lease goes while a start is held up, and comes back: one runs, not two.
+  const serve = runner.serve.bind(runner)
+  const gate = Promise.withResolvers<void>()
+  const waiting = Promise.withResolvers<void>()
+  runner.serve = async (...args) => {
+    waiting.resolve()
+    await gate.promise
+    return serve(...args)
+  }
+  process.kill(live()[0]!, "SIGKILL")
+  await waiting.promise
+  held = false
+  await Bun.sleep(200)
+  gate.resolve()
+  runner.serve = serve
+  await Bun.sleep(1000)
+  await until("none to run", () => live().length === 0)
+  held = true
+  await until("one to run", () => live().length === 1)
+  await Bun.sleep(500)
+  expect(live()).toHaveLength(1)
+
+  // A start that throws waits as a failure does, and leaves no run going.
+  runner.serve = async () => {
+    throw new Error("the database is away")
+  }
+  const before = (await store.runs({ job: "slow" })).length
+  process.kill(live()[0]!, "SIGKILL")
+  await until("the failure", async () => (await view("slow")).last_exit === "the database is away")
+  await Bun.sleep(1500)
+  expect((await store.runs({ job: "slow" })).length - before).toBeLessThan(9)
+  runner.serve = serve
+  await until("health", async () => (await view("slow")).state === "healthy")
+  expect((await store.live()).filter((run) => run.job === "slow")).toHaveLength(1)
+  await act("update_job", { job: "slow", enabled: false })
+  await until("it to stop", async () => (await view("slow")).state === "stopped")
+  expect((await store.live()).filter((run) => run.job === "slow")).toHaveLength(0)
 }, 60_000)
 
 test("one that listens beyond this machine is stopped, and restart: never is kept to", async () => {
