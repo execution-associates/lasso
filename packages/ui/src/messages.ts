@@ -572,6 +572,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledCodexUsage: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
   /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
+  /** The shortcut whose new keys are awaited; null to stop. */
+  ClickedRecordShortcut: { id: Schema.NullOr(Schema.String) },
+  /** A shortcut's keys: "" for none, null for throne's own. */
+  ChangedShortcut: { id: Schema.String, keys: Schema.NullOr(Schema.String) },
   PickedSendKey: { send: Schema.Literals(["mod-enter", "enter"]) },
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
   /** Settings › Appearance › Chat text or Terminal text: one field of the chat's or the terminal's text. */
