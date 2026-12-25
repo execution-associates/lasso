@@ -93,6 +93,7 @@ const tools = (
   login: () => Promise<DuetLogin | undefined> = async () => ({
     token: "sk-ant-oat-x",
     org: "org-1",
+    trustedDevice: "td-secret",
   }),
 ) => {
   const all = actionsOver({ fetch: fetchFn, login })
@@ -119,6 +120,21 @@ test("get_duet_session asks for the hearth-overview sessions with the machine's 
   expect(api.seen[0]!.url).toContain("/v1/sessions?limit=100&tags=hearth-overview")
   expect(api.seen[0]!.headers.authorization).toBe("Bearer sk-ant-oat-x")
   expect(api.seen[0]!.headers["x-organization-uuid"]).toBe("org-1")
+  expect(api.seen[0]!.headers["x-trusted-device-token"]).toBe("td-secret")
+})
+
+test("the trusted-device token travels with posts when the login has one, and is left out when not", async () => {
+  const api = fakeApi({ data: [row("session_a", "running", "2026-12-17T01:00:00Z")] })
+  await runAction(tools(api.fetchFn).send, { message: "build is green" })
+  expect(api.seen.map((one) => one.headers["x-trusted-device-token"])).toEqual([
+    "td-secret",
+    "td-secret",
+  ])
+  const none = fakeApi({ data: [row("session_a", "running", "2026-12-17T01:00:00Z")] })
+  await runAction(tools(none.fetchFn, async () => ({ token: "t", org: "o" })).send, {
+    message: "build is green",
+  })
+  expect(none.seen[1]!.headers["x-trusted-device-token"]).toBeUndefined()
 })
 
 test("no live coordinator, a refused login and no login at all are plain errors", async () => {
@@ -141,7 +157,7 @@ test("a session limited to trusted devices is told apart from a refused login", 
     runAction(tools(fakeApi(listed, [answer]).fetchFn).send, { message: "hi" })
   const said = await send(refused("untrusted_device sk-ant-oat-x")).catch((e: Error) => e.message)
   expect(said).toBe(
-    "this Claude session takes messages only from a trusted device, and titan is not one (HTTP 403 permission_error: untrusted_device [token])",
+    "this Claude session takes messages only from a trusted device, and did not take titan for one (HTTP 403 permission_error: untrusted_device [token])",
   )
   await expect(send(refused("OAuth token has been revoked"))).rejects.toThrow("sign in again")
   await expect(send(refused("not yours"))).rejects.toThrow(
@@ -215,12 +231,38 @@ test("the login is read from Claude Code's credentials file", async () => {
   const file = join(dir, "creds.json")
   writeFileSync(
     file,
+    JSON.stringify({
+      claudeAiOauth: { accessToken: "t", organizationUuid: "o" },
+      trustedDeviceToken: "td-1",
+    }),
+  )
+  expect(await claudeLogin(file)).toEqual({ token: "t", org: "o", trustedDevice: "td-1" })
+  writeFileSync(
+    file,
     JSON.stringify({ claudeAiOauth: { accessToken: "t", organizationUuid: "o" } }),
   )
   expect(await claudeLogin(file)).toEqual({ token: "t", org: "o" })
   writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: "t" } }))
   expect(await claudeLogin(file)).toBeUndefined()
   expect(await claudeLogin(join(dir, "missing.json"))).toBeUndefined()
+})
+
+test("a 403 refusal carries the API's reason rather than reading as an expired login", async () => {
+  const refusal = new Response(
+    JSON.stringify({
+      type: "error",
+      error: {
+        type: "permission_error",
+        message: "elevated session requires a trusted device",
+        resource: "untrusted_device",
+      },
+    }),
+    { status: 403 },
+  )
+  const api = fakeApi({ data: [row("session_a", "running", "2026-12-17T01:00:00Z")] }, [refusal])
+  await expect(runAction(tools(api.fetchFn).send, { message: "hi" })).rejects.toThrow(
+    /HTTP 403.*untrusted_device/,
+  )
 })
 
 test("the API's 400 session_inactive also moves to the next live coordinator", async () => {
