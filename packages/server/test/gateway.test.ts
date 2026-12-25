@@ -692,7 +692,7 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
 })
 
 test("an administrator finishes a sign-in with complete_gateway_server", async () => {
-  const { fake, save, gateway } = await world()
+  const { fake, save, gateway, request } = await world()
   const s = await save("oauth", { auth: "oauth", mode: "shared" })
   await save("other", { auth: "oauth" })
   const actions = gatewayActions(gateway)
@@ -726,7 +726,7 @@ test("an administrator finishes a sign-in with complete_gateway_server", async (
   // Naming the wrong server leaves the sign-in waiting.
   expect(await finish({ id: "other", code: "good", state })).toContain("unknown")
   expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain(
-    '"status":"connected"',
+    '"status": "connected"',
   )
   expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain("already used")
   const theirs = await begin("a@example.org")
