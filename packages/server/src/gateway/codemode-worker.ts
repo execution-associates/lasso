@@ -1,6 +1,6 @@
 import bootstrap from "./codemode-guest.js" with { type: "text" }
 import variant from "@jitl/quickjs-singlefile-cjs-release-sync"
-import { newQuickJSWASMModuleFromVariant, type QuickJSHandle } from "quickjs-emscripten"
+import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSHandle } from "quickjs-emscripten"
 import type { Definition } from "./codemode.ts"
 import { bounded, type FromWorker, type SandboxResult } from "./codemode-messages.ts"
 import { object } from "./protocol.ts"
@@ -60,7 +60,10 @@ async function run({ code, tools, execute, timeoutMs }: Request): Promise<Sandbo
   const deadline = performance.now() + timeoutMs,
     logs: string[] = []
   const timedOut = () => performance.now() >= deadline
-  const module = await newQuickJSWASMModuleFromVariant(variant)
+  // QuickJS's own limit misses most of what arrays and buffers take, so the
+  // WebAssembly memory is capped too: 64 MiB, in 64 KiB pages.
+  const wasmMemory = new WebAssembly.Memory({ initial: 256, maximum: 1024 })
+  const module = await newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmMemory }))
   const vm = module.newContext()
   let pump: QuickJSHandle | undefined
   try {
