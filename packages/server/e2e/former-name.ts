@@ -74,12 +74,24 @@ export async function run(s: System) {
 
   // It asks by the command it was told of, with the address it was given, and
   // the answer is typed under the mark its session watches for.
-  const asked = Bun.spawnSync(
+  // Not spawnSync: while it blocks, no test timeout can fire, and one that
+  // never answers hangs the whole run.
+  const asked = Bun.spawn(
     [join(s.home, "bin/lasso-ask"), "Which lane?", "--option", "Alpha", "--option", "Beta"],
-    { env: { ...s.env, LASSO_URL: s.base, HC_TERMINAL_ID: address }, cwd: s.home },
+    {
+      env: { ...s.env, LASSO_URL: s.base, HC_TERMINAL_ID: address },
+      cwd: s.home,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   )
-  assert.equal(asked.exitCode, 0, asked.stderr.toString())
-  const { ask_id } = JSON.parse(asked.stdout.toString()) as { ask_id: string }
+  const [out, err, code] = await Promise.all([
+    new Response(asked.stdout).text(),
+    new Response(asked.stderr).text(),
+    asked.exited,
+  ])
+  assert.equal(code, 0, err)
+  const { ask_id } = JSON.parse(out) as { ask_id: string }
   await s.api(`agent-asks/${ask_id}/answer`, { choice: "alpha" })
   await s.until(
     async () => (await hc("read", address)).includes(`[lasso inbox] ${ask_id} answered alpha`),
