@@ -672,6 +672,9 @@ export class Services {
     this.closed = true
     const stopped = [...this.going.values()].map((one) => this.end(one).catch(() => undefined))
     // Any left dies with throne: its stop never waits on one longer than this.
-    await Promise.race([Promise.all(stopped), Bun.sleep(this.times.stopMs + 5000)])
+    const late = Promise.withResolvers<void>()
+    const timer = setTimeout(late.resolve, this.times.stopMs + 5000)
+    await Promise.race([Promise.all(stopped), late.promise])
+    clearTimeout(timer)
   }
 }
