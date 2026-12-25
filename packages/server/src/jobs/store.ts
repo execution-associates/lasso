@@ -226,9 +226,10 @@ export class JobStore {
   ) {}
 
   /**
-   * One write to job_runs at a time: each moves the one row that numbers MCP
-   * events (schema.ts, mcp_emit), so a burst of webhooks writing side by side
-   * would use up its transactions' retries and refuse or fail runs.
+   * One write to job_runs at a time. A run's row is written by every step of
+   * it, and a change of status moves the one row that numbers MCP events
+   * (schema.ts, mcp_emit): a burst of webhooks, or of a map's steps, writing
+   * side by side would use up its transactions' retries and refuse or fail runs.
    */
   private writing: Promise<unknown> = Promise.resolve()
   private inTurn<T>(write: () => Promise<T>): Promise<T> {
@@ -861,7 +862,9 @@ export class JobStore {
       call?.id ?? null,
       call?.from ?? null,
     )
-    await this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId)
+    // Steps side by side all write this one row: in turn, or they refuse each
+    // other until one has used up its transaction's retries and fails its run.
+    await this.inTurn(() => this.db.run("UPDATE job_runs SET step = ? WHERE id = ?", step, runId))
   }
 
   /**

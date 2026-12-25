@@ -3741,10 +3741,18 @@ export const App = Html.component({
             )
           : model
       }
-      case "Resumed":
-        return $.set(
-          notice({ ...model, awaiting: message.address }, `Resumed ${message.title}.`),
+      case "Resumed": {
+        // The fleet may have listed it before the resume answered: it is opened
+        // now, as no later change need say so again.
+        const there = world.terminals.find((one) => one.live && one.address === message.address)
+        const next = $.set(
+          notice(
+            { ...model, awaiting: there ? null : message.address },
+            `Resumed ${message.title}.`,
+          ),
         ).run(LoadParked.make())
+        return there ? next.run(go(agentRoute(idOf(there)))) : next
+      }
       case "ClickedNewAgent":
         return openCreator(model, "last", message.path)
       case "OpenedCreator":

@@ -19,6 +19,7 @@ interface Job {
 
 const checks = (): Array<Job> => [
   { kind: "check", name: "tsc-docs", command: "cd packages/docs && bun run check" },
+  { kind: "check", name: "tsc-protocol", command: "cd packages/protocol && bun run check" },
   { kind: "check", name: "tsc-share", command: "cd packages/share && bun run check" },
   { kind: "check", name: "tsc-server", command: "cd packages/server && bunx tsc -p ." },
   {
