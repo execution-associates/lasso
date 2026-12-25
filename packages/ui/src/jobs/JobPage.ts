@@ -431,9 +431,10 @@ const hookUrl = (path: string) => `${globalThis.location?.origin ?? ""}${path}`
 
 const Draft = Schema.Struct({
   code: Schema.String,
+  codeBase: Schema.String,
   /** Its other files, by path. */
   files: Schema.Record(Schema.String, Schema.String),
-  /** Those files as they were when this draft was taken: as for uiBase, a save sends only what changed. */
+  /** The files as they were when this draft was taken: as for uiBase, a save sends only what changed. */
   filesBase: Schema.Record(Schema.String, Schema.String),
   dependencies: Schema.Record(Schema.String, Schema.String),
   secrets: Schema.Array(Schema.String),
@@ -453,6 +454,7 @@ type Draft = typeof Draft.Type
 
 const draftOf = (job: JobView): Draft => ({
   code: job.spec.code,
+  codeBase: job.spec.code,
   files: { ...job.spec.files },
   filesBase: { ...job.spec.files },
   dependencies: { ...job.spec.dependencies },
@@ -475,8 +477,17 @@ const changeOf = (
   )
   if (twice !== undefined) return { error: `Two webhooks are called ${twice.as.trim()}.` }
   const files = changedFiles(draft.files, draft.filesBase)
+  const code = draft.code !== draft.codeBase
+  const theirs = [
+    ...(code && job.spec.code !== draft.codeBase ? [mainFile] : []),
+    ...Object.keys(files).filter((path) => job.spec.files?.[path] !== draft.filesBase[path]),
+  ]
+  if (theirs.length > 0)
+    return {
+      error: `${theirs.join(", ")} changed since you began. Copy your edit, then Revert to see it.`,
+    }
   const change: JobChange = {
-    code: draft.code,
+    ...(code ? { code: draft.code } : {}),
     ...(Object.keys(files).length === 0 ? {} : { files }),
     dependencies: draft.dependencies,
     settings: settingsOf(job, draft, input),
@@ -836,7 +847,17 @@ export const JobPage = Html.component({
       return $.evolve({ draft: fresh, draftInput: fresh.input, epoch: $.model.epoch + 1 })
     },
     Saved: ($, { job }) => {
-      const fresh = draftOf(job)
+      const saved = draftOf(job)
+      const typed = $.model.draft
+      // What was typed since the save began is what the editor shows: it stays, unsaved.
+      const fresh: Draft =
+        typed === null
+          ? saved
+          : {
+              ...saved,
+              ...(typed.code === typed.codeBase ? {} : { code: typed.code }),
+              files: { ...saved.files, ...changedFiles(typed.files, typed.filesBase) },
+            }
       const built = job.build?.ok !== false
       const next = $.evolve({
         job,
@@ -1484,7 +1505,7 @@ export const JobPage = Html.component({
         path === uiFile
           ? draft.ui !== draft.uiBase
           : path === mainFile
-            ? draft.code !== job.spec.code
+            ? draft.code !== draft.codeBase
             : draft.files[path] !== draft.filesBase[path]
       const uiName = uiLanguage(draft.ui) === "html" ? "ui.html" : "ui.json"
       const named = draft.dependencies

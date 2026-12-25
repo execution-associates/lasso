@@ -136,6 +136,28 @@ const settled = async (run: string) => {
   return { run: (await jobs.run(run))!, output: (await jobs.runOutput(run)) as any }
 }
 
+test("a run whose row was made as throne stopped begins when it is started again", async () => {
+  const job = await jobs.create({
+    name: "cut off",
+    spec: {
+      code: `import { job } from "throne/jobs"\nexport default job({ run: ({ input }) => input })`,
+    },
+    owner_kind: "person",
+    owner: "you",
+  })
+  await runner.build(job.id, job.revision)
+  const id = "run_push_cut-off"
+  const begin = { id, job, revision: job.revision, trigger_kind: "push", input: { n: 1 } }
+  expect((await jobs.beginRun(begin)).status).toBe("queued")
+  await runner.startRun(job.id, { id, trigger_kind: "push", input: { n: 1 } })
+  const { run, output } = await settled(id)
+  expect(run.status).toBe("succeeded")
+  expect(output).toEqual({ n: 1 })
+  // Asked for once more, it is that run and not another.
+  expect((await runner.startRun(job.id, { id, trigger_kind: "push" })).n).toBe(run.n)
+  await jobs.remove(job.id)
+})
+
 test("a bot's job made with its own tool fires as runs, coalesced into one event until delivered", async () => {
   const made = await h.call(w.jess.token, "POST", "/bot/v1/job_create", {
     name: "brief",

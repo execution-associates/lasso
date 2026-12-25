@@ -537,17 +537,27 @@ export class PushStore {
           )
         : undefined
     let due = first?.due ?? now + (route.target?.kind === "job" ? 0 : burstMs)
+    let since = now
     if (state === "waiting" && route.gather !== null && key !== null) {
       // Those of its kind not sent yet wait with it, but none past the first one's most.
       const { quiet_seconds: quiet, most_seconds: most } = route.gather
-      const its = "route=? AND gather_key=? AND state='waiting' AND batch IS NULL"
+      const its =
+        "route=? AND gather_key=? AND state='waiting' AND batch IS NULL AND attempts=0 AND error IS NULL"
       const had = await this.db.get<{ created: number | null }>(
         `SELECT min(created) AS created FROM push_deliveries WHERE ${its}`,
         route.id,
         key,
       )
       due = Math.min(now + quiet * 1000, (had?.created ?? now) + most * 1000)
-      await this.db.run(`UPDATE push_deliveries SET due=? WHERE ${its}`, due, route.id, key)
+      // It is late only from then on (trouble.ts).
+      since = due
+      await this.db.run(
+        `UPDATE push_deliveries SET due=?,waiting_since=? WHERE ${its}`,
+        due,
+        since,
+        route.id,
+        key,
+      )
     }
     await this.db.run(
       `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled,waiting_since,gather_key)
@@ -560,7 +570,7 @@ export class PushStore {
       due,
       now,
       open ? null : now,
-      state === "waiting" ? now : null,
+      state === "waiting" ? since : null,
       key,
     )
   }
@@ -595,17 +605,15 @@ export class PushStore {
               ? "digest"
               : "waiting"
       const open = state === "waiting" || state === "digest"
-      const {
-        data: _data,
-        facts: _facts,
-        headers: _headers,
-        excluded: _excluded,
-        ...rest
-      } = row.payload
+      const { data, facts, headers: _headers, excluded: _excluded, ...rest } = row.payload
+      // A route pointed at a job since it was asked about: a job is given it whole.
+      const whole = route.target?.kind === "job"
       const why = verdict.unclassified === undefined ? verdict.rule : "could not be judged"
       const payload: Payload = {
         ...rest,
-        text: rest.text.slice(0, payloadCap),
+        ...(whole && data !== undefined ? { data } : {}),
+        ...(whole && facts !== undefined ? { facts } : {}),
+        text: whole ? rest.text : rest.text.slice(0, payloadCap),
         ...(why === null ? {} : { why }),
       }
       await this.db.run(

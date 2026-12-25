@@ -209,6 +209,9 @@ function pushedItem(given: unknown): PushItem | undefined {
   }
 }
 
+/** How the error of a run that never began starts. */
+export const notStarted = "it did not start: "
+
 export class JobRunner implements JobWorkService {
   private controlled: RunControl | undefined
   /** Those waiting for DBOS to start (`ready`). */
@@ -291,6 +294,12 @@ export class JobRunner implements JobWorkService {
     // the same run however often it is asked for.
     if (how.id !== undefined) {
       const already = await this.deps.store.run(how.id)
+      // Throne stopped between its row and its start: DBOS takes an id it has as the same run.
+      if (already?.status === "queued") {
+        const input = await this.deps.store.runInput(already.id)
+        await this.launch(already.id, job, already.revision, already.trigger_kind, input)
+        return (await this.deps.store.run(already.id))!
+      }
       if (already) return already
     }
     const id = how.id ?? `run_${randomBytes(10).toString("hex")}`
@@ -331,7 +340,7 @@ export class JobRunner implements JobWorkService {
     } catch (failure) {
       // Never left queued: a one-at-a-time job would refuse every run after it.
       const why = failure instanceof Error ? failure.message : String(failure)
-      await this.deps.store.markRun(id, "failed", { error: `it did not start: ${why}` })
+      await this.deps.store.markRun(id, "failed", { error: `${notStarted}${why}` })
       throw failure
     }
   }

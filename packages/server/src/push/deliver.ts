@@ -4,7 +4,7 @@
 // and is tried again, later each time; past the last try it is `failed`, kept
 // for the person to send again, and the line moves on. An agent's line is
 // event-delivery.ts's, which types into its terminal only while it is idle.
-import { createHmac, randomBytes } from "node:crypto"
+import { createHmac, randomBytes, randomUUID } from "node:crypto"
 import { hash } from "../gateway/events/model.ts"
 import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
@@ -13,7 +13,15 @@ import type { Payload, PushItem, PushTarget, Route } from "./model.ts"
 import { type PushStore, whoOfTarget } from "./store.ts"
 
 /** The target is not there now, but may be again: tried on, never counted as a failure. */
-export class Away extends Error {}
+export class Away extends Error {
+  /** `again`: when to look again. */
+  constructor(
+    message: string,
+    readonly again = 60_000,
+  ) {
+    super(message)
+  }
+}
 
 export interface PushSenders {
   readonly bot: (id: string, event: { id: string; content: string }) => Promise<unknown>
@@ -251,10 +259,15 @@ export class PushDelivery {
       `SELECT * FROM (
          SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.gather_key,d.outcome,r.name,r.target,r.content,
            r.instructions,r.digest,
-           row_number() OVER (PARTITION BY r.target ORDER BY d.batch IS NULL, d.id) AS place
+           row_number() OVER (PARTITION BY r.target,
+             CASE WHEN r.target->>'kind'='job' THEN d.route || coalesce(':' || d.gather_key, '') END
+             ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL) w
+         WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL
+           -- What a job is given can be large, and may gather for long: only what is due is read.
+           AND (r.target->>'kind'<>'job' OR d.due<=?)) w
        WHERE place<=200 AND ${which} ORDER BY place`,
+      this.now(),
     )
   }
 
@@ -276,7 +289,10 @@ export class PushDelivery {
         : message(group.map(sentOf), limits[target.kind], mark)
     const batch = group.slice(0, count)
     const ids = JSON.stringify(batch.map((row) => row.id))
-    const id = first.batch ?? hash(batch.map((row) => row.id))
+    // A job's run is known by it: kept before the run starts, so a crash finds that
+    // run again, and new for each other try, whose run would else be taken for this one.
+    const id =
+      first.batch ?? (target.kind === "job" ? randomUUID() : hash(batch.map((row) => row.id)))
     const { db } = this.store
     const claimed = await db.run(
       `UPDATE push_deliveries SET lease_until=?,batch=? WHERE ${selected} AND state='waiting' AND lease_until<=?`,
@@ -290,9 +306,8 @@ export class PushDelivery {
       if (target.kind === "bot") await this.send.bot(target.id, { id, content: text })
       else if (target.kind === "duet") await this.send.duet(target.channel, text)
       else if (target.kind === "project") await this.send.project(target.id, text)
-      // A try that failed may have left its run behind: the next one is another.
       else
-        await this.send.job(target.id, `run_push_${id}_${first.attempts}`, {
+        await this.send.job(target.id, `run_push_${id}`, {
           source: first.payload.source,
           items: batch.map(({ entry, payload: { source: _source, at, ...item } }) => ({
             ...item,
@@ -306,13 +321,15 @@ export class PushDelivery {
       const now = this.now()
       // Each by its own tries: one that joined late is not given up with the first.
       await db.run(
-        `UPDATE push_deliveries SET lease_until=0,batch=NULL,attempts=attempts+?,error=?,due=?,
+        `UPDATE push_deliveries SET lease_until=0,batch=?,attempts=attempts+?,error=?,due=?,
            state=CASE WHEN attempts+?>=? THEN 'failed' ELSE 'waiting' END,
            settled=CASE WHEN attempts+?>=? THEN ?::bigint END
            WHERE ${selected} AND state='waiting'`,
+        // Its run may have begun before a crash: while throne cannot look, it stays that run's.
+        counted === 0 && target.kind === "job" ? first.batch : null,
         counted,
         why.slice(0, 500),
-        now + (counted === 0 ? 60_000 : backoff(first.attempts + 1)),
+        now + (error instanceof Away ? error.again : backoff(first.attempts + 1)),
         counted,
         tries,
         counted,

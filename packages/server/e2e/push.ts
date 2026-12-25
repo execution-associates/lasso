@@ -550,6 +550,10 @@ export default job({
     s.tool("create_push", { name: "Loop", from: { source: "Chats" }, to: { job: "chatter" } }),
     /would start itself/,
   )
+  await assert.rejects(
+    s.tool("update_job", { job: "sorter", settings: { hooks: { BACK: "Chats" } } }),
+    /would start itself/,
+  )
   const route = chats.source.routes[0]!.id
   await assert.rejects(
     s.tool("update_push_route", { id: route, instructions: "Sort them." }),

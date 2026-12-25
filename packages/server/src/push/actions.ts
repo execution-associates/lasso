@@ -273,17 +273,22 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     from?: Source,
   ): Promise<RouteFields> => {
     const target = given.to === undefined && was ? was.target : await targetOf(given.to)
-    const gather = given.gather === undefined ? (was?.gather ?? null) : gatherOf(given.gather)
+    const kept = target?.kind === "job" ? (was?.gather ?? null) : null
+    const gather = given.gather === undefined ? kept : gatherOf(given.gather)
     if (gather !== null && target?.kind !== "job")
       throw new ActionError("only a route to a job gathers")
     if (target?.kind === "job") {
-      const { decision, digest, instructions } = { ...was, ...given }
+      const { decision, digest, instructions, content } = { ...was, ...given }
       if (decision != null || digest != null || (instructions ?? "") !== "")
         throw new ActionError(
           "a job decides for itself: its route takes no decision, digest or instructions",
         )
-      const pushes = from && ((await deps.bound()).get(from.id) ?? [])
-      if (pushes?.some((one) => one.id === target.id))
+      if (content === "pointer")
+        throw new ActionError("a job is given what came in, not its log id: content is inline")
+      // One there already can still be turned off, or changed otherwise.
+      const aims = given.to !== undefined || given.enabled === true
+      const pushes = from && aims ? ((await deps.bound()).get(from.id) ?? []) : []
+      if (pushes.some((one) => one.id === target.id))
         throw new ActionError(`${target.name} pushes to ${from!.name}: it would start itself`, 409)
     }
     const digest = given.digest === undefined ? (was?.digest ?? null) : digestOf(given.digest)

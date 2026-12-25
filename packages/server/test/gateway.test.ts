@@ -1723,7 +1723,9 @@ test("a copy of the database never refreshes the sign-in it holds", async () => 
 })
 
 test("a sign-in that names no throne is never refreshed, not even by a forced refresh", async () => {
-  const { gateway, fake, save, db } = await world()
+  const { gateway, registry, fake, save, db } = await world()
+  // Its sync ends by what it finds: on a busy machine, half a second would end it first.
+  registry.options.syncMs = 10_000
   fake.state.expire = true
   const s = await save("oauth", { auth: "oauth" })
   const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
