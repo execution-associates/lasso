@@ -104,6 +104,8 @@ test("the ask names the call, by the status when it names one, else the dialog",
     source: "hook",
     dedupe_key: "k",
   })
+  const signIn = { ...mcp, body: 'throne - complete_gateway_server(code: "private-code") (MCP)' }
+  expect(JSON.stringify(permissionAsk(blocked({}, signIn), signIn, "k"))).not.toContain("private-")
 })
 
 // Failure injection: a store and a fleet of the real shapes, herdr-core's calls faked.

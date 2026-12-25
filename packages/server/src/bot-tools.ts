@@ -98,6 +98,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   set_gateway_server: "admin",
   remove_gateway_server: "admin",
   connect_gateway_server: "admin",
+  complete_gateway_server: "admin",
   disconnect_gateway_server: "admin",
   refresh_gateway_server: "admin",
   list_gateway_tools: "admin",

@@ -348,7 +348,7 @@ test("gateway actions over /api and throne's own MCP redact credentials, refuse 
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(22)
+  expect((await call("tools/list")).result.tools).toHaveLength(23)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
@@ -689,6 +689,58 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
     later.mockRestore()
   }
   expect(restarted.view(s, owner.user).secretSet).toBe(true)
+})
+
+test("an administrator finishes a sign-in with complete_gateway_server", async () => {
+  const { fake, save, gateway, request } = await world()
+  const s = await save("oauth", { auth: "oauth", mode: "shared" })
+  await save("other", { auth: "oauth" })
+  const actions = gatewayActions(gateway)
+  const begin = async (user = owner.user) => {
+    const query = new URL((await gateway.credentials.start(s, user)).authorizationUrl).searchParams
+    fake.state.challenge = query.get("code_challenge") ?? ""
+    return query.get("state") ?? ""
+  }
+  // Over throne's own /mcp, the caller read from the request's headers as the listener does.
+  const finish = async (args: Fields, headers: HeadersInit = {}) => {
+    const call = request("tools/call", { name: "complete_gateway_server", arguments: args }, "/mcp")
+    for (const [name, value] of new Headers(headers)) call.headers.set(name, value)
+    const caller = gatewayCaller(call, "local", undefined, [], () => "bee")
+    return gatewayContext.run(caller, async () => {
+      const body = await (await serveMcp(call, actionTools(actions))).json()
+      return body.result.content[0].text as string
+    })
+  }
+  const callbackUrl = (state: string) => `${local}/gw/oauth/callback?code=good&state=${state}`
+  const state = await begin()
+  for (const headers of [{ authorization: "Bearer lbt_bee" }, { "x-throne-terminal": "t7" }])
+    expect(await finish({ id: "oauth", code: "good", state }, headers)).toBe(
+      "Gateway administrator required",
+    )
+  expect(await finish({ id: "oauth", code: { private: 1 }, state })).toBe(
+    "invalid sign-in callback arguments",
+  )
+  // Neither an incomplete call nor a misnamed field uses the sign-in up.
+  for (const args of [{ state }, { authorization_code: "good", state }])
+    expect(await finish({ id: "oauth", ...args })).toMatch(/redirect URL|invalid sign-in/)
+  // Naming the wrong server leaves the sign-in waiting.
+  expect(await finish({ id: "other", code: "good", state })).toContain("unknown")
+  expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain(
+    '"status": "connected"',
+  )
+  expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain("already used")
+  const theirs = await begin("a@example.org")
+  expect(await finish({ id: "oauth", code: "good", state: theirs })).toContain(
+    "started by another person",
+  )
+  const stale = await begin()
+  const now = Date.now()
+  const later = spyOn(Date, "now").mockImplementation(() => now + 25 * 60 * 60 * 1000)
+  try {
+    expect(await finish({ id: "oauth", code: "good", state: stale })).toContain("expired")
+  } finally {
+    later.mockRestore()
+  }
 })
 
 function temporary(parent = tmpdir()) {

@@ -121,6 +121,8 @@ test("a blocked call's ask: the same call keeps one key, another call gets its o
   expect(one.why).toContain("refused this call: Irreversible Local Destruction.")
   expect(blockedAsk("Bash", { command: "rm -rf build" }, "x").dedupe_key).toBe(one.dedupe_key)
   expect(blockedAsk("Bash", { command: "rm -rf dist" }, "x").dedupe_key).not.toBe(one.dedupe_key)
+  const signIn = blockedAsk("mcp__x__complete_gateway_server", { code: "private-code" }, "")
+  expect(JSON.stringify(signIn)).not.toContain("private-code")
   expect(blockedAsk("WebFetch", {}, "").why).toMatch(/^Auto mode's classifier refused this call\. /)
 })
 

@@ -188,8 +188,11 @@ export function decodeArgs(one: ThroneAction, raw: Record<string, unknown>): unk
       one.strict ? { onExcessProperty: "error" } : undefined,
     )(raw)
   } catch (error) {
+    // A schema failure quotes what was given, which here can be a credential or a sign-in code.
     if (one.name === "set_gateway_server")
       throw new ActionError("invalid gateway server arguments", 400)
+    if (one.name === "complete_gateway_server")
+      throw new ActionError("invalid sign-in callback arguments", 400)
     const why = error instanceof Error ? error.message.split("\n").slice(0, 4).join(" ") : ""
     throw new ActionError(`invalid arguments for ${one.name}: ${why}`, 400)
   }
