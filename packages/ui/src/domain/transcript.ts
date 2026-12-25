@@ -53,6 +53,8 @@ export const ChatEvent = Schema.Struct({
   /** A note that is a command the session ran itself, or its answer: no part of the model's work. */
   command: Schema.optionalKey(Schema.Boolean),
   seconds: Schema.optionalKey(Schema.Number),
+  /** The model a subagent runs on, as Claude Code resolved or was asked for it. */
+  model: Schema.optionalKey(Schema.String),
   /** A tool's name (Read, Bash, Edit, Write, Grep, TodoWrite) and what it acted on. */
   name: Schema.optionalKey(Schema.String),
   target: Schema.optionalKey(Schema.String),
@@ -327,7 +329,10 @@ export const chatOfRecords = (
   const jobs = new Map<string, number>()
   // Claude's subagents by agent id, and what each SendMessage asked: a
   // SendMessage that resumes a finished subagent starts it running again.
-  const agents = new Map<string, { readonly name?: string; readonly text?: string }>()
+  const agents = new Map<
+    string,
+    { readonly name?: string; readonly text?: string; readonly model?: string }
+  >()
   const sends = new Map<string, string>()
   // Plan mode's plan file as its Write and Edits left it: newer Claude Code
   // calls ExitPlanMode with no input, the plan only in that file.
@@ -489,16 +494,20 @@ export const chatOfRecords = (
             result?.status === "async_launched" &&
             typeof result.agentId === "string"
           ) {
+            const model = str(result.resolvedModel)
+            const ran = model === undefined ? {} : { model }
             if (at === undefined && typeof result.description === "string") {
               jobs.set(result.agentId, events.length)
-              push({ kind: "task", id, text: result.description, summary: "working" })
+              push({ kind: "task", id, text: result.description, summary: "working", ...ran })
             } else if (at !== undefined && events[at]?.kind === "task") {
               jobs.set(result.agentId, at)
+              events[at] = { ...events[at], ...ran }
             }
             const task = events[jobs.get(result.agentId) ?? -1]
             agents.set(result.agentId, {
               ...(task?.name ? { name: task.name } : {}),
               ...(task?.text ? { text: task.text } : {}),
+              ...(task?.model ? { model: task.model } : {}),
             })
             continue
           }
@@ -512,6 +521,7 @@ export const chatOfRecords = (
               kind: "task",
               id,
               ...(known?.name ? { name: known.name } : {}),
+              ...(known?.model ? { model: known.model } : {}),
               text: sends.get(id) || known?.text || "a subagent",
               summary: "working",
               ...(call?.at === undefined ? {} : { at: call.at }),
@@ -530,11 +540,15 @@ export const chatOfRecords = (
             continue
           }
           if (at === undefined) continue
+          const model = str(result?.resolvedModel)
+          if (events[at]?.kind === "task" && model !== undefined)
+            events[at] = { ...events[at]!, model }
           const call = events[at]!
           if (call.kind === "task" && typeof result?.agentId === "string")
             agents.set(result.agentId, {
               ...(call.name ? { name: call.name } : {}),
               ...(call.text ? { text: call.text } : {}),
+              ...(call.model ? { model: call.model } : {}),
             })
           const output = textOf(block.content)
           if (call.kind === "task") {
@@ -599,9 +613,11 @@ export const chatOfRecords = (
             const tasks = Array.isArray(input.tasks) ? input.tasks.filter(isObject) : []
             for (const task of tasks.length ? tasks : [input]) {
               const agent = str(task.name) ?? str(task.subagent_type) ?? str(task.agent)
+              const model = str(task.model) ?? str(input.model)
               push({
                 kind: "task",
                 ...(agent ? { name: agent } : {}),
+                ...(model ? { model } : {}),
                 text: str(task.description) ?? str(task.task) ?? str(task.prompt) ?? "a subagent",
                 summary: "working",
                 id,
