@@ -17,3 +17,8 @@ TRANSFORMATIONS APPLIED
   (1613x1008+739+0), with no monogram: backdrop art never sits under the
   interface's text. Encoded with cwebp: quality 82 full size, 75 for the
   240px thumbs inlined in src/domain/thumbs.ts.
+
+LOOPS
+  01-golden-hour.mp4 is generated from 01-golden-hour.webp with HappyWan
+  image-to-video on fal.ai (the still as first and last frame, 10 s, 1080p, no
+  sound), then scripts/wallpaper-loop.ts.

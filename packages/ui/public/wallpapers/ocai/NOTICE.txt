@@ -29,3 +29,8 @@ TRANSFORMATIONS APPLIED (ImageMagick 7, same recipe as retro-82/NOTICE.txt)
                      -define webp:method=6 -quality 82 <id>.webp
   Thumbnail   magick <src> -auto-orient -strip -resize '320x320>' \
                      -define webp:method=6 -quality 75 thumbs/<id>.webp
+
+LOOPS
+  06-laguna-cliffs.mp4 is generated from 06-laguna-cliffs.webp with HappyWan
+  image-to-video on fal.ai (the still as first and last frame, 10 s, 1080p, no
+  sound), then scripts/wallpaper-loop.ts.

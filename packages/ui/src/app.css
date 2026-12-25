@@ -1085,6 +1085,35 @@ select.field {
   font-weight: 500;
 }
 
+/* The backdrop's loop (ui/MovingBackdrop.ts): over .app's own still picture and
+   its scrim, under everything in .app, which is its own stacking context for
+   it. It fades in once it plays. */
+.app:has(> .moving-backdrop) {
+  isolation: isolate;
+}
+
+.moving-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.5s ease;
+}
+
+.moving-backdrop[data-playing] {
+  opacity: 1;
+}
+
+.moving-backdrop > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
    one picture under everything, as herdr draws its theme. The surfaces (the
    rail, bars, footers, panels, the chat) are --plate-a opaque, Appearance's
