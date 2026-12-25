@@ -701,23 +701,28 @@ test("an administrator finishes a sign-in with complete_gateway_server", async (
     fake.state.challenge = query.get("code_challenge") ?? ""
     return query.get("state") ?? ""
   }
-  const finish = (args: Fields, caller: Caller = owner) =>
-    gatewayContext.run(caller, async () => {
-      const tool = actionTools(actions).find((t) => t.name === "complete_gateway_server")!
-      return tool.run(args).then(
-        (value) => JSON.stringify(value),
-        (error: Error) => error.message,
-      )
+  // Over throne's own /mcp, the caller read from the request's headers as the listener does.
+  const finish = async (args: Fields, headers: HeadersInit = {}) => {
+    const call = request("tools/call", { name: "complete_gateway_server", arguments: args }, "/mcp")
+    for (const [name, value] of new Headers(headers)) call.headers.set(name, value)
+    const caller = gatewayCaller(call, "local", undefined, [], () => "bee")
+    return gatewayContext.run(caller, async () => {
+      const body = await (await serveMcp(call, actionTools(actions))).json()
+      return body.result.content[0].text as string
     })
+  }
   const callbackUrl = (state: string) => `${local}/gw/oauth/callback?code=good&state=${state}`
   const state = await begin()
-  for (const principal of ["bot:bee", "agent:t7"])
-    expect(await finish({ id: "oauth", code: "good", state }, { ...owner, principal })).toBe(
+  for (const headers of [{ authorization: "Bearer lbt_bee" }, { "x-throne-terminal": "t7" }])
+    expect(await finish({ id: "oauth", code: "good", state }, headers)).toBe(
       "Gateway administrator required",
     )
   expect(await finish({ id: "oauth", code: { private: 1 }, state })).toBe(
     "invalid sign-in callback arguments",
   )
+  // Neither an incomplete call nor a misnamed field uses the sign-in up.
+  for (const args of [{ state }, { authorization_code: "good", state }])
+    expect(await finish({ id: "oauth", ...args })).toMatch(/redirect URL|invalid sign-in/)
   // Naming the wrong server leaves the sign-in waiting.
   expect(await finish({ id: "other", code: "good", state })).toContain("unknown")
   expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain(

@@ -216,11 +216,12 @@ export function gatewayActions(gateway: Gateway) {
         error: S.optionalKey(S.String),
         error_description: S.optionalKey(S.String),
       }),
+      strict: true,
       description:
-        "Finish a sign-in that connect_gateway_server started: pass callbackUrl, the whole URL the provider redirected to, or its code, state and iss (error and error_description for a refusal). Each sign-in is taken once, so a failure means starting again.",
+        "Finish a sign-in that connect_gateway_server started: pass callbackUrl, the whole URL the provider redirected to (preferred), or its code, state and iss, URL-decoded (error and error_description for a refusal). Each sign-in is taken once, so a failure means starting again.",
       run: async ({ id, callbackUrl, ...fields }) => {
         const user = admin()
-        const server = db.get(id)
+        db.get(id)
         const given = Object.entries(fields).filter((f): f is [string, string] => !!f[1])
         if (callbackUrl !== undefined && given.length)
           throw new ActionError("Pass callbackUrl or its parts, not both")
@@ -228,11 +229,13 @@ export function gatewayActions(gateway: Gateway) {
           callbackUrl === undefined
             ? new URLSearchParams(given)
             : URL.parse(callbackUrl)?.searchParams
-        if (!query?.get("state"))
+        // An incomplete call is refused before it uses the sign-in up.
+        if (!query?.get("state") || !(query.get("code") || query.get("error")))
           throw new ActionError("Pass the provider's whole redirect URL, or its code and state")
         const result = await gateway.credentials.complete(query, user, id)
         if (!result.ok) throw new ActionError(result.reason)
-        return { server: await gateway.refresh(server, user) }
+        // Read again: the server may have changed while the code was exchanged.
+        return { server: await gateway.refresh(db.get(id), user) }
       },
     }),
     action({

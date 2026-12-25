@@ -544,7 +544,9 @@ export class Credentials {
       const code = errorCode((error as { errorCode?: unknown })?.errorCode)
       // A refusal the SDK could not parse has a message that quotes the raw body: leave it out.
       const said = String((error as Error)?.message ?? "")
-      const message = /Invalid OAuth error response|Raw body/i.test(said) ? "" : plain(said)
+      const quotes =
+        /Invalid OAuth error response|Raw body/i.test(said) || said.includes(authorizationCode)
+      const message = quotes ? "" : plain(said)
       return {
         ok: false,
         id,
