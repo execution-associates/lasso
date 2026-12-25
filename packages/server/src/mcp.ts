@@ -4,7 +4,7 @@
 // (`mcpAdmitted`). A bot reaches its own scoped tools at `/bot-mcp`
 // (`bot-tools.ts`); a bot's token is never an admin here.
 import { mcpHeaders, modernParams, prefix } from "@throne/protocol"
-import { Cause, Context, Effect, Schema } from "effect"
+import { Cause, Context, Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpSchema, McpServer } from "effect/ai"
 import { HttpRouter } from "effect/http"
 import type { AccessIdentity } from "./access.ts"
@@ -14,6 +14,8 @@ export interface Tool {
   readonly name: string
   readonly description: string
   readonly inputSchema: Record<string, unknown>
+  /** For the client, not the model: an MCP App's view (`ui.resourceUri`) and who may call it. */
+  readonly _meta?: Record<string, unknown>
   /** Answers the text the model reads. A thrown error becomes a tool error. */
   readonly run: (args: Record<string, unknown>) => Promise<string>
   /** A whole answer, pictures and all, in place of run's text (a browser tool's). */
@@ -30,6 +32,19 @@ export interface ToolAnswer {
 /** The tools, as they are now: some are read when asked for (the browser tools). */
 export type Tools = ReadonlyArray<Tool> | (() => Promise<ReadonlyArray<Tool>>)
 
+/** An MCP App's page: HTML a client such as Claude shows beside the conversation. */
+export interface View {
+  readonly uri: string
+  readonly name: string
+  readonly description: string
+  readonly html: () => Promise<string>
+  readonly _meta?: Record<string, unknown>
+}
+
+/** What a client calls MCP Apps, and the type a page has to have to be shown as one. */
+const appsExtension = "io.modelcontextprotocol/ui"
+const viewType = "text/html;profile=mcp-app"
+
 /** The gateway servers visible to this caller at discovery time. */
 export type Instructions = () => Promise<string> | string
 
@@ -44,8 +59,8 @@ const descriptor = Schema.decodeUnknownSync(McpSchema.Tool)
 const answer = Schema.decodeUnknownSync(McpSchema.CallToolResult)
 const registrations = McpServer.toolSource({
   list: Effect.map(catalog, (tools) =>
-    tools.map(({ name, description, inputSchema }) =>
-      descriptor({ name, description, inputSchema }),
+    tools.map(({ name, description, inputSchema, _meta }) =>
+      descriptor({ name, description, inputSchema, ...(_meta ? { _meta } : {}) }),
     ),
   ),
   call: (name, args) =>
@@ -71,24 +86,56 @@ const registrations = McpServer.toolSource({
 
 // The outer listener admits /mcp and /bot-mcp before handing us the request.
 // Share registrations, never credentials, tools, or discovery results.
-const app = HttpRouter.toWebHandler(
-  McpServer.layerHttpRequestScoped({
-    name: "throne",
-    version: throneVersion,
-    instructions: base,
-    path: "/*",
-    protocols: [McpProtocol.v2026_07_28],
-    registrations,
-  }),
-  { disableLogger: true },
-)
+const handlerOf = (views: ReadonlyArray<View>) =>
+  HttpRouter.toWebHandler(
+    McpServer.layerHttpRequestScoped({
+      name: "throne",
+      version: throneVersion,
+      instructions: base,
+      path: "/*",
+      protocols: [McpProtocol.v2026_07_28],
+      ...(views.length > 0 ? { extensions: { [appsExtension]: {} } } : {}),
+      registrations: Layer.mergeAll(
+        registrations,
+        ...views.map(({ uri, name, description, html, _meta }) =>
+          McpServer.resource({
+            uri,
+            name,
+            description,
+            mimeType: viewType,
+            content: Effect.map(Effect.promise(html), (text) => ({
+              contents: [{ uri, mimeType: viewType, text, ...(_meta ? { _meta } : {}) }],
+            })),
+          }),
+        ),
+      ),
+    }),
+    { disableLogger: true },
+  )
+const app = handlerOf([])
+
+// Who sees views is decided by the caller of serveMcp, so each fixed list of
+// them has a server of its own.
+const viewApps = new WeakMap<ReadonlyArray<View>, typeof app>()
+const appOf = (views: ReadonlyArray<View> | undefined) => {
+  if (!views) return app
+  const known = viewApps.get(views)
+  if (known) return known
+  const made = handlerOf(views)
+  viewApps.set(views, made)
+  return made
+}
 
 const legacyVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
 // Older connectors negotiate once, then send independent POSTs, sometimes
 // without a version header. Adapt the envelope, never dispatch a tool twice
 // or retry an invalid modern request as legacy.
-async function legacyPost(request: Request, more?: Instructions): Promise<Request | Response> {
+async function legacyPost(
+  request: Request,
+  more?: Instructions,
+  views?: ReadonlyArray<View>,
+): Promise<Request | Response> {
   const error = (code: number, message: string) =>
     Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status: 400 })
   let rpc
@@ -114,7 +161,12 @@ async function legacyPost(request: Request, more?: Instructions): Promise<Reques
       id,
       result: {
         protocolVersion: legacyVersions.includes(offered) ? offered : legacyVersions[0],
-        capabilities: { tools: { listChanged: false } },
+        capabilities: {
+          tools: { listChanged: false },
+          ...(views
+            ? { resources: { listChanged: false }, extensions: { [appsExtension]: {} } }
+            : {}),
+        },
         serverInfo: { name: "throne", version: throneVersion },
         instructions: base + (more ? await more() : ""),
       },
@@ -138,6 +190,8 @@ export async function serveMcp(
   request: Request,
   tools: Tools,
   more?: Instructions,
+  /** The views this caller may open: the same array on every request. */
+  views?: ReadonlyArray<View>,
 ): Promise<Response> {
   const version = request.headers.get("MCP-Protocol-Version")
   if (
@@ -147,11 +201,11 @@ export async function serveMcp(
     !request.headers.has("Mcp-Name") &&
     request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json"
   ) {
-    const adapted = await legacyPost(request, more)
+    const adapted = await legacyPost(request, more, views)
     if (adapted instanceof Response) return adapted
     request = adapted
   }
-  const response = await app.handler(request, Context.make(RequestTools, tools))
+  const response = await appOf(views).handler(request, Context.make(RequestTools, tools))
   // Effect's server instructions are static. Only enrich an admitted discovery,
   // never a failed request or another caller's shared registration.
   if (!more || response.status !== 200 || request.headers.get("Mcp-Method") !== "server/discover")

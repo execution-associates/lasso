@@ -98,3 +98,58 @@ test("behind Access, /mcp is the admin's verified identity only", () => {
   // A bot's token is never an admin here, whoever's assertion carried it.
   expect(mcpAdmitted(admin, emails, "Bearer pb_abc")).toBe(false)
 })
+
+test("a view is listed and read only by a caller given it, and a result's _meta passes through", async () => {
+  const views = [
+    {
+      uri: "ui://throne/app.html",
+      name: "throne",
+      description: "Throne.",
+      html: async () => "<!doctype html>hi",
+      _meta: { ui: { preferredDisplayMode: "fullscreen" } },
+    },
+  ]
+  const opens: ReadonlyArray<Tool> = [
+    {
+      name: "open",
+      description: "Opens it.",
+      inputSchema: { type: "object" },
+      _meta: { ui: { resourceUri: "ui://throne/app.html" } },
+      run: async () => "",
+      answer: async () => ({ content: [{ type: "text", text: "open" }], _meta: { "a/b": "c" } }),
+    },
+  ]
+  const headers = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  }
+  // As claude.ai's connector asks: the older handshake, then plain POSTs.
+  const ask = async (method: string, params: object, given?: typeof views) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+    const request = new Request("http://localhost/mcp", { method: "POST", headers, body })
+    return (await serveMcp(request, opens, undefined, given)).json()
+  }
+  const hello = { protocolVersion: "2025-11-25" }
+  expect((await ask("initialize", hello, views)).result.capabilities).toMatchObject({
+    resources: {},
+    extensions: { "io.modelcontextprotocol/ui": {} },
+  })
+  expect((await ask("initialize", hello)).result.capabilities.resources).toBeUndefined()
+  expect((await ask("tools/list", {}, views)).result.tools[0]._meta).toEqual(opens[0]!._meta!)
+  expect((await ask("tools/call", { name: "open" }, views)).result._meta).toMatchObject({
+    "a/b": "c",
+  })
+  const uri = "ui://throne/app.html"
+  expect((await ask("resources/list", {}, views)).result.resources).toMatchObject([
+    { uri, mimeType: "text/html;profile=mcp-app" },
+  ])
+  expect((await ask("resources/read", { uri }, views)).result.contents).toEqual([
+    {
+      uri,
+      mimeType: "text/html;profile=mcp-app",
+      text: "<!doctype html>hi",
+      _meta: { ui: { preferredDisplayMode: "fullscreen" } },
+    },
+  ])
+  expect((await ask("resources/read", { uri })).error).toBeDefined()
+})

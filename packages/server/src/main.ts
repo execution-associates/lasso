@@ -145,6 +145,7 @@ import { logSends } from "./log/messages.ts"
 import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
+import { probeTools, probeViews } from "./app-probe.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { botPrefixes, Chat } from "./chat.ts"
@@ -2051,6 +2052,7 @@ const mcpTools = (role: Role, request?: Request) => async (): Promise<ReadonlyAr
   // Every agent's asks alone, for callers that use them: inbox covers both.
   ...inboxAskTools(agentAskDeps),
   modelGateway,
+  ...(role === "access" ? probeTools : []),
 ]
 
 // A question dialog's questions, read from the session's transcript once
@@ -2332,8 +2334,11 @@ function routesFor(role: Role) {
         return new Response("forbidden", { status: 403 })
       }
       return withCaller(entry, () =>
-        serveMcp(request, mcpTools(role, local ? request : undefined), () =>
-          gatewayInstructions(gateway),
+        serveMcp(
+          request,
+          mcpTools(role, local ? request : undefined),
+          () => gatewayInstructions(gateway),
+          local ? undefined : probeViews,
         ),
       )
     }),
