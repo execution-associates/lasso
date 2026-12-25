@@ -470,8 +470,17 @@ async function jobUi(s: System) {
     }),
     /Carousel.*is no component/,
   )
-  await s.tool("create_job", { name: "greeter", code: greeter, ui: { spec } })
-  await page.goto(`${base}/jobs/greeter/ui`)
+  await s.tool("create_job", {
+    name: "greeter",
+    code: greeter,
+    files: { "lib/words.ts": 'export const words = ["Hello"]\n', "notes.md": "# Greeter\n" },
+    ui: { spec },
+  })
+  // A job with a UI opens on it from its card.
+  await page.goto(`${base}/jobs`)
+  await page.waitForSelector('.job-card[aria-label^="greeter:"]')
+  await page.click('.job-card[aria-label^="greeter:"]')
+  await page.waitForFunction(() => location.pathname === "/jobs/greeter/ui")
   const field = 'input[aria-label="Name"]'
   await page.waitForSelector(field)
   await page.click(field, { count: 3 })
@@ -505,6 +514,39 @@ async function jobUi(s: System) {
   await page.waitForFunction(() =>
     document.querySelector(".job-ui-editor .cm-content")?.textContent?.includes('"Greet"'),
   )
+  // And each file beside main.ts, which a save changes alone.
+  const openFile = (path: string) =>
+    page.$$eval(
+      ".code-files button",
+      (buttons, title) => (buttons as HTMLElement[]).find((one) => one.title === title)!.click(),
+      path,
+    )
+  assert.deepEqual(
+    await page.$$eval(".code-files button", (buttons) => buttons.map((one) => one.textContent)),
+    ["main.ts", "notes.md", "lib/words.ts", "UI"],
+  )
+  await openFile("lib/words.ts")
+  const words = '.job-editor .cm-content[aria-label="lib/words.ts"]'
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector)?.textContent?.includes('["Hello"]'),
+    {},
+    words,
+  )
+  await page.screenshot({ path: `${captures}/job-files.png` })
+  await page.click(words)
+  await page.keyboard.type("// said first\n")
+  // An edit waits in the draft while another file is open.
+  await openFile("notes.md")
+  await page.waitForSelector('.job-editor .cm-content[aria-label="notes.md"]')
+  await page.click(".code-save")
+  const saved = await s.until(async () => {
+    const { job } = await s.tool<{
+      job: { spec: { code: string; files: Record<string, string> } }
+    }>("get_job", { job: "greeter" })
+    return job.spec.files["lib/words.ts"]?.includes("// said first") ? job.spec : undefined
+  }, "the saved file")
+  assert.equal(saved.code, greeter)
+  assert.equal(saved.files["notes.md"], "# Greeter\n")
 
   const html = `<!doctype html><title>Greeter</title>
 <button id="go">Greet from HTML</button><output id="out"></output>

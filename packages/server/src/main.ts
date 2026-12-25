@@ -26,7 +26,7 @@ import {
   workingFor,
 } from "@throne/protocol"
 import { Health } from "./healthz.ts"
-import { actionTools, chatTools, runAction, type ThroneAction } from "./actions.ts"
+import { ActionError, actionTools, chatTools, runAction, type ThroneAction } from "./actions.ts"
 import { inboxEntry, inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
@@ -34,7 +34,7 @@ import { JobClock } from "./jobs/clock.ts"
 import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./jobs/hook.ts"
 import { botJobActions } from "./jobs/bot-api.ts"
 import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
-import { JobRunner } from "./jobs/runner.ts"
+import { JobRunner, notStarted } from "./jobs/runner.ts"
 import { Services } from "./jobs/services.ts"
 import type { JobSettings } from "./jobs/spec.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
@@ -892,8 +892,11 @@ const pushTo = async (ref: string, item: PushItem) => {
 const bindHooks = async (
   given: NonNullable<JobSettings["hooks"]>,
   had: ReadonlyArray<string>,
+  job?: { readonly id: string; readonly name: string },
 ): Promise<Record<string, string>> => {
   const bound: Record<string, string> = {}
+  const itself = (as: string) =>
+    new JobError(`${as}: that webhook starts ${job?.name}, which would start itself`, 409)
   for (const [as, ref] of Object.entries(given)) {
     if (typeof ref === "string" && had.includes(ref)) {
       bound[as] = ref
@@ -902,12 +905,16 @@ const bindHooks = async (
     const name = typeof ref === "string" ? ref : ref.name
     let source = await pushStore.source(name)
     if (!source && typeof ref !== "string") {
+      const to = (ref as { to?: { job?: string } | null }).to?.job
+      if (job !== undefined && (to === job.id || to === job.name)) throw itself(as)
       const create = everyAction.find((one) => one.name === "create_push")!
       await runAction(create, { ...ref, from: { job: true } })
       source = await pushStore.source(name)
     }
     if (!source) throw new JobError(`${as}: there is no webhook named ${name} (list_webhooks)`, 422)
     if (source.kind !== "webhook") throw new JobError(`${as}: ${name} is an MCP event`, 422)
+    const starts = (await pushStore.routes(source.id)).map((one) => one.target)
+    if (job && starts.some((one) => one?.kind === "job" && one.id === job.id)) throw itself(as)
     bound[as] = source.id
   }
   return bound
@@ -1129,7 +1136,8 @@ setInterval(() => {
         return
       }
       eventDelivery?.poke()
-      void bots.tick()
+      if (shuttingDown) return
+      void bots.tick().catch((error: unknown) => console.log(`bots: ${error}`))
       void alerts.tick().catch((error: unknown) => console.log(`alerts: ${error}`))
     })
     .catch((error: unknown) => console.log(`runner lease: ${error}`))
@@ -1322,6 +1330,19 @@ const pushDelivery = new PushDelivery(
     bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
     duet: (channel, text) => toDuet.send(channel, text, "Pushes (throne)").catch(awaited),
     project: (id, text) => toProjects.send(id, text, "Pushes (throne)").catch(awaited),
+    job: (id, run, input) =>
+      jobRunner
+        .startRun(id, { trigger_kind: "push", id: run, input })
+        .catch((error: unknown) => {
+          // Turned off, busy with its one run, or throne still starting: what it is given waits.
+          const waits = error instanceof JobError && (error.status === 409 || error.status === 503)
+          throw waits ? new Away(error.message, 10_000) : error
+        })
+        .then((made) => {
+          // Found again after a crash, and it never began: another try is another run.
+          if (made.status === "failed" && made.error?.startsWith(notStarted))
+            throw new Error(made.error)
+        }),
     // Plain rules see it all, here; the model only what may leave.
     decide: (item, decision, where) =>
       decideItem(item, decision, async () => {
@@ -1835,6 +1856,12 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       return found?.kind === "bot" || found?.kind === "agent" ? found : undefined
     },
     project: (given) => toProjects.resolve(given),
+    job: async (given) => {
+      const found = await jobStore.must(given)
+      if (found.spec.service || found.spec.bot)
+        throw new ActionError(`${found.name} is no job that runs on what it is given`)
+      return { id: found.id, name: found.name }
+    },
     acting: (caller) => eventLog.acting(caller),
     watch: (source, caller) => watch(eventRuntime, caller, source),
     mayTake: (source, caller) => mayTake(eventRuntime, caller, source),

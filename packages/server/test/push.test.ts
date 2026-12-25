@@ -8,7 +8,7 @@ import { HookLimiter, signedHeaders } from "../src/jobs/hook.ts"
 import { decideItem } from "../src/decisions/rules.ts"
 import { EventLog } from "../src/log/log.ts"
 import { pushActions } from "../src/push/actions.ts"
-import { Away, lastSlot, PushDelivery } from "../src/push/deliver.ts"
+import { Away, type JobInput, lastSlot, PushDelivery } from "../src/push/deliver.ts"
 import { servePushHook } from "../src/push/hook.ts"
 import { fieldOf, holds, line, message, readable } from "../src/push/match.ts"
 import type { PushItem, PushTarget } from "../src/push/model.ts"
@@ -23,6 +23,9 @@ let log: EventLog
 let store: PushStore
 let sent: Array<{ to: string; id?: string; text: string }>
 let fail: Error | undefined
+let runs: Array<{ run: string; items: JobInput["items"] }>
+/** What starting a job's run does beside being noted. */
+let starting: () => Promise<unknown>
 let delivery: PushDelivery
 let bound: Record<string, Array<{ id: string; name: string }>>
 let jobHooks: JobHook[]
@@ -56,6 +59,8 @@ beforeEach(async () => {
   )
   sent = []
   fail = undefined
+  runs = []
+  starting = () => Promise.resolve()
   bound = {}
   jobHooks = []
   const deliver = (to: string, text: string, id?: string) => {
@@ -69,6 +74,10 @@ beforeEach(async () => {
       bot: (id, event) => deliver(id, event.content, event.id),
       duet: (channel, text) => deliver(channel, text),
       project: (id, text) => deliver(id, text),
+      job: (_id, run, { items }) => {
+        runs.push({ run, items })
+        return starting()
+      },
     },
     () => true,
     () => now,
@@ -94,6 +103,7 @@ const tools = () =>
         throw new ActionError("no Claude project", 404)
       return { id: "chan_t", name: "Ticket 500" }
     },
+    job: (given) => Promise.resolve({ id: `job_${given}`, name: given }),
     watch: async () => {},
     badModel: async (given) =>
       given.model === "none" ? "there is no decision model none" : undefined,
@@ -1522,4 +1532,135 @@ test("an exclusion may name a webhook, and a bot is told of itself alone", async
   bound[own.source.id] = [{ id: "job_1", name: "secret-project" }]
   const refused = call("delete_push_source", { id: own.source.id }, bot("ops"))
   await expect(refused).rejects.toThrow("jobs push to Own")
+})
+
+// ---- to a job ------------------------------------------------------------------
+
+const toJob = async (gather?: object) => {
+  const { source } = await make({
+    name: "Chats",
+    from: { job: true },
+    to: { job: "sorter" },
+    ...(gather === undefined ? {} : { gather }),
+  })
+  const [route] = await store.routes(source.id)
+  const from = (await store.source(source.id))!
+  return {
+    route: route!,
+    push: (id: string, thread?: string, text = id) =>
+      store.accept(from, {
+        id,
+        text,
+        data: { n: id },
+        ...(thread === undefined ? {} : { facts: { thread } }),
+      }),
+  }
+}
+const later = async (ms: number) => {
+  now += ms
+  await delivery.tick()
+}
+const got = () => runs.map((one) => one.items.map((item) => item.id).join())
+
+test("a chat's burst is one run once it is quiet, and never waits past the most", async () => {
+  const { push } = await toJob({ by: "facts.thread", quiet_seconds: 30, most_seconds: 70 })
+  await push("a1", "a")
+  await push("b1", "b")
+  await push("alone")
+  await later(1)
+  expect(got()).toEqual(["alone"])
+  await later(20_000)
+  await push("a2", "a", "x".repeat(20_000))
+  await later(15_000)
+  expect(got()).toEqual(["alone", "b1"])
+  await push("a3", "a")
+  await later(29_000)
+  await push("a4", "a")
+  // Not quiet, but seventy seconds after the first.
+  await later(6_000)
+  expect(got()).toEqual(["alone", "b1", "a1,a2,a3,a4"])
+  expect(runs[2]!.items[1]).toMatchObject({ data: { n: "a2" }, facts: { thread: "a" } })
+  expect(runs[2]!.items[1]!.text.length).toBe(20_000)
+})
+
+test("a try that failed is another run, and so is one sent again by hand", async () => {
+  const { route, push } = await toJob()
+  starting = () => Promise.reject(new Error("no"))
+  await push("one")
+  for (let n = 0; n < 12; n++) await later(600_001)
+  const [failed] = await store.deliveries(route.id)
+  expect(failed).toMatchObject({ state: "failed", attempts: 12 })
+  starting = () => Promise.resolve()
+  await store.retry(route.id, failed!.id)
+  await later(1)
+  expect((await store.deliveries(route.id))[0]!.state).toBe("delivered")
+  expect(runs.length).toBe(13)
+  expect(new Set(runs.map((one) => one.run)).size).toBe(13)
+})
+
+test("cut off while its run started, a push finds that run again, throne busy or not", async () => {
+  const { push } = await toJob()
+  await push("one")
+  // The claim is kept; what came of the start is not.
+  starting = () => new Promise(() => undefined)
+  now += 1
+  void delivery.tick()
+  while (runs.length === 0) await Bun.sleep(5)
+  const next = new PushDelivery(
+    store,
+    {
+      bot: () => Promise.reject(new Error("not a bot's")),
+      duet: () => Promise.reject(new Error("not Duet's")),
+      project: () => Promise.reject(new Error("not a project's")),
+      job: (_id, run, { items }) => {
+        runs.push({ run, items })
+        return runs.length === 2 ? Promise.reject(new Away("starting")) : Promise.resolve()
+      },
+    },
+    () => true,
+    () => now,
+  )
+  now += 60_001
+  await next.tick()
+  await push("two")
+  now += 60_001
+  await next.tick()
+  await next.tick()
+  expect(got()).toEqual(["one", "one", "one", "two"])
+  expect(new Set(runs.slice(0, 3).map((one) => one.run)).size).toBe(1)
+  expect(runs[3]!.run).not.toBe(runs[0]!.run)
+})
+
+test("many chats still gathering hold up no other, and are not late", async () => {
+  const { push } = await toJob({ by: "facts.thread", quiet_seconds: 3600 })
+  for (let n = 0; n < 205; n++) await push(`g${n}`, `t${n}`)
+  await push("alone")
+  await later(1)
+  expect(got()).toEqual(["alone"])
+  now += 40 * 60_000
+  const told: string[] = []
+  await new PushTrouble(
+    store,
+    {
+      raise: async ({ question }) => told.push(question),
+      open: async () => [],
+      withdraw: async () => undefined,
+    },
+    () => now,
+  ).check()
+  expect(told).toEqual([])
+})
+
+test("a route to a job takes nothing that decides for it, and never what the job itself pushes", async () => {
+  const { route } = await toJob({ by: "facts.thread", quiet_seconds: 5 })
+  const change = (given: object) => call("update_push_route", { id: route.id, ...given })
+  await expect(change({ instructions: "Sort." })).rejects.toThrow(/decides for itself/)
+  await expect(change({ content: "pointer" })).rejects.toThrow(/inline/)
+  bound = { [route.source]: [{ id: "job_sorter", name: "sorter" }] }
+  await expect(change({ to: { job: "sorter" } })).rejects.toMatchObject({ status: 409 })
+  await change({ enabled: false })
+  // Pointed at a bot, it gathers no more.
+  await change({ to: { bot: "ops" } })
+  expect((await store.route(route.id))!.gather).toBeNull()
+  await expect(change({ gather: { by: "text", quiet_seconds: 5 } })).rejects.toThrow(/only a route/)
 })

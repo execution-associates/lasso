@@ -1,5 +1,5 @@
-// Pushes that do not arrive are told in the person's Inbox, for a bot, Duet
-// or a Claude project: one alert while some have waited too long, taken back once they are
+// Pushes that do not arrive are told in the person's Inbox, for a bot, Duet,
+// a Claude project or a job: one alert while some have waited too long, taken back once they are
 // through, and one when some failed for good, which is the person's to settle.
 // An agent's are not: its line waits for it to be idle, and ends with it.
 import type { PushTarget } from "./model.ts"
@@ -35,6 +35,7 @@ const spoken = (who: string) =>
     .replace(/^duet:Claude$/, "Duet")
     .replace(/^duet:/, "Duet ")
     .replace(/^project:/, "the Claude project ")
+    .replace(/^job:/, "the job ")
 
 export class PushTrouble {
   /** The targets told of as keeping pushes waiting: one that was dismissed is not told again while it lasts. */
@@ -108,13 +109,18 @@ export class PushTrouble {
          (array_agg(d.error ORDER BY d.id DESC) FILTER (WHERE d.error IS NOT NULL))[1] AS error,
          array_agg(DISTINCT s.name) AS names
        FROM push_deliveries d JOIN push_routes r ON r.id=d.route JOIN push_sources s ON s.id=r.source
-       WHERE r.enabled=1 AND r.mode='live' AND r.target->>'kind' IN ('bot','duet','project') AND ${which}
+       WHERE r.enabled=1 AND r.mode='live' AND r.target->>'kind' IN ('bot','duet','project','job') AND ${which}
        GROUP BY r.target`,
       since,
     )
     return rows.map(({ target, ...row }) => {
       const who = whoOfTarget(target)!
-      return { key: target.kind === "project" ? `project:${target.id}` : who, who, ...row }
+      return {
+        key:
+          target.kind === "project" || target.kind === "job" ? `${target.kind}:${target.id}` : who,
+        who,
+        ...row,
+      }
     })
   }
 }
